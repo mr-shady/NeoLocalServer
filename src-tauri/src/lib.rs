@@ -10,6 +10,8 @@ mod runtime_installer;
 mod services;
 mod sites;
 mod ssl;
+mod tray;
+mod updater;
 mod util;
 
 use bugs::{BugTicket, CreateBugInput, UpdateBugInput};
@@ -25,12 +27,12 @@ use serde::Serialize;
 use services::{RunningService, ServiceStatus};
 use sites::{ApacheConfigFile, SiteInfo};
 use ssl::SslStatus;
+use updater::{ReleaseEntry, UpdateCheckResult};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
 use sysinfo::System;
-use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
 
@@ -294,54 +296,135 @@ fn get_services_status(state: State<'_, AppState>) -> Vec<ServiceStatus> {
 }
 
 #[tauri::command]
-fn start_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
-    let profile = active_profile(&state);
-    let mut running = state.services.lock().unwrap();
-    services::start_service(&service_id, &profile, &mut running)
+fn get_app_version() -> String {
+    updater::current_version()
 }
 
 #[tauri::command]
-fn stop_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
-    let profile = active_profile(&state);
-    let mut running = state.services.lock().unwrap();
-    services::stop_service(&service_id, &profile, &mut running)
+fn acknowledge_version(state: State<'_, AppState>) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.last_seen_version = Some(updater::current_version());
+    cfg.save()
 }
 
 #[tauri::command]
-fn reload_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
-    let profile = active_profile(&state);
-    let mut running = state.services.lock().unwrap();
-    services::reload_service(&service_id, &profile, &mut running)
+async fn check_for_updates() -> UpdateCheckResult {
+    updater::check_for_updates().await
 }
 
 #[tauri::command]
-fn start_all_services(state: State<'_, AppState>) -> Vec<String> {
-    let profile = active_profile(&state);
-    let mut running = state.services.lock().unwrap();
-    let mut msgs = Vec::new();
-    for (id, _) in services::SERVICE_ORDER {
-        if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
-            match services::start_service(id, &profile, &mut running) {
-                Ok(m) => msgs.push(m),
-                Err(e) => msgs.push(format!("{id}: {e}")),
-            }
+fn get_changelog() -> Vec<ReleaseEntry> {
+    updater::get_embedded_changelog()
+}
+
+#[tauri::command]
+async fn download_and_install_update(
+    download_url: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let exe_path = updater::download_update_installer(&download_url, &app).await?;
+    // Stop managed services cleanly before spawning the NSIS setup upgrade
+    {
+        let state = app.state::<AppState>();
+        let profile = state.config.lock().unwrap().active_profile().clone();
+        let mut running = state.services.lock().unwrap();
+        let ids: Vec<String> = running.keys().cloned().collect();
+        for id in ids {
+            let _ = services::stop_service(&id, &profile, &mut running);
         }
     }
+    std::process::Command::new(&exe_path)
+        .spawn()
+        .map_err(|e| format!("Failed to launch update installer: {e}"))?;
+    let app_clone = app.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        app_clone.exit(0);
+    });
+    Ok(exe_path)
+}
+
+#[tauri::command]
+fn start_service(
+    state: State<'_, AppState>,
+    service_id: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let res = {
+        let mut running = state.services.lock().unwrap();
+        services::start_service(&service_id, &profile, &mut running)
+    };
+    tray::refresh_tray(&app);
+    res
+}
+
+#[tauri::command]
+fn stop_service(
+    state: State<'_, AppState>,
+    service_id: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let res = {
+        let mut running = state.services.lock().unwrap();
+        services::stop_service(&service_id, &profile, &mut running)
+    };
+    tray::refresh_tray(&app);
+    res
+}
+
+#[tauri::command]
+fn reload_service(
+    state: State<'_, AppState>,
+    service_id: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let res = {
+        let mut running = state.services.lock().unwrap();
+        services::reload_service(&service_id, &profile, &mut running)
+    };
+    tray::refresh_tray(&app);
+    res
+}
+
+#[tauri::command]
+fn start_all_services(state: State<'_, AppState>, app: tauri::AppHandle) -> Vec<String> {
+    let profile = active_profile(&state);
+    let msgs = {
+        let mut running = state.services.lock().unwrap();
+        let mut m_list = Vec::new();
+        for (id, _) in services::SERVICE_ORDER {
+            if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
+                match services::start_service(id, &profile, &mut running) {
+                    Ok(m) => m_list.push(m),
+                    Err(e) => m_list.push(format!("{id}: {e}")),
+                }
+            }
+        }
+        m_list
+    };
+    tray::refresh_tray(&app);
     msgs
 }
 
 #[tauri::command]
-fn stop_all_services(state: State<'_, AppState>) -> Vec<String> {
+fn stop_all_services(state: State<'_, AppState>, app: tauri::AppHandle) -> Vec<String> {
     let profile = active_profile(&state);
-    let mut running = state.services.lock().unwrap();
-    let mut msgs = Vec::new();
-    for (id, _) in services::SERVICE_ORDER {
-        if running.contains_key(*id) {
-            if let Ok(m) = services::stop_service(id, &profile, &mut running) {
-                msgs.push(m);
+    let msgs = {
+        let mut running = state.services.lock().unwrap();
+        let mut m_list = Vec::new();
+        for (id, _) in services::SERVICE_ORDER {
+            if running.contains_key(*id) {
+                if let Ok(m) = services::stop_service(id, &profile, &mut running) {
+                    m_list.push(m);
+                }
             }
         }
-    }
+        m_list
+    };
+    tray::refresh_tray(&app);
     msgs
 }
 
@@ -706,14 +789,29 @@ fn spawn_site_watcher(app_handle: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         let mut last_profile_id = String::new();
         let mut known_sites: HashSet<String> = HashSet::new();
+        let mut last_health = tray::TrayHealth::Stopped;
+        let mut last_running_count = usize::MAX;
         let mut initialized = false;
 
         loop {
-            let profile = {
+            let (profile, running_count, health) = {
                 let state = app_handle.state::<AppState>();
                 let p = state.config.lock().unwrap().active_profile().clone();
-                p
+                let statuses = {
+                    let mut running = state.services.lock().unwrap();
+                    services::collect_statuses(&p, &mut running)
+                };
+                let rc = statuses.iter().filter(|s| s.running).count();
+                let h = tray::TrayHealth::from_services(&statuses);
+                (p, rc, h)
             };
+
+            let mut need_tray_refresh = !initialized
+                || health != last_health
+                || running_count != last_running_count
+                || profile.id != last_profile_id;
+            last_health = health;
+            last_running_count = running_count;
 
             if profile.auto_sync_sites {
                 let current_list = sites::scan_sites(&profile);
@@ -724,7 +822,6 @@ fn spawn_site_watcher(app_handle: tauri::AppHandle) {
                     last_profile_id = profile.id.clone();
                     known_sites = current_names.clone();
                     initialized = true;
-                    // On startup / profile switch, quietly ensure vhosts & SAN cert exist
                     if profile.auto_vhosts && !current_list.is_empty() {
                         let domains: Vec<String> =
                             current_list.iter().map(|s| s.domain.clone()).collect();
@@ -742,6 +839,7 @@ fn spawn_site_watcher(app_handle: tauri::AppHandle) {
                             },
                         );
                     }
+                    need_tray_refresh = true;
                 } else if current_names != known_sites {
                     let added: Vec<String> =
                         current_names.difference(&known_sites).cloned().collect();
@@ -765,7 +863,14 @@ fn spawn_site_watcher(app_handle: tauri::AppHandle) {
                             total_sites: current_list.len(),
                         },
                     );
+                    need_tray_refresh = true;
                 }
+            } else {
+                initialized = true;
+            }
+
+            if need_tray_refresh {
+                tray::refresh_tray(&app_handle);
             }
 
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -798,71 +903,177 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .setup(|app| {
-            spawn_site_watcher(app.handle().clone());
-            let open_item = MenuItemBuilder::with_id("open", "Open NeoLocalServer").build(app)?;
-            let start_all = MenuItemBuilder::with_id("start_all", "Start All Services").build(app)?;
-            let stop_all = MenuItemBuilder::with_id("stop_all", "Stop All Services").build(app)?;
-            let reload_web = MenuItemBuilder::with_id("reload_web", "Reload Web Server").build(app)?;
-            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+            let state = app.state::<AppState>();
+            let init_profile = state.config.lock().unwrap().active_profile().clone();
+            let init_services = {
+                let mut running = state.services.lock().unwrap();
+                services::collect_statuses(&init_profile, &mut running)
+            };
+            let init_sites = sites::scan_sites(&init_profile);
+            let init_health = tray::TrayHealth::from_services(&init_services);
+            let menu = tray::build_tray_menu(
+                app.handle(),
+                &init_profile,
+                &init_services,
+                &init_sites,
+            )?;
 
-            let menu = MenuBuilder::new(app)
-                .items(&[&open_item, &start_all, &stop_all, &reload_web])
-                .separator()
-                .item(&quit_item)
-                .build()?;
-
-            let icon = app.default_window_icon().cloned();
-            let mut tray_builder = TrayIconBuilder::new()
+            TrayIconBuilder::with_id(tray::TRAY_ID)
+                .icon(tray::render_tray_icon(init_health))
                 .menu(&menu)
-                .tooltip("NeoLocalServer")
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "open" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
+                .tooltip(format!(
+                    "NeoLocalServer v{} — {}",
+                    env!("CARGO_PKG_VERSION"),
+                    init_health.label()
+                ))
+                .on_menu_event(|app, event| {
+                    let id = event.id().as_ref();
+                    if let Some(url) = id.strip_prefix("site::") {
+                        let _ = util::silent_cmd("cmd").args(["/C", "start", "", url]).spawn();
+                        return;
                     }
-                    "start_all" => {
+                    if let Some(svc_id) = id.strip_prefix("svc::") {
                         let state = app.state::<AppState>();
                         let profile = state.config.lock().unwrap().active_profile().clone();
-                        let mut running = state.services.lock().unwrap();
-                        for (id, _) in services::SERVICE_ORDER {
-                            if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
-                                let _ = services::start_service(id, &profile, &mut running);
+                        {
+                            let mut running = state.services.lock().unwrap();
+                            if running.contains_key(svc_id) {
+                                let _ = services::stop_service(svc_id, &profile, &mut running);
+                            } else {
+                                let _ = services::start_service(svc_id, &profile, &mut running);
                             }
                         }
+                        tray::refresh_tray(app);
+                        return;
                     }
-                    "stop_all" => {
+                    if let Some(tool) = id.strip_prefix("tool::") {
                         let state = app.state::<AppState>();
                         let profile = state.config.lock().unwrap().active_profile().clone();
-                        let mut running = state.services.lock().unwrap();
-                        for (id, _) in services::SERVICE_ORDER {
-                            if running.contains_key(*id) {
-                                let _ = services::stop_service(id, &profile, &mut running);
+                        match tool {
+                            "terminal" => {
+                                let _ = services::open_terminal_with_env(&profile, None);
+                            }
+                            "www" => {
+                                let _ = util::silent_cmd("explorer")
+                                    .arg(&profile.document_root)
+                                    .spawn();
+                            }
+                            "root" => {
+                                let _ = util::silent_cmd("explorer").arg(&profile.root_dir).spawn();
+                            }
+                            "hosts" => {
+                                let _ = hosts::open_hosts_in_editor(Path::new(&profile.root_dir));
+                            }
+                            "phpmyadmin" => {
+                                let port = profile
+                                    .services
+                                    .get("apache")
+                                    .map(|s| s.port)
+                                    .unwrap_or(80);
+                                let url = if port == 80 {
+                                    "http://localhost/phpmyadmin".to_string()
+                                } else {
+                                    format!("http://localhost:{port}/phpmyadmin")
+                                };
+                                let _ = util::silent_cmd("cmd")
+                                    .args(["/C", "start", "", &url])
+                                    .spawn();
+                            }
+                            "mailpit" => {
+                                let ui = profile
+                                    .services
+                                    .get("mailpit")
+                                    .and_then(|s| s.ui_port)
+                                    .unwrap_or(8025);
+                                let url = format!("http://localhost:{ui}");
+                                let _ = util::silent_cmd("cmd")
+                                    .args(["/C", "start", "", &url])
+                                    .spawn();
+                            }
+                            "sync" => {
+                                let site_list = sites::scan_sites(&profile);
+                                let domains: Vec<String> =
+                                    site_list.iter().map(|s| s.domain.clone()).collect();
+                                let _ = ssl::generate_site_bundle_cert(
+                                    &profile.resolved_ssl_dir(),
+                                    &domains,
+                                );
+                                let _ = sites::regenerate_vhosts(&profile, &site_list);
+                                let _ = hosts::sync_hosts_at_path(
+                                    &hosts::default_hosts_path(),
+                                    &domains,
+                                );
+                            }
+                            _ => {}
+                        }
+                        return;
+                    }
+                    match id {
+                        "open" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
                             }
                         }
-                    }
-                    "reload_web" => {
-                        let state = app.state::<AppState>();
-                        let profile = state.config.lock().unwrap().active_profile().clone();
-                        let mut running = state.services.lock().unwrap();
-                        if running.contains_key("apache") {
-                            let _ = services::reload_service("apache", &profile, &mut running);
-                        } else if running.contains_key("nginx") {
-                            let _ = services::reload_service("nginx", &profile, &mut running);
+                        "start_all" => {
+                            let state = app.state::<AppState>();
+                            let profile = state.config.lock().unwrap().active_profile().clone();
+                            {
+                                let mut running = state.services.lock().unwrap();
+                                for (sid, _) in services::SERVICE_ORDER {
+                                    if profile.services.get(*sid).map(|c| c.enabled).unwrap_or(false)
+                                    {
+                                        let _ = services::start_service(sid, &profile, &mut running);
+                                    }
+                                }
+                            }
+                            tray::refresh_tray(app);
                         }
-                    }
-                    "quit" => {
-                        let state = app.state::<AppState>();
-                        let profile = state.config.lock().unwrap().active_profile().clone();
-                        let mut running = state.services.lock().unwrap();
-                        let ids: Vec<String> = running.keys().cloned().collect();
-                        for id in ids {
-                            let _ = services::stop_service(&id, &profile, &mut running);
+                        "stop_all" => {
+                            let state = app.state::<AppState>();
+                            let profile = state.config.lock().unwrap().active_profile().clone();
+                            {
+                                let mut running = state.services.lock().unwrap();
+                                for (sid, _) in services::SERVICE_ORDER {
+                                    if running.contains_key(*sid) {
+                                        let _ = services::stop_service(sid, &profile, &mut running);
+                                    }
+                                }
+                            }
+                            tray::refresh_tray(app);
                         }
-                        app.exit(0);
+                        "reload_web" => {
+                            let state = app.state::<AppState>();
+                            let profile = state.config.lock().unwrap().active_profile().clone();
+                            {
+                                let mut running = state.services.lock().unwrap();
+                                if running.contains_key("apache") {
+                                    let _ = services::reload_service("apache", &profile, &mut running);
+                                } else if running.contains_key("nginx") {
+                                    let _ = services::reload_service("nginx", &profile, &mut running);
+                                }
+                            }
+                            tray::refresh_tray(app);
+                        }
+                        "check_updates" => {
+                            if let Some(w) = app.get_webview_window("main") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                            let _ = app.emit("open-updates-modal", ());
+                        }
+                        "quit" => {
+                            let state = app.state::<AppState>();
+                            let profile = state.config.lock().unwrap().active_profile().clone();
+                            let mut running = state.services.lock().unwrap();
+                            let ids: Vec<String> = running.keys().cloned().collect();
+                            for sid in ids {
+                                let _ = services::stop_service(&sid, &profile, &mut running);
+                            }
+                            app.exit(0);
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -876,11 +1087,10 @@ pub fn run() {
                             let _ = w.set_focus();
                         }
                     }
-                });
-            if let Some(ic) = icon {
-                tray_builder = tray_builder.icon(ic);
-            }
-            tray_builder.build(app)?;
+                })
+                .build(app)?;
+
+            spawn_site_watcher(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -898,6 +1108,11 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            get_app_version,
+            acknowledge_version,
+            check_for_updates,
+            get_changelog,
+            download_and_install_update,
             get_config,
             save_config,
             set_theme,

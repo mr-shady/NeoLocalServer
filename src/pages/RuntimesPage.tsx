@@ -209,7 +209,7 @@ export function RuntimesPage({
               setZipCategory(cat);
               setShowAdd(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
           >
             <Plus className="h-3.5 w-3.5" /> Add Version
           </button>
@@ -228,8 +228,8 @@ export function RuntimesPage({
               onClick={() => setCat(c.id)}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
                 cat === c.id
-                  ? "bg-emerald-600 text-white"
-                  : "opacity-75 hover:bg-emerald-500/10 hover:opacity-100"
+                  ? "btn-accent"
+                  : "opacity-75 hover:bg-white/5 hover:opacity-100"
               }`}
             >
               {c.label}
@@ -242,21 +242,22 @@ export function RuntimesPage({
       {/* Smart System-Aware Recommendation + Official Download Link */}
       {catGuidance && (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
+          style={{ borderColor: "var(--border-strong)", backgroundColor: "var(--accent-soft)" }}
         >
           <div className="flex items-start gap-2.5">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" style={{ color: "var(--accent)" }} />
             <div>
               <div className="font-semibold">
                 Recommended for your PC:{" "}
-                <span className="font-mono text-emerald-400">{catGuidance.recommended_build}</span>
+                <span className="font-mono" style={{ color: "var(--accent)" }}>{catGuidance.recommended_build}</span>
               </div>
               <div className="mt-0.5 opacity-80">{catGuidance.reason}</div>
             </div>
           </div>
           <button
             onClick={() => openUrl(catGuidance.official_url)}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-600/30"
+            className="btn-accent inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold"
           >
             Official Site: {catGuidance.official_label}
             <ExternalLink className="h-3.5 w-3.5" />
@@ -361,7 +362,7 @@ export function RuntimesPage({
             </div>
             <button
               onClick={handleSaveIniSettings}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
             >
               <Save className="h-3.5 w-3.5" /> Save Directives
             </button>

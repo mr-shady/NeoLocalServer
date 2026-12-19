@@ -156,7 +156,7 @@ export function SitesPage({
           </button>
           <button
             onClick={() => setShowCreate(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+            className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
           >
             <Plus className="h-3.5 w-3.5" />
             New Site
@@ -242,7 +242,7 @@ export function SitesPage({
           <button
             onClick={() => setView("grid")}
             className={`rounded-md p-1.5 transition ${
-              view === "grid" ? "bg-emerald-600 text-white" : "opacity-65 hover:opacity-100"
+              view === "grid" ? "btn-accent" : "opacity-65 hover:opacity-100"
             }`}
             title="Grid View"
           >
@@ -251,7 +251,7 @@ export function SitesPage({
           <button
             onClick={() => setView("list")}
             className={`rounded-md p-1.5 transition ${
-              view === "list" ? "bg-emerald-600 text-white" : "opacity-65 hover:opacity-100"
+              view === "list" ? "btn-accent" : "opacity-65 hover:opacity-100"
             }`}
             title="List View"
           >

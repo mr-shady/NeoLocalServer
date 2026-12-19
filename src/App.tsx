@@ -14,6 +14,7 @@ import {
   Check,
   FileText,
   Palette,
+  ArrowUpCircle,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
@@ -21,6 +22,7 @@ import { THEMES, isThemeDark } from "./themes";
 import { ToastContainer, type ToastItem } from "./components/Toast";
 import { HostsModal } from "./components/HostsModal";
 import { VhostModal } from "./components/VhostModal";
+import { UpdatesModal } from "./components/UpdatesModal";
 import { DashboardPage } from "./pages/DashboardPage";
 import { SitesPage } from "./pages/SitesPage";
 import { RuntimesPage } from "./pages/RuntimesPage";
@@ -39,6 +41,7 @@ import type {
   SitesAutoSyncedPayload,
   SystemMetrics,
   ThemeMode,
+  UpdateCheckResult,
 } from "./types";
 
 type PageId =
@@ -78,6 +81,10 @@ export default function App() {
   const [copiedIp, setCopiedIp] = useState(false);
   const [showHostsModal, setShowHostsModal] = useState(false);
   const [vhostDomain, setVhostDomain] = useState<string | null | undefined>(undefined);
+  const [appVersion, setAppVersion] = useState("1.1.0");
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [showUpdatesModal, setShowUpdatesModal] = useState(false);
+  const [justUpdated, setJustUpdated] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(1);
 
@@ -94,11 +101,11 @@ export default function App() {
 
   // Apply 6-theme CSS data-theme attribute + Tailwind .dark class
   useEffect(() => {
-    const mode: ThemeMode = config?.theme ?? "obsidian";
+    const mode: ThemeMode = config?.theme ?? "cobalt";
     const apply = () => {
       const dark = isThemeDark(mode);
       const effectiveTheme =
-        mode === "system" ? (dark ? "obsidian" : "light") : mode;
+        mode === "system" ? (dark ? "cobalt" : "light") : mode;
       document.documentElement.setAttribute("data-theme", effectiveTheme);
       document.documentElement.classList.toggle("dark", dark);
     };
@@ -138,8 +145,31 @@ export default function App() {
       })
       .catch(() => {});
 
-    // Live auto-watcher event when folders are added/removed in www/
-    const unlisten = listen<SitesAutoSyncedPayload>("sites-auto-synced", (e) => {
+    // Check current app version vs last_seen_version to show "What's New" after an update
+    Promise.all([api.getAppVersion(), api.getConfig()])
+      .then(([ver, cfg]) => {
+        setAppVersion(ver);
+        if (cfg.last_seen_version && cfg.last_seen_version !== ver) {
+          setJustUpdated(true);
+          setShowUpdatesModal(true);
+        } else if (!cfg.last_seen_version) {
+          api.acknowledgeVersion().catch(() => {});
+        }
+        if (cfg.auto_check_updates !== false) {
+          api
+            .checkForUpdates()
+            .then((res) => {
+              setUpdateInfo(res);
+              if (res.has_update) {
+                pushToast("info", `Update available: v${res.latest_version}. Click Updates to install.`);
+              }
+            })
+            .catch(() => {});
+        }
+      })
+      .catch(() => {});
+
+    const unlistenSites = listen<SitesAutoSyncedPayload>("sites-auto-synced", (e) => {
       api.listSites().then(setSites).catch(() => {});
       if (e.payload.added.length > 0) {
         const msg = e.payload.hosts_synced
@@ -148,8 +178,13 @@ export default function App() {
         pushToast(e.payload.hosts_synced ? "success" : "info", msg);
       }
     });
+    const unlistenUpdates = listen("open-updates-modal", () => {
+      setJustUpdated(false);
+      setShowUpdatesModal(true);
+    });
     return () => {
-      unlisten.then((f) => f());
+      unlistenSites.then((f) => f());
+      unlistenUpdates.then((f) => f());
     };
   }, [refreshWorkspace, pushToast]);
 
@@ -314,19 +349,26 @@ export default function App() {
           className="flex h-[54px] items-center gap-2.5 border-b px-4"
           style={{ borderColor: "var(--border-subtle)" }}
         >
-          {/* Matching custom server-rack N emblem */}
+          {/* Machined Server Prism logo emblem (subtle N) */}
           <svg viewBox="0 0 128 128" className="h-8 w-8 shrink-0" fill="none">
-            <rect x="6" y="6" width="116" height="116" rx="26" fill="#0b241f" stroke="#10b981" strokeOpacity="0.65" strokeWidth="4" />
-            <path d="M40 62V24L88 62V24" stroke="#6ee7b7" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" />
-            <rect x="24" y="76" width="80" height="16" rx="5" fill="#10322b" stroke="#34d399" strokeOpacity="0.55" strokeWidth="2" />
-            <circle cx="35" cy="84" r="3.5" fill="#34d399" />
-            <rect x="24" y="96" width="80" height="16" rx="5" fill="#10322b" stroke="#34d399" strokeOpacity="0.55" strokeWidth="2" />
-            <circle cx="35" cy="104" r="3.5" fill="#fbbf24" />
+            <rect x="6" y="6" width="116" height="116" rx="27" fill="#0d1220" stroke="#94a3b8" strokeOpacity="0.45" strokeWidth="3.5" />
+            <path d="M43 36 L85 92" stroke="#3b82f6" strokeWidth="14" strokeLinecap="round" />
+            <path d="M43 36 L85 92" stroke="#dbeafe" strokeWidth="3.5" strokeLinecap="round" strokeOpacity="0.85" />
+            <rect x="27" y="29" width="23" height="70" rx="6" fill="#e2e8f0" />
+            <rect x="32.5" y="40" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <rect x="32.5" y="51" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <rect x="32.5" y="62" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <circle cx="38.5" cy="87" r="3.5" fill="#f59e0b" />
+            <rect x="78" y="29" width="23" height="70" rx="6" fill="#cbd5e1" />
+            <rect x="83.5" y="40" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <rect x="83.5" y="51" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <rect x="83.5" y="62" width="12" height="3.8" rx="1.9" fill="#0f172a" />
+            <circle cx="89.5" cy="87" r="3.5" fill="#3b82f6" />
           </svg>
           <div className="min-w-0">
             <div className="truncate text-sm font-bold tracking-tight">NeoLocalServer</div>
             <div className="text-[10px] opacity-60">
-              {runningCount > 0 ? `${runningCount} active` : "Ready"} • Rust
+              v{appVersion} • {runningCount > 0 ? `${runningCount} active` : "Ready"}
             </div>
           </div>
         </div>
@@ -341,8 +383,8 @@ export default function App() {
                 onClick={() => setPage(item.id)}
                 className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition ${
                   active
-                    ? "bg-emerald-600 text-white shadow-xs"
-                    : "opacity-75 hover:bg-emerald-500/10 hover:opacity-100"
+                    ? "btn-accent shadow-xs"
+                    : "opacity-75 hover:bg-white/5 hover:opacity-100"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
@@ -447,12 +489,36 @@ export default function App() {
             </button>
 
             <button
+              onClick={() => {
+                setJustUpdated(false);
+                setShowUpdatesModal(true);
+              }}
+              className="relative inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium opacity-85 hover:opacity-100"
+              style={{
+                borderColor: updateInfo?.has_update ? "var(--accent)" : "var(--border-subtle)",
+                color: updateInfo?.has_update ? "var(--accent)" : undefined,
+              }}
+              title="Updates & Changelog"
+            >
+              <ArrowUpCircle className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">
+                {updateInfo?.has_update ? `v${updateInfo.latest_version}` : "Updates"}
+              </span>
+              {updateInfo?.has_update && (
+                <span
+                  className="absolute -top-0.5 -right-0.5 h-2 w-2 rounded-full"
+                  style={{ backgroundColor: "var(--accent)" }}
+                />
+              )}
+            </button>
+
+            <button
               onClick={() => setShowHostsModal(true)}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium opacity-85 hover:border-emerald-500/50 hover:opacity-100"
+              className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium opacity-85 hover:opacity-100"
               style={{ borderColor: "var(--border-subtle)" }}
               title="Edit Windows Hosts File"
             >
-              <FileText className="h-3.5 w-3.5 text-emerald-500" /> Hosts
+              <FileText className="h-3.5 w-3.5" style={{ color: "var(--accent)" }} /> Hosts
             </button>
 
             <div className="flex items-center gap-1 rounded-md border px-1.5 py-1" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
@@ -596,6 +662,21 @@ export default function App() {
         <VhostModal
           initialDomain={vhostDomain}
           onClose={() => setVhostDomain(undefined)}
+          onToast={pushToast}
+        />
+      )}
+      {showUpdatesModal && (
+        <UpdatesModal
+          currentVersion={appVersion}
+          initialResult={updateInfo}
+          justUpdated={justUpdated}
+          onClose={() => {
+            setShowUpdatesModal(false);
+            if (justUpdated) {
+              setJustUpdated(false);
+              api.acknowledgeVersion().catch(() => {});
+            }
+          }}
           onToast={pushToast}
         />
       )}

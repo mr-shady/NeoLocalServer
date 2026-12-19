@@ -5,18 +5,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn default_theme() -> String {
-    "obsidian".into()
+    "cobalt".into()
 }
 
 pub fn normalize_theme(raw: &str) -> String {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "emerald" => "emerald".into(),
+        "cobalt" | "obsidian" | "dark" | "emerald" => "cobalt".into(),
+        "titanium" => "titanium".into(),
         "nord" => "nord".into(),
         "tokyo" => "tokyo".into(),
         "light" => "light".into(),
         "paper" => "paper".into(),
         "system" => "system".into(),
-        "obsidian" | "dark" | _ => "obsidian".into(),
+        _ => "cobalt".into(),
     }
 }
 
@@ -338,6 +339,10 @@ pub struct AppConfig {
     pub start_all_on_launch: bool,
     #[serde(default)]
     pub auto_backup_hours: u32,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    #[serde(default)]
+    pub last_seen_version: Option<String>,
 }
 
 impl Default for AppConfig {
@@ -351,6 +356,8 @@ impl Default for AppConfig {
             minimize_to_tray: true,
             start_all_on_launch: false,
             auto_backup_hours: 0,
+            auto_check_updates: true,
+            last_seen_version: None,
         }
     }
 }
@@ -612,9 +619,10 @@ mod tests {
 
     #[test]
     fn normalizes_legacy_themes() {
-        assert_eq!(normalize_theme("dark"), "obsidian");
-        assert_eq!(normalize_theme("emerald"), "emerald");
+        assert_eq!(normalize_theme("dark"), "cobalt");
+        assert_eq!(normalize_theme("emerald"), "cobalt");
+        assert_eq!(normalize_theme("titanium"), "titanium");
         assert_eq!(normalize_theme("paper"), "paper");
-        assert_eq!(normalize_theme("unknown"), "obsidian");
+        assert_eq!(normalize_theme("unknown"), "cobalt");
     }
 }

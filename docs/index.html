@@ -1,232 +1,330 @@
 <!doctype html>
-<html lang="en" data-theme="emerald">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NeoLocalServer — Fast, Lightweight Local Server for Windows</title>
-  <meta name="description" content="A blazing-fast, low-memory local development server manager for Windows built with Rust & Tauri 2. MariaDB, multi-PHP, .test domains, trusted HTTPS, Laragon migration, monitoring, and built-in debugging." />
+  <title>NeoLocalServer — Precision Local Server for Windows</title>
+  <meta name="description" content="A fast, low-memory local development server manager for Windows built with Rust and Tauri 2. Default MariaDB, multi-PHP, .test HTTPS, dynamic tray beacon, auto-updater, and zero-copy Laragon migration." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div class="ambient ambient-1"></div>
-  <div class="ambient ambient-2"></div>
+  <!-- Fixed atmospheric layers (GPU-safe, non-scrolling) -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+  <div class="grain" aria-hidden="true"></div>
 
-  <header class="nav">
-    <div class="container nav-inner">
+  <!-- Fluid Island Floating Navigation -->
+  <header class="island-wrap">
+    <nav class="island-nav" aria-label="Primary">
       <a href="#top" class="brand">
-        <img src="./icon.svg" alt="NeoLocalServer" class="brand-icon" />
-        <span>NeoLocalServer</span>
+        <img src="./icon.svg" alt="NeoLocalServer" class="brand-mark" />
+        <span class="brand-name">NeoLocalServer</span>
       </a>
-      <nav class="nav-links">
-        <a href="#features">Features</a>
-        <a href="#themes">Themes</a>
-        <a href="#compare">Compare</a>
-        <a href="#quickstart">Quick Start</a>
-      </nav>
-      <div class="nav-cta">
-        <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer" class="btn btn-ghost">GitHub</a>
-        <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn btn-primary">Download</a>
+
+      <div class="nav-links">
+        <a href="#stack" data-i18n="navStack">Architecture</a>
+        <a href="#compare" data-i18n="navCompare">Compare</a>
+        <a href="#changelog" data-i18n="navReleases">Releases</a>
       </div>
-    </div>
+
+      <div class="nav-controls">
+        <button id="lang-toggle" class="ctrl-pill" type="button" aria-label="Toggle language">
+          <span class="lang-en">FA</span>
+          <span class="lang-fa">EN</span>
+        </button>
+
+        <button id="theme-toggle" class="ctrl-pill icon-only" type="button" aria-label="Toggle dark/light theme">
+          <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+          <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+
+        <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn-island btn-primary btn-sm">
+          <span data-i18n="ctaDownload">Download</span>
+          <span class="btn-circle" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M8 7h9v9"/></svg>
+          </span>
+        </a>
+      </div>
+    </nav>
   </header>
 
   <main id="top">
-    <!-- Hero -->
+    <!-- Asymmetric Editorial Split Hero with Multi-Plane 3D Parallax Stage -->
     <section class="hero container">
-      <div class="pill">
-        <span class="dot"></span>
-        <span>Built in Rust &amp; Tauri 2 • ~38 MB RAM • Free &amp; Open Source</span>
-      </div>
-      <h1>Your local dev stack,<br /><span class="grad">reimagined in Rust.</span></h1>
-      <p class="hero-sub">
-        All the simplicity of <strong>Laragon</strong> and the modern tooling of <strong>OpenLocalServer</strong> —
-        automatic <code>.test</code> domains, trusted HTTPS, multi-PHP, MariaDB by default, live monitoring,
-        Apache VHost &amp; hosts editors, bug tracking, and zero-copy migration.
-      </p>
-      <div class="hero-actions">
-        <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn btn-primary btn-lg">
-          Download Windows Setup
-        </a>
-        <a href="#quickstart" class="btn btn-outline btn-lg">
-          Migrate from Laragon →
-        </a>
+      <div class="hero-copy">
+        <span class="eyebrow" data-i18n="heroEyebrow">v1.1.0 • RUST &amp; TAURI 2 • WINDOWS X64</span>
+        <h1 data-i18n="heroTitle">Local servers,<br />machined for speed.</h1>
+        <p class="hero-sub" data-i18n="heroSub">
+          Native Windows workstation for multi-PHP, MariaDB, trusted HTTPS, live telemetry, and instant Laragon migration at 38 MB RAM.
+        </p>
+        <div class="hero-actions">
+          <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn-island btn-primary">
+            <span data-i18n="ctaDownload">Download</span>
+            <span class="btn-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg>
+            </span>
+          </a>
+          <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer" class="btn-island btn-secondary">
+            <span data-i18n="ctaSource">View Source</span>
+            <span class="btn-circle" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M8 7h9v9"/></svg>
+            </span>
+          </a>
+        </div>
       </div>
 
-      <!-- Interactive App Mockup -->
-      <div class="mockup" id="app-mockup">
-        <div class="mockup-bar">
-          <div class="dots"><i></i><i></i><i></i></div>
-          <span class="mockup-title">NeoLocalServer — C:\NeoLocalServer</span>
-          <span class="mockup-badge">● 4 Services Active</span>
+      <!-- Multi-Plane 3D Parallax Hardware Stage -->
+      <div class="parallax-stage" id="parallax-stage" aria-label="Interactive NeoLocalServer preview">
+        <div class="p-plane plane-back" data-depth="0.03">
+          <div class="bezel-shell">
+            <div class="bezel-core mock-window">
+              <div class="mw-bar">
+                <div class="mw-dots"><i></i><i></i><i></i></div>
+                <span class="mono">C:\NeoLocalServer</span>
+                <span class="mw-status" id="hero-tray-pill"><i class="status-dot emerald"></i><span>v1.1.0</span></span>
+              </div>
+              <div class="mw-body">
+                <div class="mw-kpis">
+                  <div class="mw-kpi"><small>PHP</small><strong class="mono">8.4.5 NTS</strong></div>
+                  <div class="mw-kpi"><small>Database</small><strong class="mono">MariaDB 12</strong></div>
+                  <div class="mw-kpi"><small>Sites</small><strong class="mono">34 .test</strong></div>
+                </div>
+                <div class="mw-rows">
+                  <div class="mw-row"><span class="row-name"><i class="status-dot emerald"></i>Apache 2.4</span><span class="mono">:80 / :443</span><span class="row-tag">mod_fcgid</span></div>
+                  <div class="mw-row"><span class="row-name"><i class="status-dot emerald"></i>MariaDB 12.0</span><span class="mono">:3306</span><span class="row-tag">Default</span></div>
+                  <div class="mw-row"><span class="row-name"><i class="status-dot amber"></i>Mailpit 1.34</span><span class="mono">:1025 / :8025</span><span class="row-tag">SMTP UI</span></div>
+                </div>
+                <div class="mw-sites">
+                  <div class="mw-chip"><b class="av c1">A</b><span>api.test</span></div>
+                  <div class="mw-chip"><b class="av c2">L</b><span>laravel.test</span></div>
+                  <div class="mw-chip"><b class="av c3">W</b><span>studio.test</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="mockup-body">
-          <aside class="mockup-side">
-            <div class="m-nav active">Dashboard</div>
-            <div class="m-nav">Sites <span>34</span></div>
-            <div class="m-nav">Runtimes</div>
-            <div class="m-nav">Databases</div>
-            <div class="m-nav">Monitoring</div>
-            <div class="m-nav">Debug &amp; Bugs</div>
-            <div class="m-nav">Migration</div>
-            <div class="m-nav">Settings</div>
-          </aside>
-          <div class="mockup-main">
-            <div class="m-stats">
-              <div class="m-stat"><small>PHP Version</small><strong>8.4.5 NTS</strong></div>
-              <div class="m-stat"><small>Database</small><strong>MariaDB 12</strong></div>
-              <div class="m-stat"><small>Projects</small><strong>34 sites</strong></div>
-              <div class="m-stat"><small>App RAM</small><strong>38.3 MB</strong></div>
+
+        <!-- Floating Depth Plane 2: Telemetry Pill -->
+        <div class="p-plane plane-ram" data-depth="0.09" data-scroll-y="-0.12">
+          <div class="bezel-shell tight">
+            <div class="bezel-core float-card">
+              <div class="fc-label" data-i18n="floatRam">Memory Footprint</div>
+              <div class="fc-val mono">37.8 <span>MB</span></div>
+              <div class="mini-bar"><i style="width:22%"></i></div>
             </div>
-            <div class="m-services">
-              <div class="m-svc on"><div><b>Apache 2.4</b><span>:80 / :443 HTTPS</span></div><i class="toggle on"></i></div>
-              <div class="m-svc on"><div><b>MariaDB 12.0</b><span>:3306 Default</span></div><i class="toggle on"></i></div>
-              <div class="m-svc on"><div><b>Mailpit 1.34</b><span>:1025 / :8025</span></div><i class="toggle on"></i></div>
-              <div class="m-svc on"><div><b>Memcached</b><span>:11211 Cache</span></div><i class="toggle on"></i></div>
+          </div>
+        </div>
+
+        <!-- Floating Depth Plane 3: Trusted HTTPS Card -->
+        <div class="p-plane plane-ssl" data-depth="0.11" data-scroll-y="0.1">
+          <div class="bezel-shell tight">
+            <div class="bezel-core float-card">
+              <div class="fc-row">
+                <svg viewBox="0 0 24 24" class="fc-ico" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <span class="mono">https://app.test</span>
+              </div>
+              <div class="fc-sub" data-i18n="floatSsl">Trusted Local Root CA • TLS 1.3</div>
             </div>
-            <div class="m-sites">
-              <div class="m-site"><span class="av" style="background:rgba(16,185,129,.2);color:#34d399">A</span><div><b>api-core</b><small>api-core.test</small></div></div>
-              <div class="m-site"><span class="av" style="background:rgba(59,130,246,.2);color:#60a5fa">W</span><div><b>wordpress</b><small>wordpress.test</small></div></div>
-              <div class="m-site"><span class="av" style="background:rgba(168,85,247,.2);color:#c084fc">L</span><div><b>laravel-app</b><small>laravel-app.test</small></div></div>
-              <div class="m-site"><span class="av" style="background:rgba(245,158,11,.2);color:#fbbf24">S</span><div><b>shop-ui</b><small>shop-ui.test</small></div></div>
+          </div>
+        </div>
+
+        <!-- Floating Depth Plane 4: Dynamic Tray Beacon -->
+        <div class="p-plane plane-tray" data-depth="0.14" data-scroll-y="-0.08">
+          <div class="bezel-shell tight">
+            <div class="bezel-core tray-chip">
+              <img src="./icon.svg" alt="" class="tray-mini-ico" />
+              <span class="tray-beacon emerald" id="floating-beacon"></span>
+              <span class="mono" data-i18n="floatTray">System Tray Live</span>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Metrics strip -->
-    <section class="metrics">
-      <div class="container metrics-grid">
-        <div><strong>6.8 MB</strong><span>Standalone Rust binary</span></div>
-        <div><strong>~38 MB</strong><span>Working set memory</span></div>
-        <div><strong>6 Themes</strong><span>Dark &amp; light presets</span></div>
-        <div><strong>Zero-Copy</strong><span>Instant Laragon linking</span></div>
-      </div>
-    </section>
-
-    <!-- Features -->
-    <section id="features" class="section container">
-      <div class="section-head">
-        <h2>Everything you need for local web dev</h2>
-        <p>Designed to stay out of your way while giving you total control over runtimes, domains, logs, and databases.</p>
-      </div>
-      <div class="features-grid">
-        <article class="card">
-          <div class="ico">⚡</div>
-          <h3>Rust Core &amp; Tiny Footprint</h3>
-          <p>Native Tauri 2 desktop app with silent child-process management, zero console flashes, and instant startup.</p>
-        </article>
-        <article class="card">
-          <div class="ico">🔒</div>
-          <h3>.test Domains &amp; Trusted HTTPS</h3>
-          <p>Pure-Rust Root CA and SAN certificates generated locally and trusted via Windows user certificate store.</p>
-        </article>
-        <article class="card">
-          <div class="ico">🗄️</div>
-          <h3>MariaDB First + DB Snapshots</h3>
-          <p>Defaults to MariaDB automatically, displays migrated databases even when offline, and supports SQL backup/restore.</p>
-        </article>
-        <article class="card">
-          <div class="ico">🚚</div>
-          <h3>Laragon / WAMP / XAMPP Wizard</h3>
-          <p>Link in-place with zero copying or perform a safe copy migration with automatic <code>my.ini</code> datadir rewriting.</p>
-        </article>
-        <article class="card">
-          <div class="ico">👁️</div>
-          <h3>Auto-Watch &amp; 1-Click Editors</h3>
-          <p>Watches <code>www/</code> live for new folders, plus built-in Windows <code>hosts</code> editor and Apache <code>sites-enabled</code> editor with <code>httpd -t</code> validation.</p>
-        </article>
-        <article class="card">
-          <div class="ico">🐞</div>
-          <h3>Live Monitoring &amp; Bug Tracker</h3>
-          <p>CPU/RAM sparklines, port conflict killer, structured error logs with stack traces, Xdebug config, PHP compatibility scanner, and issue tickets.</p>
-        </article>
-      </div>
-    </section>
-
-    <!-- Interactive Theme Switcher -->
-    <section id="themes" class="section container">
-      <div class="section-head">
-        <h2>6 handcrafted themes</h2>
-        <p>Click any theme below to preview it live right on this page and inside the desktop mockup above.</p>
-      </div>
-      <div class="theme-pills" id="theme-pills">
-        <button data-theme-pick="emerald" class="theme-pill active"><i style="background:#10b981"></i>Midnight Emerald</button>
-        <button data-theme-pick="obsidian" class="theme-pill"><i style="background:#52525b"></i>Obsidian</button>
-        <button data-theme-pick="nord" class="theme-pill"><i style="background:#88c0d0"></i>Nord Frost</button>
-        <button data-theme-pick="tokyo" class="theme-pill"><i style="background:#7aa2f7"></i>Tokyo Night</button>
-        <button data-theme-pick="light" class="theme-pill"><i style="background:#e2e8f0"></i>Clean Light</button>
-        <button data-theme-pick="paper" class="theme-pill"><i style="background:#d6cfc2"></i>Warm Paper</button>
-      </div>
-    </section>
-
-    <!-- Comparison -->
-    <section id="compare" class="section container">
-      <div class="section-head">
-        <h2>How it compares</h2>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Capability</th>
-              <th class="hl">NeoLocalServer</th>
-              <th>Laragon</th>
-              <th>XAMPP</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td>Rust + Tauri 2 native engine</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-            <tr><td>Built-in zero-copy Laragon link</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-            <tr><td>Auto-watch <code>www/</code> + VHost editor</td><td class="hl">✓</td><td>✓</td><td>—</td></tr>
-            <tr><td>Live CPU/RAM &amp; port conflict killer</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-            <tr><td>Parsed error logs + Bug Tracker</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-            <tr><td>PHP compatibility scanner (<code>php -l</code>)</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-            <tr><td>Trusted local HTTPS &amp; QR preview</td><td class="hl">✓</td><td>Partial</td><td>—</td></tr>
-            <tr><td>6 built-in Dark &amp; Light themes</td><td class="hl">✓</td><td>—</td><td>—</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <!-- Quick Start -->
-    <section id="quickstart" class="section container">
-      <div class="section-head">
-        <h2>Get started in 60 seconds</h2>
-      </div>
-      <div class="steps-grid">
-        <div class="step">
-          <span>01</span>
-          <h3>Install or Run Setup</h3>
-          <p>Download the NSIS Windows Setup from GitHub Releases. Your default workspace lives cleanly at <code>C:\NeoLocalServer</code>.</p>
-        </div>
-        <div class="step">
-          <span>02</span>
-          <h3>Link or Migrate</h3>
-          <p>Already use Laragon, WAMP, or XAMPP? Click <strong>Link In-Place</strong> (zero bytes copied) or launch the guided 4-step Migration Wizard.</p>
-        </div>
-        <div class="step">
-          <span>03</span>
-          <h3>Start Coding</h3>
-          <p>Drop projects into <code>www/</code>. NeoLocalServer automatically sets up <code>.test</code> domains, HTTPS certs, and built-in dashboard links.</p>
+    <!-- Precision Metrics Bar -->
+    <section class="container metrics reveal">
+      <div class="bezel-shell">
+        <div class="bezel-core metrics-grid">
+          <div><strong class="mono">6.8 MB</strong><span data-i18n="mBinary">Release Binary</span></div>
+          <div><strong class="mono">~38 MB</strong><span data-i18n="mRam">Working Set RAM</span></div>
+          <div><strong class="mono">C:\</strong><span data-i18n="mRoot">Default Install Root</span></div>
+          <div><strong class="mono">v1.1.0</strong><span data-i18n="mUpdater">GitHub Auto-Update</span></div>
         </div>
       </div>
+    </section>
 
-      <pre class="code"><code>git clone https://github.com/mr-shady/NeoLocalServer.git
-cd NeoLocalServer
-npm install
-npx tauri build --bundles nsis</code></pre>
+    <!-- Asymmetric 5-Cell Bento Grid (Zero Empty Cells) -->
+    <section id="stack" class="container section">
+      <div class="section-head reveal">
+        <h2 data-i18n="bentoTitle">Engineered for daily craft</h2>
+        <p data-i18n="bentoSub">Every component works as one cohesive native workstation without touching your existing setup.</p>
+      </div>
+
+      <div class="bento-grid">
+        <!-- Cell 1 (Large): Interactive Stack + Live Tray Beacon Simulator -->
+        <div class="bezel-shell span-2 reveal">
+          <div class="bezel-core bento-card sim-card">
+            <div class="bc-head">
+              <div>
+                <h3 data-i18n="simTitle">Live Tray Status Beacon</h3>
+                <p data-i18n="simSub">Toggle services below to see how the taskbar tray icon changes color in real time.</p>
+              </div>
+              <div class="tray-sim-badge" id="sim-badge">
+                <span class="tray-beacon emerald" id="sim-dot"></span>
+                <span id="sim-status" data-i18n="simAll">All Running</span>
+              </div>
+            </div>
+            <div class="sim-switches">
+              <button type="button" class="sim-btn on" data-sim-svc="apache">
+                <span class="sim-meta"><b>Apache 2.4</b><small class="mono">:80 / :443</small></span>
+                <i class="sw"></i>
+              </button>
+              <button type="button" class="sim-btn on" data-sim-svc="mariadb">
+                <span class="sim-meta"><b>MariaDB 12.0</b><small class="mono">:3306</small></span>
+                <i class="sw"></i>
+              </button>
+              <button type="button" class="sim-btn on" data-sim-svc="mailpit">
+                <span class="sim-meta"><b>Mailpit 1.34</b><small class="mono">:1025 / :8025</small></span>
+                <i class="sw"></i>
+              </button>
+              <button type="button" class="sim-btn on" data-sim-svc="memcached">
+                <span class="sim-meta"><b>Memcached</b><small class="mono">:11211</small></span>
+                <i class="sw"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cell 2: Zero-Copy Migration -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core bento-card tinted">
+            <h3 data-i18n="migTitle">Zero-Copy Migration</h3>
+            <p data-i18n="migSub">Import from Laragon, WAMP, or XAMPP — link in place or copy safely with automatic MariaDB datadir rewriting.</p>
+            <div class="pipeline mono">
+              <span>C:\laragon</span>
+              <i class="pipe-line"></i>
+              <span class="pipe-target">C:\NeoLocalServer</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Cell 3: Auto-Watch & Editors -->
+        <div class="bezel-shell reveal">
+          <div class="bezel-core bento-card">
+            <h3 data-i18n="watchTitle">Auto-Watch &amp; Config Editors</h3>
+            <p data-i18n="watchSub">Detects new folders in <code>www/</code> automatically. Includes 1-click Windows <code>hosts</code> editor and Apache <code>sites-enabled</code> editor with <code>httpd -t</code> validation.</p>
+            <div class="code-line mono">httpd -t  →  Syntax OK</div>
+          </div>
+        </div>
+
+        <!-- Cell 4: Debug & Bug Tracker -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core bento-card dark-console">
+            <h3 data-i18n="dbgTitle">Debug Center &amp; Bug Tracker</h3>
+            <p data-i18n="dbgSub">Structured PHP/Apache/MySQL log parser, Xdebug controls, <code>php -l</code> upgrade checks, and 1-click log-to-ticket capture.</p>
+            <pre class="mini-trace mono"><span class="t-err">FATAL</span> Call to undefined function()
+  ↳ app/Http/Order.php:42
+  ↳ #0 checkout.php(19)</pre>
+          </div>
+        </div>
+
+        <!-- Cell 5: Auto-Updater & Releases -->
+        <div class="bezel-shell reveal delay-2">
+          <div class="bezel-core bento-card">
+            <h3 data-i18n="updTitle">GitHub Auto-Updater</h3>
+            <p data-i18n="updSub">Checks GitHub Releases automatically, downloads and launches the NSIS upgrade, and displays What's New after restart.</p>
+            <div class="ver-row mono">
+              <span class="ver-old">v1.0.0</span>
+              <span>→</span>
+              <span class="ver-new">v1.1.0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Comparison Matrix -->
+    <section id="compare" class="container section">
+      <div class="section-head reveal">
+        <h2 data-i18n="cmpTitle">Built beyond legacy stacks</h2>
+      </div>
+      <div class="bezel-shell reveal">
+        <div class="bezel-core table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th data-i18n="cmpColCap">Capability</th>
+                <th class="hl">NeoLocalServer</th>
+                <th>Laragon</th>
+                <th>XAMPP</th>
+                <th>OLS</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td data-i18n="c1">Rust + Tauri 2 native engine</td><td class="hl">Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
+              <tr><td data-i18n="c2">Zero-copy Laragon link mode</td><td class="hl">Yes</td><td>—</td><td>No</td><td>No</td></tr>
+              <tr><td data-i18n="c3">Color-coded dynamic tray beacon</td><td class="hl">Yes</td><td>No</td><td>No</td><td>Partial</td></tr>
+              <tr><td data-i18n="c4">Inline hosts &amp; Apache VHost editor</td><td class="hl">Yes</td><td>Partial</td><td>Manual</td><td>Partial</td></tr>
+              <tr><td data-i18n="c5">Per-site Bug Tracker &amp; log capture</td><td class="hl">Yes</td><td>No</td><td>No</td><td>No</td></tr>
+              <tr><td data-i18n="c6">GitHub Auto-Updater + Changelog</td><td class="hl">Yes</td><td>Manual</td><td>No</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Release History / Changelog -->
+    <section id="changelog" class="container section">
+      <div class="section-head reveal">
+        <h2 data-i18n="relTitle">Release timeline</h2>
+      </div>
+      <div class="timeline reveal">
+        <div class="bezel-shell">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v1.1.0</strong>
+              <span class="tl-tag" data-i18n="tlLatest">Latest</span>
+              <span class="mono tl-date">2026-12-19</span>
+            </div>
+            <ul data-i18n-list="rel110">
+              <li>New machined Server Prism app icon with subtle negative-space N.</li>
+              <li>Default Windows Setup install directory set to <code>C:\NeoLocalServer</code>.</li>
+              <li>Color-coded dynamic System Tray icon and full pro right-click menu.</li>
+              <li>Built-in GitHub Auto-Updater with automatic What's New release notes.</li>
+              <li>Cobalt &amp; Titanium theme overhaul replacing green defaults.</li>
+              <li>Motion-choreographed bilingual (EN / فارسی) parallax website.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="bezel-shell">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v1.0.0</strong>
+              <span class="mono tl-date">2026-12-19</span>
+            </div>
+            <ul data-i18n-list="rel100">
+              <li>Initial Rust + Tauri 2 release (~38 MB RAM footprint).</li>
+              <li>Apache, Nginx, MariaDB (default), Redis, Memcached, Mailpit management.</li>
+              <li>Laragon / WAMP / XAMPP Migration Wizard, Root CA HTTPS, QR preview, and Bug Tracker.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
     </section>
   </main>
 
-  <footer class="footer container">
+  <footer class="container footer">
     <div class="brand">
-      <img src="./icon.svg" alt="" class="brand-icon sm" />
+      <img src="./icon.svg" alt="" class="brand-mark sm" />
       <span>NeoLocalServer</span>
     </div>
-    <p>Open source under MIT • Built with Rust, Tauri 2, React &amp; Tailwind CSS.</p>
-    <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer">View on GitHub →</a>
+    <p data-i18n="footerNote">Open source under MIT • Crafted with Rust, Tauri 2, and precision motion.</p>
+    <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer" class="footer-link">github.com/mr-shady/NeoLocalServer</a>
   </footer>
 
   <script src="./app.js"></script>

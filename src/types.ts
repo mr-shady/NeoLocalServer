@@ -1,4 +1,4 @@
-export type ThemeMode = "obsidian" | "emerald" | "nord" | "tokyo" | "light" | "paper" | "system";
+export type ThemeMode = "cobalt" | "titanium" | "nord" | "tokyo" | "light" | "paper" | "system";
 
 export interface ServicePortConfig {
   enabled: boolean;
@@ -55,6 +55,8 @@ export interface AppConfig {
   minimize_to_tray: boolean;
   start_all_on_launch: boolean;
   auto_backup_hours: number;
+  auto_check_updates?: boolean;
+  last_seen_version?: string | null;
 }
 
 export interface RuntimeEntry {
@@ -380,4 +382,29 @@ export interface SitesAutoSyncedPayload {
   removed: string[];
   hosts_synced: boolean;
   total_sites: number;
+}
+
+export interface ReleaseEntry {
+  version: string;
+  name: string;
+  published_at?: string | null;
+  notes: string;
+  html_url: string;
+  download_url?: string | null;
+  asset_size?: number | null;
+}
+
+export interface UpdateCheckResult {
+  current_version: string;
+  latest_version: string;
+  has_update: boolean;
+  download_url?: string | null;
+  release_notes: string;
+  releases: ReleaseEntry[];
+  error?: string | null;
+}
+
+export interface UpdateProgress {
+  percent: number;
+  message: string;
 }

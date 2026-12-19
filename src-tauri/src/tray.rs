@@ -1,0 +1,299 @@
+use crate::config::Profile;
+use crate::services::ServiceStatus;
+use crate::sites::SiteInfo;
+use crate::AppState;
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+use tauri::{AppHandle, Manager, Wry};
+
+pub const TRAY_ID: &str = "main-tray";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayHealth {
+    AllRunning,
+    Partial,
+    Stopped,
+    Error,
+}
+
+impl TrayHealth {
+    pub fn from_services(services: &[ServiceStatus]) -> Self {
+        let enabled: Vec<&ServiceStatus> = services.iter().filter(|s| s.enabled && s.installed).collect();
+        if enabled.is_empty() {
+            let any_running = services.iter().any(|s| s.running);
+            return if any_running {
+                Self::AllRunning
+            } else {
+                Self::Stopped
+            };
+        }
+        let running = enabled.iter().filter(|s| s.running).count();
+        if running == 0 {
+            Self::Stopped
+        } else if running == enabled.len() {
+            Self::AllRunning
+        } else {
+            Self::Partial
+        }
+    }
+
+    pub fn badge_rgb(self) -> [u8; 3] {
+        match self {
+            Self::AllRunning => [16, 185, 129], // Emerald: healthy & running
+            Self::Partial => [245, 158, 11],    // Amber: partially running
+            Self::Stopped => [100, 116, 139],   // Cool slate: stopped
+            Self::Error => [239, 68, 68],       // Crimson: error
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::AllRunning => "All Services Running",
+            Self::Partial => "Partially Running",
+            Self::Stopped => "Stopped",
+            Self::Error => "Service Error",
+        }
+    }
+}
+
+fn clamp01(v: f32) -> f32 {
+    v.clamp(0.0, 1.0)
+}
+
+fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, hw: f32, hh: f32, r: f32) -> f32 {
+    let dx = (px - cx).abs() - hw + r;
+    let dy = (py - cy).abs() - hh + r;
+    (dx.max(0.0).hypot(dy.max(0.0))) + dx.max(dy).min(0.0) - r
+}
+
+fn sd_segment(px: f32, py: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let t = clamp01(((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy));
+    (px - (x1 + t * dx)).hypot(py - (y1 + t * dy))
+}
+
+fn blend(bg: [f32; 3], fg: [f32; 3], a: f32) -> [f32; 3] {
+    let k = clamp01(a);
+    [
+        bg[0] * (1.0 - k) + fg[0] * k,
+        bg[1] * (1.0 - k) + fg[1] * k,
+        bg[2] * (1.0 - k) + fg[2] * k,
+    ]
+}
+
+/// Renders a crisp 32x32 RGBA Server Prism tray icon with a live color-coded status beacon.
+pub fn render_tray_icon(health: TrayHealth) -> Image<'static> {
+    let size: u32 = 32;
+    let ss: u32 = 2;
+    let badge = health.badge_rgb();
+    let badge_f = [badge[0] as f32, badge[1] as f32, badge[2] as f32];
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+
+    for y in 0..size {
+        for x in 0..size {
+            let mut r = 0.0f32;
+            let mut g = 0.0f32;
+            let mut b = 0.0f32;
+            let mut a = 0.0f32;
+
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let u = (x as f32 + (sx as f32 + 0.5) / ss as f32) / size as f32;
+                    let v = (y as f32 + (sy as f32 + 0.5) / ss as f32) / size as f32;
+
+                    // Bottom-right status beacon cutout + glowing dot
+                    let d_dot = (u - 0.77).hypot(v - 0.77);
+                    if d_dot < 0.23 {
+                        let c = if d_dot < 0.165 {
+                            badge_f
+                        } else {
+                            [10.0, 13.0, 22.0]
+                        };
+                        r += c[0];
+                        g += c[1];
+                        b += c[2];
+                        a += 1.0;
+                        continue;
+                    }
+
+                    let d_outer = sd_rounded_box(u, v, 0.5, 0.5, 0.45, 0.45, 0.21);
+                    if d_outer > 0.0 {
+                        continue;
+                    }
+                    let mut col = [14.0 + v * 8.0, 18.0 + v * 10.0, 30.0 + v * 14.0];
+                    if d_outer > -0.03 {
+                        col = blend(col, [148.0, 163.0, 184.0], 0.45);
+                    }
+                    // Cobalt diagonal bus (subtle N)
+                    let d_bus = sd_segment(u, v, 0.34, 0.31, 0.66, 0.69);
+                    if d_bus < 0.072 {
+                        col = blend(col, [59.0, 130.0, 246.0], 1.0);
+                    }
+                    // Two titanium server monolith pillars
+                    if sd_rounded_box(u, v, 0.295, 0.50, 0.095, 0.275, 0.045) < 0.0
+                        || sd_rounded_box(u, v, 0.705, 0.50, 0.095, 0.275, 0.045) < 0.0
+                    {
+                        col = [226.0 - v * 48.0, 232.0 - v * 44.0, 240.0 - v * 36.0];
+                    }
+                    r += col[0];
+                    g += col[1];
+                    b += col[2];
+                    a += 1.0;
+                }
+            }
+
+            let n = (ss * ss) as f32;
+            let idx = ((y * size + x) * 4) as usize;
+            if a > 0.01 {
+                rgba[idx] = (r / a).clamp(0.0, 255.0) as u8;
+                rgba[idx + 1] = (g / a).clamp(0.0, 255.0) as u8;
+                rgba[idx + 2] = (b / a).clamp(0.0, 255.0) as u8;
+                rgba[idx + 3] = ((a / n) * 255.0).clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
+    Image::new_owned(rgba, size, size)
+}
+
+pub fn build_tray_menu(
+    app: &AppHandle<Wry>,
+    profile: &Profile,
+    services: &[ServiceStatus],
+    sites: &[SiteInfo],
+) -> tauri::Result<Menu<Wry>> {
+    let running_count = services.iter().filter(|s| s.running).count();
+    let health = TrayHealth::from_services(services);
+    let php_label = profile
+        .active_versions
+        .php
+        .as_deref()
+        .unwrap_or("No PHP")
+        .split('-')
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let header = MenuItemBuilder::with_id(
+        "status_hdr",
+        format!(
+            "NeoLocalServer v{} — {} ({}) • {}",
+            env!("CARGO_PKG_VERSION"),
+            health.label(),
+            running_count,
+            php_label
+        ),
+    )
+    .enabled(false)
+    .build(app)?;
+
+    let open_item = MenuItemBuilder::with_id("open", "Open Dashboard").build(app)?;
+    let start_all = MenuItemBuilder::with_id("start_all", "Start All Services").build(app)?;
+    let stop_all = MenuItemBuilder::with_id("stop_all", "Stop All Services").build(app)?;
+    let reload_web = MenuItemBuilder::with_id("reload_web", "Reload Web Server").build(app)?;
+
+    // Sites submenu (up to 15 projects)
+    let mut sites_sub = SubmenuBuilder::new(app, format!("Sites ({})", sites.len()));
+    for site in sites.iter().take(15) {
+        let url = if site.ssl_enabled {
+            &site.url_https
+        } else {
+            &site.url_http
+        };
+        let item = MenuItemBuilder::with_id(
+            format!("site::{url}"),
+            format!("{}  ({})", site.name, site.domain),
+        )
+        .build(app)?;
+        sites_sub = sites_sub.item(&item);
+    }
+    if !sites.is_empty() {
+        sites_sub = sites_sub.separator();
+    }
+    let open_www = MenuItemBuilder::with_id("tool::www", "Open WWW Folder").build(app)?;
+    let sync_sites = MenuItemBuilder::with_id("tool::sync", "Sync Hosts & SSL").build(app)?;
+    let sites_menu = sites_sub.item(&open_www).item(&sync_sites).build()?;
+
+    // Services toggle submenu
+    let mut svc_sub = SubmenuBuilder::new(app, "Services");
+    for svc in services {
+        if !svc.installed && !svc.running {
+            continue;
+        }
+        let dot = if svc.running { "●" } else { "○" };
+        let label = format!("{dot} {}  (:{})", svc.name, svc.port);
+        let item = MenuItemBuilder::with_id(format!("svc::{}", svc.id), label).build(app)?;
+        svc_sub = svc_sub.item(&item);
+    }
+    let services_menu = svc_sub.build()?;
+
+    // Quick Tools submenu
+    let tool_term = MenuItemBuilder::with_id("tool::terminal", "Terminal (Active PATH)").build(app)?;
+    let tool_pma = MenuItemBuilder::with_id("tool::phpmyadmin", "phpMyAdmin").build(app)?;
+    let tool_mailpit = MenuItemBuilder::with_id("tool::mailpit", "Mailpit Inbox (:8025)").build(app)?;
+    let tool_hosts = MenuItemBuilder::with_id("tool::hosts", "Edit Windows Hosts").build(app)?;
+    let tool_root = MenuItemBuilder::with_id("tool::root", "Open Environment Root").build(app)?;
+    let tools_menu = SubmenuBuilder::new(app, "Quick Tools")
+        .items(&[&tool_term, &tool_pma, &tool_mailpit, &tool_hosts, &tool_root])
+        .build()?;
+
+    let check_updates =
+        MenuItemBuilder::with_id("check_updates", "Check for Updates…").build(app)?;
+    let quit_item = MenuItemBuilder::with_id("quit", "Quit NeoLocalServer").build(app)?;
+
+    MenuBuilder::new(app)
+        .item(&header)
+        .separator()
+        .items(&[&open_item, &start_all, &stop_all, &reload_web])
+        .separator()
+        .items(&[&sites_menu, &services_menu, &tools_menu])
+        .separator()
+        .item(&check_updates)
+        .item(&quit_item)
+        .build()
+}
+
+pub fn refresh_tray(app: &AppHandle<Wry>) {
+    let state = app.state::<AppState>();
+    let profile = state.config.lock().unwrap().active_profile().clone();
+    let services = {
+        let mut running = state.services.lock().unwrap();
+        crate::services::collect_statuses(&profile, &mut running)
+    };
+    let sites = crate::sites::scan_sites(&profile);
+    let health = TrayHealth::from_services(&services);
+    let running_count = services.iter().filter(|s| s.running).count();
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_icon(Some(render_tray_icon(health)));
+        let _ = tray.set_tooltip(Some(format!(
+            "NeoLocalServer v{} — {} ({running_count} running)",
+            env!("CARGO_PKG_VERSION"),
+            health.label()
+        )));
+        if let Ok(menu) = build_tray_menu(app, &profile, &services, &sites) {
+            let _ = tray.set_menu(Some(menu));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_valid_32x32_rgba_tray_icons() {
+        for h in [
+            TrayHealth::AllRunning,
+            TrayHealth::Partial,
+            TrayHealth::Stopped,
+            TrayHealth::Error,
+        ] {
+            let img = render_tray_icon(h);
+            assert_eq!(img.width(), 32);
+            assert_eq!(img.height(), 32);
+            assert_eq!(img.rgba().len(), 32 * 32 * 4);
+        }
+    }
+}

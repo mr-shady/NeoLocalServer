@@ -129,7 +129,7 @@ export function HostsModal({ onClose, onToast }: HostsModalProps) {
             <button
               disabled={saving || loading}
               onClick={handleSave}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" /> Save Hosts
             </button>

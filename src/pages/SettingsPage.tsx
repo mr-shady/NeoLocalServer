@@ -151,7 +151,7 @@ export function SettingsPage({
         <button
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+          className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-50"
         >
           <Save className="h-3.5 w-3.5" /> Save Settings
         </button>
@@ -172,7 +172,7 @@ export function SettingsPage({
             key={id}
             onClick={() => setTab(id)}
             className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-              tab === id ? "bg-emerald-600 text-white" : "opacity-75 hover:opacity-100"
+              tab === id ? "btn-accent" : "opacity-75 hover:opacity-100"
             }`}
           >
             {label}
@@ -267,9 +267,18 @@ export function SettingsPage({
             <label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3" style={{ borderColor: "var(--border-subtle)" }}>
               <input
                 type="checkbox"
+                checked={draft.auto_check_updates ?? true}
+                onChange={(e) => setDraft({ ...draft, auto_check_updates: e.target.checked })}
+                className="accent-blue-500"
+              />
+              Check GitHub Releases automatically
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border p-3" style={{ borderColor: "var(--border-subtle)" }}>
+              <input
+                type="checkbox"
                 checked={draft.run_at_startup}
                 onChange={(e) => setDraft({ ...draft, run_at_startup: e.target.checked })}
-                className="accent-emerald-500"
+                className="accent-blue-500"
               />
               Run when Windows starts
             </label>

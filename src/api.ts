@@ -19,16 +19,24 @@ import type {
   MigrationSource,
   MigrationSummary,
   PhpIniState,
+  ReleaseEntry,
   ServiceStatus,
   SiteInfo,
   SslStatus,
   SystemMetrics,
   SystemRecommendations,
   ThemeMode,
+  UpdateCheckResult,
   XdebugConfig,
 } from "./types";
 
 export const api = {
+  getAppVersion: () => invoke<string>("get_app_version"),
+  acknowledgeVersion: () => invoke<void>("acknowledge_version"),
+  checkForUpdates: () => invoke<UpdateCheckResult>("check_for_updates"),
+  getChangelog: () => invoke<ReleaseEntry[]>("get_changelog"),
+  downloadAndInstallUpdate: (downloadUrl: string) =>
+    invoke<string>("download_and_install_update", { downloadUrl }),
   getConfig: () => invoke<AppConfig>("get_config"),
   saveConfig: (config: AppConfig) => invoke<AppConfig>("save_config", { config }),
   setTheme: (theme: ThemeMode) => invoke<void>("set_theme", { theme }),

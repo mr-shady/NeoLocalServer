@@ -118,9 +118,15 @@ export function DashboardPage({
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Laragon Auto-Detect Banner */}
       {laragonDetected && !isAlreadyLinked && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
+          style={{ borderColor: "var(--border-strong)", backgroundColor: "var(--accent-soft)" }}
+        >
           <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600/20 text-emerald-400">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-lg"
+              style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+            >
               <Link2 className="h-4 w-4" />
             </div>
             <div>
@@ -135,7 +141,7 @@ export function DashboardPage({
           <div className="flex items-center gap-2">
             <button
               onClick={() => onLinkLaragon(laragonDetected.path)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
             >
               <Link2 className="h-3.5 w-3.5" /> Link In-Place
             </button>
@@ -192,7 +198,7 @@ export function DashboardPage({
           <button
             onClick={onStartAll}
             disabled={busyService !== null}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-50"
+            className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-50"
           >
             <Play className="h-3.5 w-3.5 fill-current" /> Start All
           </button>

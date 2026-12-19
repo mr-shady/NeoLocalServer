@@ -88,8 +88,8 @@ export function VhostModal({ initialDomain, onClose, onToast }: VhostModalProps)
                 onClick={() => selectFile(f)}
                 className={`mb-0.5 flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-mono text-[11px] transition ${
                   active?.path === f.path
-                    ? "bg-emerald-600 text-white"
-                    : "opacity-80 hover:bg-emerald-500/10"
+                    ? "btn-accent"
+                    : "opacity-80 hover:bg-white/5"
                 }`}
               >
                 <span className="truncate">{f.name}</span>
@@ -139,7 +139,7 @@ export function VhostModal({ initialDomain, onClose, onToast }: VhostModalProps)
           <button
             disabled={saving || !active?.editable}
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-45"
+            className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 font-semibold disabled:opacity-45"
           >
             <Save className="h-3.5 w-3.5" /> Save & Validate
           </button>
