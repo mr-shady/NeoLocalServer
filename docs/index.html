@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NeoLocalServer v1.2.0 — Precision Local Server for Windows</title>
-  <meta name="description" content="A fast, low-memory local development server manager for Windows built with Rust and Tauri 2. Apache, MariaDB, multi-PHP, Smart Runtime Advisor, .test HTTPS, built-in localhost dashboard, phpMyAdmin, Cloudflare Quick Tunnels, and zero-copy Laragon/WAMP/XAMPP migration." />
+  <title>NeoLocalServer v2.0.0 — Pure Rust + GPUI Local Server for Windows</title>
+  <meta name="description" content="An ultra-fast local development server manager for Windows built in 100% Pure Rust + GPUI (zero WebView2, zero Node.js). Apache, MariaDB, multi-PHP, Smart Runtime Advisor, bulletproof .test HTTPS, built-in localhost dashboard, phpMyAdmin, Cloudflare Quick Tunnels, and zero-copy Laragon/WAMP/XAMPP migration." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -58,14 +58,14 @@
     <!-- Asymmetric Editorial Split Hero with Multi-Plane 3D Parallax Stage -->
     <section class="hero container">
       <div class="hero-copy">
-        <span class="eyebrow" data-i18n="heroEyebrow">v1.2.0 • RUST &amp; TAURI 2 • WINDOWS X64</span>
+        <span class="eyebrow" data-i18n="heroEyebrow">v2.0.0 • 100% PURE RUST + GPUI • ZERO WEBVIEW2</span>
         <h1 data-i18n="heroTitle">Local servers,<br />machined for speed.</h1>
         <p class="hero-sub" data-i18n="heroSub">
-          Native Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration at ~38 MB RAM.
+          GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.24 MB setup, 0 WebView2 processes.
         </p>
         <div class="hero-actions">
           <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noopener noreferrer" class="btn-island btn-primary">
-            <span data-i18n="ctaDownloadHero">Download v1.2.0</span>
+            <span data-i18n="ctaDownloadHero">Download v2.0.0</span>
             <span class="btn-circle" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg>
             </span>
@@ -80,7 +80,7 @@
       </div>
 
       <!-- Multi-Plane 3D Parallax Hardware Stage -->
-      <div class="parallax-stage" id="parallax-stage" aria-label="Interactive NeoLocalServer v1.2.0 preview">
+      <div class="parallax-stage" id="parallax-stage" aria-label="Interactive NeoLocalServer v2.0.0 preview">
         <div class="p-plane plane-back" data-depth="0.03">
           <div class="bezel-shell">
             <div class="bezel-core mock-window" dir="ltr">
@@ -92,7 +92,7 @@
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
                     <span data-i18n="heroLocalhost">localhost ↗</span>
                   </span>
-                  <span class="mw-status" id="hero-tray-pill"><i class="status-dot emerald"></i><span class="mono">v1.2.0</span></span>
+                  <span class="mw-status" id="hero-tray-pill"><i class="status-dot emerald"></i><span class="mono">v2.0.0</span></span>
                 </div>
               </div>
               <div class="mw-body">
@@ -208,10 +208,10 @@
     <section class="container metrics reveal">
       <div class="bezel-shell">
         <div class="bezel-core metrics-grid">
-          <div><strong class="mono" dir="ltr">6.8 MB</strong><span data-i18n="mBinary">Release Binary</span></div>
-          <div><strong class="mono" dir="ltr">~38 MB</strong><span data-i18n="mRam">Working Set RAM</span></div>
+          <div><strong class="mono" dir="ltr">4.24 MB</strong><span data-i18n="mBinary">NSIS Installer</span></div>
+          <div><strong class="mono" dir="ltr">0 WebView2</strong><span data-i18n="mRam">Pure Rust + GPUI</span></div>
           <div><strong class="mono" dir="ltr">C:\NeoLocalServer</strong><span data-i18n="mRoot">Default Install Root</span></div>
-          <div><strong class="mono" dir="ltr">v1.2.0</strong><span data-i18n="mUpdater">In-Place Auto-Update</span></div>
+          <div><strong class="mono" dir="ltr">v2.0.0</strong><span data-i18n="mUpdater">In-Place Auto-Update</span></div>
         </div>
       </div>
     </section>
@@ -830,7 +830,7 @@
             <div class="ver-row mono" dir="ltr">
               <span class="ver-old">v1.1.1</span>
               <span class="ver-arrow">→</span>
-              <span class="ver-new">v1.2.0</span>
+              <span class="ver-new">v2.0.0</span>
               <span class="ver-badge" data-i18n="updChangelog">In-App Changelog</span>
             </div>
           </div>
@@ -859,7 +859,7 @@
             </thead>
             <tbody>
               <tr>
-                <td data-i18n="c1">Rust + Tauri 2 native engine (~38 MB RAM)</td>
+                <td data-i18n="c1">100% Pure Rust + GPUI native engine (0 WebView2)</td>
                 <td class="hl" data-i18n="valYes">Yes</td>
                 <td data-i18n="valNo">No</td>
                 <td data-i18n="valNo">No</td>
@@ -937,9 +937,24 @@
         <div class="bezel-shell">
           <div class="bezel-core tl-item tl-featured">
             <div class="tl-head">
-              <strong class="mono">v1.2.0</strong>
+              <strong class="mono">v2.0.0</strong>
               <span class="tl-tag" data-i18n="tlLatest">Latest</span>
-              <span class="mono tl-date">2026-12-19</span>
+              <span class="mono tl-date">2026-12-20</span>
+            </div>
+            <ul data-i18n-list="rel200">
+              <li><strong>100% Pure Rust + GPUI</strong> rewrite (zero WebView2, zero Node.js, 4.24 MB NSIS setup) with GPU-accelerated DirectX rendering.</li>
+              <li>Native full-color official brand SVGs (<code>resvg</code>), bundled <strong>Inter</strong> + <strong>JetBrains Mono</strong> fonts, and color-coded site stack badges.</li>
+              <li>Hardware-accelerated GPU sparkline charts &amp; scannable QR codes alongside bulletproof shared Root CA local HTTPS.</li>
+              <li>Full feature parity: Cloudflare Quick Tunnels, all 12 Runtime categories, Databases + phpMyAdmin, Migration Wizard, and Dynamic System Tray.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v1.2.0</strong>
+              <span class="mono tl-date">2026-12-20</span>
             </div>
             <ul data-i18n-list="rel120">
               <li>Instant public sharing via <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + live QR code, zero account needed.</li>

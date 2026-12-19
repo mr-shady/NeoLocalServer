@@ -1,0 +1,433 @@
+use crate::ui::app::NeoApp;
+use crate::ui::widgets::{btn_primary, btn_surface, card, pill, progress_bar};
+use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+
+pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
+    let p = app.palette();
+    let mut root = div().flex().flex_col().gap(px(16.));
+
+    // Header
+    root = root.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Migration Wizard"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child("Import or link directly from Laragon, WAMP, or XAMPP — source folders are strictly read-only."),
+                    ),
+            )
+            .child(
+                btn_surface("mig-browse", "📁 Browse Custom Folder…", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                            let path = dir.to_string_lossy().into_owned();
+                            this.migration_selected_path = path.clone();
+                            this.inspect_migration_async(path);
+                            cx.notify();
+                        }
+                    },
+                )),
+            ),
+    );
+
+    // Detected Sources
+    let mut src_row = div().flex().flex_wrap().gap(px(10.));
+    if app.migration_sources.is_empty() {
+        src_row = src_row.child(
+            card(p)
+                .p(px(16.))
+                .w_full()
+                .text_size(px(12.5))
+                .text_color(p.muted)
+                .child("No Laragon, WAMP, or XAMPP installation auto-detected. Click Browse Custom Folder above."),
+        );
+    } else {
+        for src in &app.migration_sources {
+            let path = src.path.clone();
+            let active = app.migration_selected_path == path;
+            src_row = src_row.child(
+                card(p)
+                    .id(SharedString::from(format!("mig-src-{}", src.path)))
+                    .px(px(15.))
+                    .py(px(12.))
+                    .min_w(px(240.))
+                    .cursor_pointer()
+                    .border_color(if active { p.accent } else { p.border })
+                    .bg(if active { p.accent_soft } else { p.card })
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.migration_selected_path = path.clone();
+                        this.inspect_migration_async(path.clone());
+                        cx.notify();
+                    }))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child(SharedString::from(src.label.clone())),
+                    )
+                    .child(
+                        div()
+                            .font_family("JetBrains Mono")
+                            .text_size(px(11.5))
+                            .text_color(p.muted)
+                            .child(SharedString::from(src.path.clone())),
+                    ),
+            );
+        }
+    }
+    root = root.child(src_row);
+
+    // Inventory Preview
+    if let Some(ref inv) = app.migration_inventory {
+        let sites_mb = inv.sites_bytes as f64 / 1_048_576.0;
+        let db_mb = inv.db_bytes as f64 / 1_048_576.0;
+
+        root = root.child(
+            card(p)
+                .p(px(16.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .child(SharedString::from(format!(
+                                    "Detected Inventory ({} — {})",
+                                    inv.kind.to_uppercase(),
+                                    inv.source_path
+                                ))),
+                        )
+                        .when(inv.db_engine_running, |el| {
+                            el.child(pill(
+                                "⚠ Stop source DB before full copy",
+                                p.warning_soft,
+                                p.warning,
+                                p.warning,
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(px(11.))
+                                .rounded(px(9.))
+                                .bg(p.elevated)
+                                .child(div().text_size(px(11.)).text_color(p.muted).child("Sites"))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(format!(
+                                            "{} ({sites_mb:.1} MB)",
+                                            inv.sites.len()
+                                        ))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(px(11.))
+                                .rounded(px(9.))
+                                .bg(p.elevated)
+                                .child(div().text_size(px(11.)).text_color(p.muted).child("Databases"))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(format!(
+                                            "{} ({db_mb:.1} MB)",
+                                            inv.databases_found.len()
+                                        ))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(px(11.))
+                                .rounded(px(9.))
+                                .bg(p.elevated)
+                                .child(div().text_size(px(11.)).text_color(p.muted).child("PHP Versions"))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(inv.php_versions.len().to_string())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .p(px(11.))
+                                .rounded(px(9.))
+                                .bg(p.elevated)
+                                .child(div().text_size(px(11.)).text_color(p.muted).child("DB Engines"))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(inv.mysql_versions.len().to_string())),
+                                ),
+                        ),
+                ),
+        );
+    }
+
+    // Mode Selection + Execute Card
+    let is_link = app.migration_mode == "link";
+    let mut cfg_card = card(p)
+        .p(px(16.))
+        .flex()
+        .flex_col()
+        .gap(px(14.))
+        .child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .id("mig-mode-link")
+                        .flex_1()
+                        .p(px(13.))
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .bg(if is_link { p.accent_soft } else { p.elevated })
+                        .border_1()
+                        .border_color(if is_link { p.accent } else { p.border })
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.migration_mode = "link".into();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .child("⚡ Zero-Copy Link (Instant)"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .mt(px(3.))
+                                .child("Reads sites, runtimes & data directly from Laragon without duplicating a single byte."),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("mig-mode-copy")
+                        .flex_1()
+                        .p(px(13.))
+                        .rounded(px(10.))
+                        .cursor_pointer()
+                        .bg(if !is_link { p.accent_soft } else { p.elevated })
+                        .border_1()
+                        .border_color(if !is_link { p.accent } else { p.border })
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.migration_mode = "copy".into();
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.text)
+                                .child("📦 Safe Full Copy (Standalone)"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.muted)
+                                .mt(px(3.))
+                                .child("Copies runtimes, projects & databases into C:\\NeoLocalServer while keeping source untouched."),
+                        ),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .child(div().text_size(px(11.5)).text_color(p.muted).child("New Profile Name"))
+                        .child(app.mig_name_input.clone()),
+                )
+                .when(!is_link, |el| {
+                    el.child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted)
+                                    .child("Destination Root"),
+                            )
+                            .child(app.mig_dest_input.clone()),
+                    )
+                }),
+        );
+
+    if !is_link {
+        let checks = [
+            ("runtimes", "Runtimes (PHP, Apache, MariaDB…)", app.migration_include_runtimes),
+            ("sites", "Projects (www/)", app.migration_include_sites),
+            ("databases", "Databases (data/)", app.migration_include_databases),
+            ("vhosts", "Virtual Hosts", app.migration_include_vhosts),
+        ];
+        cfg_card = cfg_card.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .children(checks.into_iter().map(|(k, lbl, on)| {
+                    let key = k.to_string();
+                    div()
+                        .id(SharedString::from(format!("mig-chk-{k}")))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .bg(if on { p.success_soft } else { p.elevated })
+                        .border_1()
+                        .border_color(if on { p.success } else { p.border })
+                        .text_size(px(12.))
+                        .text_color(if on { p.success } else { p.text_secondary })
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            match key.as_str() {
+                                "runtimes" => this.migration_include_runtimes = !this.migration_include_runtimes,
+                                "sites" => this.migration_include_sites = !this.migration_include_sites,
+                                "databases" => this.migration_include_databases = !this.migration_include_databases,
+                                "vhosts" => this.migration_include_vhosts = !this.migration_include_vhosts,
+                                _ => {}
+                            }
+                            cx.notify();
+                        }))
+                        .child(SharedString::from(if on {
+                            format!("✓ {lbl}")
+                        } else {
+                            lbl.to_string()
+                        }))
+                })),
+        );
+    }
+
+    if let Some(ref prog) = app.migration_progress {
+        cfg_card = cfg_card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.accent)
+                        .child(SharedString::from(format!(
+                            "{} ({}%)",
+                            prog.message, prog.percent
+                        ))),
+                )
+                .child(progress_bar(prog.percent, p.accent, p)),
+        );
+    }
+
+    cfg_card = cfg_card.child(
+        div()
+            .flex()
+            .justify_end()
+            .child(
+                btn_primary(
+                    "mig-exec-btn",
+                    if is_link {
+                        "⚡ Link Workspace Now"
+                    } else {
+                        "▶ Start Safe Full Copy"
+                    },
+                    p,
+                )
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.run_migration_async(cx);
+                })),
+            ),
+    );
+    root = root.child(cfg_card);
+
+    if let Some(ref sum) = app.migration_summary {
+        let mb = sum.bytes_copied as f64 / 1_048_576.0;
+        root = root.child(
+            card(p)
+                .p(px(15.))
+                .border_color(p.success)
+                .flex()
+                .flex_col()
+                .gap(px(5.))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.success)
+                        .child(SharedString::from(format!(
+                            "✓ Migration Complete — Active Profile: {}",
+                            sum.profile.name
+                        ))),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.text_secondary)
+                        .child(SharedString::from(format!(
+                            "Mode: {} • {} files copied ({mb:.1} MB) • {} skipped",
+                            sum.mode, sum.items_copied, sum.skipped
+                        ))),
+                )
+                .when_some(sum.warning.clone(), |el, w| {
+                    el.child(div().text_size(px(12.)).text_color(p.warning).child(SharedString::from(w)))
+                }),
+        );
+    }
+
+    root
+}

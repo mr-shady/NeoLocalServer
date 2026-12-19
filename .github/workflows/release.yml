@@ -13,19 +13,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
       - uses: dtolnay/rust-toolchain@stable
-      - run: npm ci
-      - run: npm run build
-      - uses: tauri-apps/tauri-action@v0
+      - name: Run unit tests
+        run: cargo test
+      - name: Build Pure Rust + GPUI release binary
+        run: cargo build --release
+      - name: Build seamless in-place NSIS installer
+        shell: pwsh
+        run: |
+          makensis installer/setup.nsi
+          Get-Item installer/NeoLocalServer_*_x64-setup.exe
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/NeoLocalServer_*_x64-setup.exe
+          generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: v__VERSION__
-          releaseName: "NeoLocalServer v__VERSION__"
-          releaseBody: "See CHANGELOG.md for full release notes."
-          releaseDraft: false
-          prerelease: false
-          args: --bundles nsis

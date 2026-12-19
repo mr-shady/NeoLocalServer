@@ -1,0 +1,379 @@
+use crate::core::{database, open_url};
+use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
+use crate::ui::widgets::{brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill};
+use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+
+pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
+    let p = app.palette();
+    let engine = app
+        .db_overview
+        .as_ref()
+        .map(|o| o.engine.as_str())
+        .unwrap_or("mariadb");
+    let running = app.db_overview.as_ref().map(|o| o.running).unwrap_or(false);
+
+    let mut root = div().flex().flex_col().gap(px(16.));
+
+    // Header with Official MariaDB/MySQL Brand Icon + phpMyAdmin next to Refresh
+    root = root.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(brand_icon("mysql", Some(engine), 40., p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(
+                                        div()
+                                            .text_size(px(19.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child("Databases"),
+                                    )
+                                    .child(if running {
+                                        pill("Running", p.success_soft, p.success, p.success)
+                                    } else {
+                                        pill("Offline", p.warning_soft, p.warning, p.warning)
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(11.5))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(
+                                        app.db_overview
+                                            .as_ref()
+                                            .map(|o| {
+                                                format!(
+                                                    "{} {}  •  {}",
+                                                    o.engine.to_uppercase(),
+                                                    o.version,
+                                                    o.data_dir
+                                                )
+                                            })
+                                            .unwrap_or_else(|| "Loading database engine…".into()),
+                                    )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(!running, |el| {
+                        el.child(
+                            btn_primary("db-start-mysql", "▶ Start Database", p).on_click(
+                                cx.listener(|this, _ev, _w, cx| {
+                                    this.toggle_service_async("mysql".into(), cx);
+                                }),
+                            ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id("db-open-pma")
+                            .px(px(11.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(p.border)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+                            .on_click(cx.listener(|this, _ev, _w, _cx| {
+                                open_url(&this.core.phpmyadmin_url(None));
+                            }))
+                            .child(brand_icon("phpmyadmin", None, 20., p))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child("Open phpMyAdmin →"),
+                            ),
+                    )
+                    .child(
+                        btn_surface("db-refresh", "↻ Refresh", p).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.load_databases_async();
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            ),
+    );
+
+    // Create Database Bar
+    root = root.child(
+        card(p)
+            .p(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(div().flex_1().child(app.new_db_input.clone()))
+            .child(
+                btn_primary("db-create-btn", "+ Create Database", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        let name = this.new_db_input.read(cx).value().trim().to_string();
+                        if name.is_empty() {
+                            return;
+                        }
+                        let prof = this.core.active_profile();
+                        match database::create_database(&prof, &name) {
+                            Ok(m) => {
+                                this.new_db_input.update(cx, |i, cx| i.set_value("", cx));
+                                this.push_toast(ToastKind::Success, m, cx);
+                                this.load_databases_async();
+                            }
+                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                        }
+                    },
+                )),
+            ),
+    );
+
+    // Database List (Live or Offline directories)
+    if let Some(ref ov) = app.db_overview {
+        let dbs = if ov.running {
+            &ov.live_databases
+        } else {
+            &ov.offline_databases
+        };
+
+        let mut list_card = card(p).overflow_hidden().flex().flex_col().child(
+            div()
+                .px(px(16.))
+                .py(px(10.))
+                .bg(p.elevated)
+                .border_b_1()
+                .border_color(p.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.muted)
+                        .child(SharedString::from(format!(
+                            "{} ({})",
+                            if ov.running {
+                                "LIVE DATABASES"
+                            } else {
+                                "OFFLINE DATA DIRECTORIES"
+                            },
+                            dbs.len()
+                        ))),
+                ),
+        );
+
+        if dbs.is_empty() {
+            list_card = list_card.child(
+                div()
+                    .p(px(22.))
+                    .text_size(px(12.5))
+                    .text_color(p.muted)
+                    .child(SharedString::from(
+                        ov.error
+                            .clone()
+                            .unwrap_or_else(|| "No user databases found yet.".into()),
+                    )),
+            );
+        } else {
+            for db in dbs {
+                let db_pma = db.clone();
+                let db_cli = db.clone();
+                let db_bak = db.clone();
+                let db_del = db.clone();
+
+                list_card = list_card.child(
+                    div()
+                        .px(px(16.))
+                        .py(px(10.))
+                        .border_b_1()
+                        .border_color(p.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.))
+                        .hover(move |s| s.bg(p.elevated))
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(p.text)
+                                .child(SharedString::from(db.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    btn_small(
+                                        SharedString::from(format!("db-pma-{db}")),
+                                        "phpMyAdmin →",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, _cx| {
+                                        open_url(&this.core.phpmyadmin_url(Some(&db_pma)));
+                                    })),
+                                )
+                                .child(
+                                    btn_small(
+                                        SharedString::from(format!("db-sql-{db}")),
+                                        "SQL Client",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match database::open_database_in_client(&prof, &db_cli) {
+                                            Ok(m) => this.push_toast(ToastKind::Info, m, cx),
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    })),
+                                )
+                                .child(
+                                    btn_small(
+                                        SharedString::from(format!("db-bak-{db}")),
+                                        "Snapshot .sql",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match database::backup_database(&prof, &db_bak) {
+                                            Ok(f) => {
+                                                this.push_toast(
+                                                    ToastKind::Success,
+                                                    format!("Saved snapshot {}", f.file_name),
+                                                    cx,
+                                                );
+                                                this.load_databases_async();
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    })),
+                                )
+                                .child(
+                                    btn_danger(
+                                        SharedString::from(format!("db-del-{db}")),
+                                        "Delete",
+                                        p,
+                                    )
+                                    .py(px(4.5))
+                                    .px(px(8.5))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal =
+                                            Some(ActiveModal::ConfirmDeleteDb(db_del.clone()));
+                                        cx.notify();
+                                    })),
+                                ),
+                        ),
+                );
+            }
+        }
+        root = root.child(list_card);
+    }
+
+    // Saved SQL Snapshots
+    let mut bak_card = card(p).overflow_hidden().flex().flex_col().child(
+        div()
+            .px(px(16.))
+            .py(px(10.))
+            .bg(p.elevated)
+            .border_b_1()
+            .border_color(p.border)
+            .text_size(px(11.5))
+            .font_weight(FontWeight::BOLD)
+            .text_color(p.muted)
+            .child(SharedString::from(format!(
+                "SAVED SQL SNAPSHOTS ({})",
+                app.db_backups.len()
+            ))),
+    );
+    if app.db_backups.is_empty() {
+        bak_card = bak_card.child(
+            div()
+                .p(px(18.))
+                .text_size(px(12.))
+                .text_color(p.muted)
+                .child("No SQL snapshots yet. Click Snapshot .sql next to any database to back it up."),
+        );
+    } else {
+        for b in &app.db_backups {
+            let db_n = b.db_name.clone();
+            let path = b.path.clone();
+            let kb = (b.size_bytes as f64 / 1024.0).max(0.1);
+            bak_card = bak_card.child(
+                div()
+                    .px(px(16.))
+                    .py(px(9.))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(12.))
+                                    .text_color(p.text)
+                                    .child(SharedString::from(b.file_name.clone())),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(format!(
+                                        "DB: {}  •  {:.1} KB  •  {}",
+                                        b.db_name, kb, b.created_at
+                                    ))),
+                            ),
+                    )
+                    .child(
+                        btn_small(
+                            SharedString::from(format!("db-res-{}", b.file_name)),
+                            "Restore",
+                            p,
+                        )
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            let prof = this.core.active_profile();
+                            match database::restore_database(&prof, &db_n, &path) {
+                                Ok(m) => {
+                                    this.push_toast(ToastKind::Success, m, cx);
+                                    this.load_databases_async();
+                                }
+                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                            }
+                        })),
+                    ),
+            );
+        }
+    }
+
+    root.child(bak_card)
+}

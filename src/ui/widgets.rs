@@ -1,0 +1,371 @@
+use crate::ui::assets::brand_asset_path;
+use crate::ui::theme::{site_avatar_colors, stack_badge_colors, Palette};
+use gpui::{
+    canvas, div, fill, img, prelude::*, px, rgba, Bounds, Div, FontWeight, Hsla, PathBuilder,
+    Point, SharedString, Stateful,
+};
+use qrcode::{Color as QrColor, QrCode};
+
+/// Renders an authentic, full-color official brand SVG via GPUI's native resvg pipeline
+/// inside a crisp rounded tile with theme-calibrated backing so every logo pops clearly.
+pub fn brand_icon(id: &str, engine: Option<&str>, size_px: f32, p: Palette) -> Div {
+    let path = brand_asset_path(id, engine);
+    let is_mariadb = path == "brands/mariadb.svg";
+    let is_mailpit = path == "brands/mailpit.svg";
+    let is_logo = path == "brands/neolocalserver.svg";
+
+    let tile_bg: Hsla = if is_logo {
+        rgba(0x00000000).into()
+    } else if is_mariadb {
+        // Official MariaDB mark has dark navy strokes — crisp light surface ensures legibility
+        rgba(0xf8fafcff).into()
+    } else if is_mailpit {
+        rgba(0x0f172aff).into()
+    } else if p.is_dark {
+        rgba(0xffffff0f).into()
+    } else {
+        rgba(0x0f172a09).into()
+    };
+
+    let pad = if is_logo { 0.0 } else { (size_px * 0.14).clamp(3.0, 6.0) };
+
+    let mut tile = div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px((size_px * 0.24).clamp(5.0, 10.0)))
+        .bg(tile_bg)
+        .p(px(pad));
+
+    if !is_logo {
+        tile = tile.border_1().border_color(if is_mariadb {
+            rgba(0xcbd5e1aa).into()
+        } else {
+            p.border
+        });
+    }
+
+    tile.child(
+        img(SharedString::from(path))
+            .w(px(size_px - pad * 2.0))
+            .h(px(size_px - pad * 2.0)),
+    )
+}
+
+pub fn card(p: Palette) -> Div {
+    div()
+        .bg(p.card)
+        .border_1()
+        .border_color(p.border)
+        .rounded(px(12.))
+}
+
+pub fn btn_primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(13.))
+        .py(px(7.))
+        .rounded(px(8.))
+        .bg(p.accent)
+        .text_color(p.accent_text)
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .hover(move |s| s.bg(p.accent_hover))
+        .child(label.into())
+}
+
+pub fn btn_surface(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(11.))
+        .py(px(6.5))
+        .rounded(px(8.))
+        .bg(p.elevated)
+        .border_1()
+        .border_color(p.border)
+        .text_color(p.text)
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .child(label.into())
+}
+
+pub fn btn_danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(11.))
+        .py(px(6.5))
+        .rounded(px(8.))
+        .bg(p.danger_soft)
+        .border_1()
+        .border_color(p.danger)
+        .text_color(p.danger)
+        .text_size(px(12.))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .hover(move |s| s.bg(p.danger).text_color(rgba(0xffffffff)))
+        .child(label.into())
+}
+
+pub fn btn_small(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(8.5))
+        .py(px(4.5))
+        .rounded(px(6.5))
+        .bg(p.elevated)
+        .border_1()
+        .border_color(p.border)
+        .text_color(p.text_secondary)
+        .text_size(px(11.5))
+        .font_weight(FontWeight::MEDIUM)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(4.))
+        .hover(move |s| s.bg(p.hover).text_color(p.text).border_color(p.border_strong))
+        .child(label.into())
+}
+
+pub fn toggle_switch(id: impl Into<gpui::ElementId>, checked: bool, p: Palette) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(38.))
+        .h(px(21.))
+        .rounded(px(999.))
+        .p(px(2.5))
+        .bg(if checked { p.success } else { p.elevated })
+        .border_1()
+        .border_color(if checked { p.success } else { p.border_strong })
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_start()
+        .child(
+            div()
+                .w(px(15.))
+                .h(px(15.))
+                .rounded(px(999.))
+                .bg(rgba(0xffffffff))
+                .ml(px(if checked { 16. } else { 0. })),
+        )
+}
+
+pub fn status_dot(color: Hsla, size_px: f32) -> Div {
+    div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .rounded(px(999.))
+        .bg(color)
+        .flex_shrink_0()
+}
+
+pub fn pill(label: impl Into<SharedString>, bg: Hsla, fg: Hsla, border: Hsla) -> Div {
+    div()
+        .px(px(7.5))
+        .py(px(2.5))
+        .rounded(px(6.))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .text_color(fg)
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(label.into())
+}
+
+pub fn stack_badge(framework: &str, is_dark: bool) -> Div {
+    let label = if framework.trim().is_empty() {
+        "PHP"
+    } else {
+        framework.trim()
+    };
+    let c = stack_badge_colors(label, is_dark);
+    div()
+        .px(px(8.))
+        .py(px(2.5))
+        .rounded(px(6.))
+        .bg(c.bg)
+        .border_1()
+        .border_color(c.border)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .whitespace_nowrap()
+        .child(status_dot(c.dot, 5.5))
+        .child(
+            div()
+                .text_size(px(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(c.fg)
+                .child(SharedString::from(label.to_string())),
+        )
+}
+
+pub fn site_avatar(name: &str, size_px: f32, is_dark: bool) -> Div {
+    let c = site_avatar_colors(name, is_dark);
+    let ch = name
+        .chars()
+        .next()
+        .map(|c| c.to_ascii_uppercase().to_string())
+        .unwrap_or_else(|| "S".into());
+    div()
+        .w(px(size_px))
+        .h(px(size_px))
+        .rounded(px(9.))
+        .bg(c.bg)
+        .border_1()
+        .border_color(c.border)
+        .flex()
+        .items_center()
+        .justify_center()
+        .flex_shrink_0()
+        .text_color(c.fg)
+        .text_size(px(size_px * 0.44))
+        .font_weight(FontWeight::BOLD)
+        .child(SharedString::from(ch))
+}
+
+pub fn progress_bar(percent: u8, color: Hsla, p: Palette) -> Div {
+    let pct = percent.min(100) as f32 / 100.0;
+    div()
+        .w_full()
+        .h(px(7.))
+        .rounded(px(999.))
+        .bg(p.elevated)
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(gpui::relative(pct))
+                .rounded(px(999.))
+                .bg(color),
+        )
+}
+
+/// Hardware-accelerated GPUI canvas Sparkline chart for Monitoring CPU/RAM telemetry.
+pub fn sparkline_canvas(
+    samples: Vec<f32>,
+    stroke_color: Hsla,
+    fill_color: Hsla,
+    height_px: f32,
+) -> impl IntoElement {
+    canvas(
+        move |_bounds, _window, _cx| samples,
+        move |bounds, data, window, _cx| {
+            if data.len() < 2 {
+                return;
+            }
+            let w: f32 = bounds.size.width.into();
+            let h: f32 = bounds.size.height.into();
+            if w <= 4.0 || h <= 4.0 {
+                return;
+            }
+            let origin_x: f32 = bounds.origin.x.into();
+            let origin_y: f32 = bounds.origin.y.into();
+            let step = w / (data.len() - 1) as f32;
+            let pts: Vec<Point<gpui::Pixels>> = data
+                .iter()
+                .enumerate()
+                .map(|(i, val)| {
+                    let norm = (*val / 100.0).clamp(0.0, 1.0);
+                    Point::new(
+                        px(origin_x + i as f32 * step),
+                        px(origin_y + h - (norm * (h - 6.0)) - 3.0),
+                    )
+                })
+                .collect();
+
+            // Soft area fill beneath line
+            let mut area = PathBuilder::fill();
+            area.move_to(Point::new(px(origin_x), px(origin_y + h)));
+            for pt in &pts {
+                area.line_to(*pt);
+            }
+            area.line_to(Point::new(px(origin_x + w), px(origin_y + h)));
+            area.close();
+            if let Ok(path) = area.build() {
+                window.paint_path(path, fill_color);
+            }
+
+            // Crisp vector stroke
+            let mut line = PathBuilder::stroke(px(2.0));
+            line.move_to(pts[0]);
+            for pt in &pts[1..] {
+                line.line_to(*pt);
+            }
+            if let Ok(path) = line.build() {
+                window.paint_path(path, stroke_color);
+            }
+        },
+    )
+    .w_full()
+    .h(px(height_px))
+}
+
+/// Hardware-accelerated pixel-exact scannable QR code rendered directly on GPU.
+pub fn qr_canvas(payload: String, size_px: f32) -> impl IntoElement {
+    let matrix: Option<(usize, Vec<bool>)> = QrCode::new(payload.as_bytes()).ok().map(|code| {
+        let w = code.width();
+        let bits = code
+            .to_colors()
+            .into_iter()
+            .map(|c| matches!(c, QrColor::Dark))
+            .collect();
+        (w, bits)
+    });
+
+    div()
+        .p(px(12.))
+        .rounded(px(12.))
+        .bg(rgba(0xffffffff))
+        .child(
+            canvas(
+                move |_bounds, _window, _cx| matrix,
+                move |bounds, data, window, _cx| {
+                    let Some((n, bits)) = data else { return };
+                    if n == 0 {
+                        return;
+                    }
+                    let total: f32 = bounds.size.width.into();
+                    let cell = total / n as f32;
+                    let ox: f32 = bounds.origin.x.into();
+                    let oy: f32 = bounds.origin.y.into();
+                    let black: Hsla = rgba(0x0f172aff).into();
+
+                    for row in 0..n {
+                        for col in 0..n {
+                            if bits[row * n + col] {
+                                let rect = Bounds::new(
+                                    Point::new(px(ox + col as f32 * cell), px(oy + row as f32 * cell)),
+                                    gpui::size(px(cell.ceil()), px(cell.ceil())),
+                                );
+                                window.paint_quad(fill(rect, black));
+                            }
+                        }
+                    }
+                },
+            )
+            .w(px(size_px))
+            .h(px(size_px)),
+        )
+}

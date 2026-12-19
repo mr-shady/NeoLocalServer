@@ -1,0 +1,2410 @@
+use crate::core::bugs::{self, BugTicket, CreateBugInput};
+use crate::core::config::AppConfig;
+use crate::core::database::{self, BackupFile, DatabaseOverview};
+use crate::core::debug::{
+    self, CompatReport, DiagnosticCheck, LogEntry, LogSource, PhpIniState,
+};
+use crate::core::discovery::{self, DiscoveryResult, SystemRecommendations};
+use crate::core::hosts::{self, HostsInfo};
+use crate::core::migration::{
+    self, MigrationInventory, MigrationProgress, MigrationRequest, MigrationSource,
+    MigrationSummary,
+};
+use crate::core::monitor::{self, ActivePort, SystemMetrics};
+use crate::core::runtime_installer::{self, CatalogItem, InstallProgress};
+use crate::core::services::{self, ServiceStatus};
+use crate::core::sites::{self, ApacheConfigFile, SiteInfo};
+use crate::core::ssl::{self, SslStatus};
+use crate::core::tray::TrayController;
+use crate::core::tunnel::{self, TunnelProgress, TunnelStatus};
+use crate::core::updater::{self, ReleaseEntry, UpdateCheckResult, UpdateProgress};
+use crate::core::{open_in_explorer, open_url, runtime, CoreState};
+use crate::ui::modals;
+use crate::ui::pages;
+use crate::ui::text_input::{TextInput, TextInputEvent};
+use crate::ui::theme::{palette, Palette};
+use crate::ui::widgets::{brand_icon, btn_small, status_dot};
+use gpui::{
+    div, prelude::*, px, rgba, ClipboardItem, Context, Entity, FontWeight, MouseButton,
+    SharedString, Window,
+};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tray_icon::menu::MenuEvent;
+use tray_icon::{MouseButton as TrayMouseButton, MouseButtonState, TrayIconEvent};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Dashboard,
+    Sites,
+    Runtimes,
+    Databases,
+    Monitor,
+    Debug,
+    Migration,
+    Settings,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DebugTab {
+    Logs,
+    Bugs,
+    Diagnostics,
+    Compat,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SettingsTab {
+    General,
+    Appearance,
+    Services,
+    SslHosts,
+    Apache,
+    Profiles,
+    About,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum TopDropdown {
+    Profile,
+    Php,
+    ServiceVersion(String),
+    SitePhp(String),
+}
+
+#[derive(Clone, Debug)]
+pub enum ActiveModal {
+    StackWizard,
+    AddRuntime,
+    NewSite,
+    Tunnel { site_name: String, domain: String },
+    Qr { site_name: String, domain: String, url_http: String, url_https: String },
+    Hosts,
+    Vhost,
+    Updates,
+    ConfirmDeleteSite(String),
+    ConfirmDeleteDb(String),
+    NewProfile,
+    NewBug,
+}
+
+#[derive(Clone, Debug)]
+pub struct ToastItem {
+    pub id: u64,
+    pub kind: ToastKind,
+    pub message: String,
+    pub created_at: Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToastKind {
+    Success,
+    Error,
+    Info,
+}
+
+pub enum BgMsg {
+    Toast(ToastKind, String),
+    RefreshAll,
+    InstallProgress(InstallProgress),
+    InstallFinished(Result<String, String>),
+    TunnelProgress(TunnelProgress),
+    TunnelFinished(Result<String, String>),
+    MigrationProgress(MigrationProgress),
+    MigrationFinished(Result<MigrationSummary, String>),
+    UpdateChecked(UpdateCheckResult),
+    UpdateProgress(UpdateProgress),
+    UpdateDownloadFailed(String),
+    DbLoaded(DatabaseOverview, Vec<BackupFile>),
+    DiagnosticsLoaded(Vec<DiagnosticCheck>),
+    CompatLoaded(Result<CompatReport, String>),
+    PortsLoaded(Vec<ActivePort>),
+    HostsLoaded(Result<HostsInfo, String>),
+    ApacheFilesLoaded(Vec<ApacheConfigFile>, Option<(String, String)>),
+    MigrationInventoryLoaded(Result<MigrationInventory, String>),
+    ClearBusy,
+}
+
+pub struct NeoApp {
+    pub core: Arc<CoreState>,
+    pub bg_queue: Arc<Mutex<Vec<BgMsg>>>,
+    pub tray: Option<TrayController>,
+
+    // Core snapshots
+    pub config: AppConfig,
+    pub services: Vec<ServiceStatus>,
+    pub discovery: DiscoveryResult,
+    pub recs: SystemRecommendations,
+    pub catalog: Vec<CatalogItem>,
+    pub sites: Vec<SiteInfo>,
+    pub ssl_status: SslStatus,
+    pub tunnel_status: TunnelStatus,
+    pub metrics: Option<SystemMetrics>,
+    pub cpu_history: Vec<f32>,
+    pub ram_history: Vec<f32>,
+    pub active_ports: Vec<ActivePort>,
+    pub db_overview: Option<DatabaseOverview>,
+    pub db_backups: Vec<BackupFile>,
+    pub log_sources: Vec<LogSource>,
+    pub log_entries: Vec<LogEntry>,
+    pub selected_log_source: String,
+    pub log_level_filter: String,
+    pub diagnostics: Vec<DiagnosticCheck>,
+    pub compat_report: Option<CompatReport>,
+    pub compat_site: String,
+    pub compat_php: String,
+    pub bugs: Vec<BugTicket>,
+    pub bug_status_filter: String,
+    pub migration_sources: Vec<MigrationSource>,
+    pub migration_selected_path: String,
+    pub migration_mode: String, // "link" | "copy"
+    pub migration_include_runtimes: bool,
+    pub migration_include_sites: bool,
+    pub migration_include_databases: bool,
+    pub migration_include_vhosts: bool,
+    pub migration_inventory: Option<MigrationInventory>,
+    pub migration_summary: Option<MigrationSummary>,
+    pub hosts_info: Option<HostsInfo>,
+    pub apache_files: Vec<ApacheConfigFile>,
+    pub vhost_selected_path: Option<String>,
+    pub update_info: Option<UpdateCheckResult>,
+    pub changelog: Vec<ReleaseEntry>,
+    pub laragon_detected: Option<String>,
+
+    // Navigation & UI toggles
+    pub active_page: Page,
+    pub sites_view_grid: bool,
+    pub runtime_category: String,
+    pub selected_php_dir: String,
+    pub php_ini: Option<PhpIniState>,
+    pub debug_tab: DebugTab,
+    pub settings_tab: SettingsTab,
+    pub show_optional_services: bool,
+    pub open_dropdown: Option<TopDropdown>,
+    pub context_menu: Option<(f32, f32)>,
+    pub active_modal: Option<ActiveModal>,
+
+    // Wizard / Add Runtime multi-select state
+    pub wizard_tab: String, // "laragon" | "online"
+    pub wizard_laragon_cats: HashSet<String>,
+    pub selected_catalog_ids: HashSet<String>,
+    pub add_runtime_tab: String, // "catalog" | "local"
+    pub local_install_category: String,
+
+    // New site / bug state
+    pub new_site_template: String,
+    pub new_bug_severity: String,
+    pub new_bug_site: String,
+
+    // Live progress & toasts
+    pub busy_label: Option<String>,
+    pub install_progress: Option<InstallProgress>,
+    pub tunnel_progress: Option<TunnelProgress>,
+    pub migration_progress: Option<MigrationProgress>,
+    pub update_progress: Option<UpdateProgress>,
+    pub toasts: Vec<ToastItem>,
+    next_toast_id: u64,
+
+    // Native GPUI text inputs
+    pub site_search_input: Entity<TextInput>,
+    pub new_site_name_input: Entity<TextInput>,
+    pub ext_search_input: Entity<TextInput>,
+    pub new_db_input: Entity<TextInput>,
+    pub hosts_editor_input: Entity<TextInput>,
+    pub vhost_editor_input: Entity<TextInput>,
+    pub bug_title_input: Entity<TextInput>,
+    pub bug_desc_input: Entity<TextInput>,
+    pub mig_dest_input: Entity<TextInput>,
+    pub mig_name_input: Entity<TextInput>,
+    pub set_root_input: Entity<TextInput>,
+    pub set_www_input: Entity<TextInput>,
+    pub set_data_input: Entity<TextInput>,
+    pub set_tpl_input: Entity<TextInput>,
+    pub set_dbpass_input: Entity<TextInput>,
+    pub new_profile_name_input: Entity<TextInput>,
+    pub new_profile_root_input: Entity<TextInput>,
+    pub php_mem_input: Entity<TextInput>,
+    pub php_upload_input: Entity<TextInput>,
+    pub php_post_input: Entity<TextInput>,
+    pub php_exec_input: Entity<TextInput>,
+    pub local_folder_name_input: Entity<TextInput>,
+}
+
+impl NeoApp {
+    pub fn new(core: Arc<CoreState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let config = core.get_config();
+        let p = palette(&config.theme);
+        let profile = config.active_profile().clone();
+
+        let discovery = discovery::discover_all_with_pma(
+            Path::new(&profile.root_dir),
+            &profile.active_versions,
+            &profile.active_phpmyadmin,
+        );
+        let recs = discovery::get_system_recommendations(&profile);
+        let catalog = runtime_installer::get_runtime_catalog();
+        let services = {
+            let mut running = core.services.lock().unwrap();
+            services::collect_statuses(&profile, &mut running)
+        };
+        let sites = sites::scan_sites(&profile);
+        let ssl_status = ssl::get_ssl_status(&profile.resolved_ssl_dir());
+        let tunnel_status =
+            tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &core.tunnels);
+        let bugs_list = bugs::load_bugs_from(&bugs::bugs_file_path());
+        let log_sources = debug::list_log_sources(&profile);
+        let selected_log_source = log_sources
+            .iter()
+            .find(|s| s.exists)
+            .or_else(|| log_sources.first())
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
+        let log_entries = if !selected_log_source.is_empty() {
+            debug::read_parsed_logs(&profile, &selected_log_source, 250).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let migration_sources = migration::detect_migration_sources();
+        let laragon_detected = migration_sources
+            .iter()
+            .find(|s| s.kind == "laragon")
+            .map(|s| s.path.clone());
+        let migration_selected_path = migration_sources
+            .first()
+            .map(|s| s.path.clone())
+            .unwrap_or_default();
+        let changelog = updater::get_embedded_changelog();
+
+        let selected_php_dir = discovery
+            .php
+            .iter()
+            .find(|r| r.is_active)
+            .or_else(|| discovery.php.last())
+            .map(|r| r.path.clone())
+            .unwrap_or_default();
+        let php_ini = if !selected_php_dir.is_empty() {
+            debug::read_php_ini_state(Path::new(&selected_php_dir)).ok()
+        } else {
+            None
+        };
+
+        let tray = TrayController::create(&profile, &services, &sites).ok();
+
+        let site_search_input = cx.new(|cx| TextInput::new(cx, "Search projects…", "", p));
+        let new_site_name_input = cx.new(|cx| TextInput::new(cx, "e.g. my-store", "", p));
+        let ext_search_input = cx.new(|cx| TextInput::new(cx, "Filter PHP extensions…", "", p));
+        let new_db_input = cx.new(|cx| TextInput::new(cx, "new_database_name", "", p).monospace());
+        let hosts_editor_input =
+            cx.new(|cx| TextInput::new(cx, "Windows hosts content…", "", p).multiline(340.));
+        let vhost_editor_input =
+            cx.new(|cx| TextInput::new(cx, "Apache config content…", "", p).multiline(340.));
+        let bug_title_input = cx.new(|cx| TextInput::new(cx, "Short bug title…", "", p));
+        let bug_desc_input =
+            cx.new(|cx| TextInput::new(cx, "Reproduction steps / notes…", "", p).multiline(110.));
+        let mig_dest_input =
+            cx.new(|cx| TextInput::new(cx, r"C:\NeoLocalServer", r"C:\NeoLocalServer", p).monospace());
+        let mig_name_input =
+            cx.new(|cx| TextInput::new(cx, "Profile name", "Migrated Stack", p));
+        let set_root_input =
+            cx.new(|cx| TextInput::new(cx, r"C:\NeoLocalServer", profile.root_dir.clone(), p).monospace());
+        let set_www_input = cx.new(|cx| {
+            TextInput::new(cx, r"C:\NeoLocalServer\www", profile.document_root.clone(), p)
+                .monospace()
+        });
+        let set_data_input = cx.new(|cx| {
+            TextInput::new(cx, r"C:\NeoLocalServer\data", profile.data_dir.clone(), p).monospace()
+        });
+        let set_tpl_input = cx.new(|cx| {
+            TextInput::new(cx, "{name}.test", profile.hostname_template.clone(), p).monospace()
+        });
+        let set_dbpass_input = cx.new(|cx| {
+            TextInput::new(cx, "(empty by default)", profile.db_root_password.clone(), p).password()
+        });
+        let new_profile_name_input =
+            cx.new(|cx| TextInput::new(cx, "e.g. Client Workspace", "", p));
+        let new_profile_root_input =
+            cx.new(|cx| TextInput::new(cx, r"C:\NeoLocalServer-Client", "", p).monospace());
+        let local_folder_name_input =
+            cx.new(|cx| TextInput::new(cx, "e.g. php-8.4.5-nts", "", p).monospace());
+
+        let mem_val = php_ini
+            .as_ref()
+            .and_then(|i| i.settings.get("memory_limit"))
+            .cloned()
+            .unwrap_or_else(|| "512M".into());
+        let up_val = php_ini
+            .as_ref()
+            .and_then(|i| i.settings.get("upload_max_filesize"))
+            .cloned()
+            .unwrap_or_else(|| "256M".into());
+        let post_val = php_ini
+            .as_ref()
+            .and_then(|i| i.settings.get("post_max_size"))
+            .cloned()
+            .unwrap_or_else(|| "256M".into());
+        let exec_val = php_ini
+            .as_ref()
+            .and_then(|i| i.settings.get("max_execution_time"))
+            .cloned()
+            .unwrap_or_else(|| "300".into());
+
+        let php_mem_input = cx.new(|cx| TextInput::new(cx, "512M", mem_val, p).monospace());
+        let php_upload_input = cx.new(|cx| TextInput::new(cx, "256M", up_val, p).monospace());
+        let php_post_input = cx.new(|cx| TextInput::new(cx, "256M", post_val, p).monospace());
+        let php_exec_input = cx.new(|cx| TextInput::new(cx, "300", exec_val, p).monospace());
+
+        // Subscribe to search inputs so typing filters live immediately
+        cx.subscribe(&site_search_input, |_this, _ent, _ev: &TextInputEvent, cx| {
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&ext_search_input, |_this, _ent, _ev: &TextInputEvent, cx| {
+            cx.notify();
+        })
+        .detach();
+
+        let has_core_stack = !discovery.php.is_empty()
+            && !discovery.mysql.is_empty()
+            && (!discovery.apache.is_empty() || !discovery.nginx.is_empty());
+
+        let initial_modal = if !config.setup_wizard_completed && !has_core_stack {
+            Some(ActiveModal::StackWizard)
+        } else {
+            None
+        };
+
+        let mut wizard_laragon_cats = HashSet::new();
+        for c in ["apache", "php", "mysql", "phpmyadmin", "mailpit", "memcached"] {
+            wizard_laragon_cats.insert(c.to_string());
+        }
+        let mut selected_catalog_ids = HashSet::new();
+        for item in &catalog {
+            if item.recommended
+                && matches!(item.category.as_str(), "apache" | "php" | "mysql" | "phpmyadmin")
+            {
+                selected_catalog_ids.insert(item.id.clone());
+            }
+        }
+
+        let wizard_tab = if laragon_detected.is_some() {
+            "laragon".into()
+        } else {
+            "online".into()
+        };
+
+        let compat_site = sites.first().map(|s| s.name.clone()).unwrap_or_default();
+        let compat_php = discovery
+            .php
+            .last()
+            .map(|r| r.folder_name.clone())
+            .unwrap_or_default();
+        let new_bug_site = sites.first().map(|s| s.name.clone()).unwrap_or_else(|| "general".into());
+
+        // Minimize-to-tray behavior on window close
+        let core_close = Arc::clone(&core);
+        window.on_window_should_close(cx, move |window, _cx| {
+            let minimize = core_close.config.lock().unwrap().minimize_to_tray;
+            if minimize {
+                window.minimize_window();
+                false
+            } else {
+                core_close.shutdown_everything();
+                true
+            }
+        });
+
+        let bg_queue = Arc::new(Mutex::new(Vec::new()));
+
+        let mut app = Self {
+            core,
+            bg_queue,
+            tray,
+            config,
+            services,
+            discovery,
+            recs,
+            catalog,
+            sites,
+            ssl_status,
+            tunnel_status,
+            metrics: None,
+            cpu_history: Vec::new(),
+            ram_history: Vec::new(),
+            active_ports: Vec::new(),
+            db_overview: None,
+            db_backups: Vec::new(),
+            log_sources,
+            log_entries,
+            selected_log_source,
+            log_level_filter: "all".into(),
+            diagnostics: Vec::new(),
+            compat_report: None,
+            compat_site,
+            compat_php,
+            bugs: bugs_list,
+            bug_status_filter: "all".into(),
+            migration_sources,
+            migration_selected_path,
+            migration_mode: "link".into(),
+            migration_include_runtimes: true,
+            migration_include_sites: true,
+            migration_include_databases: true,
+            migration_include_vhosts: true,
+            migration_inventory: None,
+            migration_summary: None,
+            hosts_info: None,
+            apache_files: Vec::new(),
+            vhost_selected_path: None,
+            update_info: None,
+            changelog,
+            laragon_detected,
+            active_page: Page::Dashboard,
+            sites_view_grid: true,
+            runtime_category: "apache".into(),
+            selected_php_dir,
+            php_ini,
+            debug_tab: DebugTab::Logs,
+            settings_tab: SettingsTab::General,
+            show_optional_services: false,
+            open_dropdown: None,
+            context_menu: None,
+            active_modal: initial_modal,
+            wizard_tab,
+            wizard_laragon_cats,
+            selected_catalog_ids,
+            add_runtime_tab: "catalog".into(),
+            local_install_category: "php".into(),
+            new_site_template: "php".into(),
+            new_bug_severity: "medium".into(),
+            new_bug_site,
+            busy_label: None,
+            install_progress: None,
+            tunnel_progress: None,
+            migration_progress: None,
+            update_progress: None,
+            toasts: Vec::new(),
+            next_toast_id: 1,
+            site_search_input,
+            new_site_name_input,
+            ext_search_input,
+            new_db_input,
+            hosts_editor_input,
+            vhost_editor_input,
+            bug_title_input,
+            bug_desc_input,
+            mig_dest_input,
+            mig_name_input,
+            set_root_input,
+            set_www_input,
+            set_data_input,
+            set_tpl_input,
+            set_dbpass_input,
+            new_profile_name_input,
+            new_profile_root_input,
+            php_mem_input,
+            php_upload_input,
+            php_post_input,
+            php_exec_input,
+            local_folder_name_input,
+        };
+
+        // Trigger initial background update check (if enabled)
+        if app.config.auto_check_updates {
+            app.check_updates_async(false);
+        }
+
+        // Start 120ms UI message + tray poller and 1.5s live metrics/services poller
+        app.start_timers(window, cx);
+        app
+    }
+
+    pub fn palette(&self) -> Palette {
+        palette(&self.config.theme)
+    }
+
+    pub fn sync_input_palettes(&self, cx: &mut Context<Self>) {
+        let p = self.palette();
+        let inputs = [
+            &self.site_search_input,
+            &self.new_site_name_input,
+            &self.ext_search_input,
+            &self.new_db_input,
+            &self.hosts_editor_input,
+            &self.vhost_editor_input,
+            &self.bug_title_input,
+            &self.bug_desc_input,
+            &self.mig_dest_input,
+            &self.mig_name_input,
+            &self.set_root_input,
+            &self.set_www_input,
+            &self.set_data_input,
+            &self.set_tpl_input,
+            &self.set_dbpass_input,
+            &self.new_profile_name_input,
+            &self.new_profile_root_input,
+            &self.php_mem_input,
+            &self.php_upload_input,
+            &self.php_post_input,
+            &self.php_exec_input,
+            &self.local_folder_name_input,
+        ];
+        for inp in inputs {
+            inp.update(cx, |i, cx| {
+                i.set_palette(p);
+                cx.notify();
+            });
+        }
+    }
+
+    pub fn push_toast(&mut self, kind: ToastKind, message: impl Into<String>, cx: &mut Context<Self>) {
+        let id = self.next_toast_id;
+        self.next_toast_id += 1;
+        self.toasts.push(ToastItem {
+            id,
+            kind,
+            message: message.into(),
+            created_at: Instant::now(),
+        });
+        if self.toasts.len() > 4 {
+            self.toasts.remove(0);
+        }
+        cx.notify();
+    }
+
+    pub fn copy_text(&mut self, text: String, label: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.push_toast(ToastKind::Info, format!("Copied {label}"), cx);
+    }
+
+    pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.config = self.core.get_config();
+        let profile = self.config.active_profile().clone();
+        self.discovery = discovery::discover_all_with_pma(
+            Path::new(&profile.root_dir),
+            &profile.active_versions,
+            &profile.active_phpmyadmin,
+        );
+        self.recs = discovery::get_system_recommendations(&profile);
+        self.services = {
+            let mut running = self.core.services.lock().unwrap();
+            services::collect_statuses(&profile, &mut running)
+        };
+        self.sites = sites::scan_sites(&profile);
+        self.ssl_status = ssl::get_ssl_status(&profile.resolved_ssl_dir());
+        self.tunnel_status =
+            tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &self.core.tunnels);
+        self.bugs = bugs::load_bugs_from(&bugs::bugs_file_path());
+        self.log_sources = debug::list_log_sources(&profile);
+
+        if self.selected_php_dir.is_empty()
+            || !self.discovery.php.iter().any(|r| r.path == self.selected_php_dir)
+        {
+            self.selected_php_dir = self
+                .discovery
+                .php
+                .iter()
+                .find(|r| r.is_active)
+                .or_else(|| self.discovery.php.last())
+                .map(|r| r.path.clone())
+                .unwrap_or_default();
+        }
+        self.reload_php_ini(cx);
+
+        if let Some(ref mut tray) = self.tray {
+            tray.refresh_if_changed(&profile, &self.services, &self.sites, false);
+        }
+
+        // Keep Settings inputs synchronized with active profile
+        let root_dir = profile.root_dir.clone();
+        let www_dir = profile.document_root.clone();
+        let data_dir = profile.data_dir.clone();
+        let tpl = profile.hostname_template.clone();
+        let dbpass = profile.db_root_password.clone();
+        self.set_root_input.update(cx, |i, cx| i.set_value(root_dir, cx));
+        self.set_www_input.update(cx, |i, cx| i.set_value(www_dir, cx));
+        self.set_data_input.update(cx, |i, cx| i.set_value(data_dir, cx));
+        self.set_tpl_input.update(cx, |i, cx| i.set_value(tpl, cx));
+        self.set_dbpass_input.update(cx, |i, cx| i.set_value(dbpass, cx));
+
+        self.sync_input_palettes(cx);
+        cx.notify();
+    }
+
+    pub fn reload_php_ini(&mut self, cx: &mut Context<Self>) {
+        if self.selected_php_dir.is_empty() {
+            self.php_ini = None;
+            return;
+        }
+        self.php_ini = debug::read_php_ini_state(Path::new(&self.selected_php_dir)).ok();
+        if let Some(ref ini) = self.php_ini {
+            let get = |k: &str, d: &str| ini.settings.get(k).cloned().unwrap_or_else(|| d.into());
+            let m = get("memory_limit", "512M");
+            let u = get("upload_max_filesize", "256M");
+            let po = get("post_max_size", "256M");
+            let ex = get("max_execution_time", "300");
+            self.php_mem_input.update(cx, |i, cx| i.set_value(m, cx));
+            self.php_upload_input.update(cx, |i, cx| i.set_value(u, cx));
+            self.php_post_input.update(cx, |i, cx| i.set_value(po, cx));
+            self.php_exec_input.update(cx, |i, cx| i.set_value(ex, cx));
+        }
+    }
+
+    pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.active_page = page;
+        self.open_dropdown = None;
+        self.context_menu = None;
+        match page {
+            Page::Databases => self.load_databases_async(),
+            Page::Monitor => self.load_ports_async(),
+            Page::Debug => {
+                self.reload_logs(cx);
+                if self.diagnostics.is_empty() {
+                    self.run_diagnostics_async();
+                }
+            }
+            Page::Migration => {
+                self.migration_sources = migration::detect_migration_sources();
+                if self.migration_inventory.is_none() && !self.migration_selected_path.is_empty() {
+                    let p = self.migration_selected_path.clone();
+                    self.inspect_migration_async(p);
+                }
+            }
+            Page::Settings => {
+                if self.hosts_info.is_none() {
+                    self.load_hosts_async();
+                }
+                if self.apache_files.is_empty() {
+                    self.load_apache_files_async(None);
+                }
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn start_timers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Fast 120ms poller for background messages, toasts expiry, and system tray events
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(120))
+                    .await;
+                let keep_going = this.update_in(cx, |app, window, cx| {
+                    app.drain_bg_messages(cx);
+                    app.poll_tray_events(window, cx);
+                    // Expire toasts after 5.5s
+                    let before = app.toasts.len();
+                    app.toasts
+                        .retain(|t| t.created_at.elapsed() < Duration::from_millis(5500));
+                    if app.toasts.len() != before {
+                        cx.notify();
+                    }
+                });
+                if keep_going.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        // 1.5s live telemetry & services heartbeat
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(1500))
+                    .await;
+                let res = this.update(cx, |app, cx| {
+                    let profile = app.core.active_profile();
+                    let statuses = {
+                        let mut running = app.core.services.lock().unwrap();
+                        services::collect_statuses(&profile, &mut running)
+                    };
+                    let tracked: Vec<(String, Option<u32>, u64)> = statuses
+                        .iter()
+                        .map(|s| (s.id.clone(), s.pid, s.uptime_secs))
+                        .collect();
+                    let metrics = {
+                        let mut sys = app.core.sys.lock().unwrap();
+                        monitor::collect_system_metrics(&mut sys, &profile, &tracked)
+                    };
+                    app.services = statuses;
+                    app.cpu_history.push(metrics.cpu_percent);
+                    if app.cpu_history.len() > 48 {
+                        app.cpu_history.remove(0);
+                    }
+                    app.ram_history.push(metrics.memory_percent);
+                    if app.ram_history.len() > 48 {
+                        app.ram_history.remove(0);
+                    }
+                    app.metrics = Some(metrics);
+                    app.tunnel_status = tunnel::collect_tunnel_status(
+                        Path::new(&profile.root_dir),
+                        &app.core.tunnels,
+                    );
+
+                    // Pick up notices from background www/ site watcher or auto-start
+                    let auto_notice = app.core.auto_sync_notice.lock().unwrap().take();
+                    if let Some(notice) = auto_notice {
+                        app.sites = sites::scan_sites(&profile);
+                        app.push_toast(ToastKind::Info, notice, cx);
+                    }
+
+                    if let Some(ref mut tray) = app.tray {
+                        tray.refresh_if_changed(&profile, &app.services, &app.sites, false);
+                    }
+                    cx.notify();
+                });
+                if res.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn drain_bg_messages(&mut self, cx: &mut Context<Self>) {
+        let msgs: Vec<BgMsg> = {
+            let mut q = self.bg_queue.lock().unwrap();
+            std::mem::take(&mut *q)
+        };
+        if msgs.is_empty() {
+            return;
+        }
+        for msg in msgs {
+            match msg {
+                BgMsg::Toast(k, m) => self.push_toast(k, m, cx),
+                BgMsg::RefreshAll => self.refresh_all(cx),
+                BgMsg::InstallProgress(p) => {
+                    self.install_progress = Some(p);
+                    cx.notify();
+                }
+                BgMsg::InstallFinished(res) => {
+                    self.busy_label = None;
+                    self.install_progress = None;
+                    match res {
+                        Ok(m) => {
+                            self.push_toast(ToastKind::Success, m, cx);
+                            if matches!(
+                                self.active_modal,
+                                Some(ActiveModal::StackWizard) | Some(ActiveModal::AddRuntime)
+                            ) {
+                                self.active_modal = None;
+                            }
+                        }
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    self.refresh_all(cx);
+                }
+                BgMsg::TunnelProgress(p) => {
+                    self.tunnel_progress = Some(p);
+                    cx.notify();
+                }
+                BgMsg::TunnelFinished(res) => {
+                    self.busy_label = None;
+                    self.tunnel_progress = None;
+                    match res {
+                        Ok(m) => self.push_toast(ToastKind::Success, m, cx),
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    self.refresh_all(cx);
+                }
+                BgMsg::MigrationProgress(p) => {
+                    self.migration_progress = Some(p);
+                    cx.notify();
+                }
+                BgMsg::MigrationFinished(res) => {
+                    self.busy_label = None;
+                    self.migration_progress = None;
+                    match res {
+                        Ok(s) => {
+                            self.migration_summary = Some(s);
+                            self.push_toast(
+                                ToastKind::Success,
+                                "Migration completed and profile activated.",
+                                cx,
+                            );
+                            self.refresh_all(cx);
+                        }
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                }
+                BgMsg::UpdateChecked(info) => {
+                    self.busy_label = None;
+                    self.update_info = Some(info);
+                    cx.notify();
+                }
+                BgMsg::UpdateProgress(p) => {
+                    self.update_progress = Some(p);
+                    cx.notify();
+                }
+                BgMsg::UpdateDownloadFailed(e) => {
+                    self.busy_label = None;
+                    self.update_progress = None;
+                    self.push_toast(ToastKind::Error, e, cx);
+                }
+                BgMsg::DbLoaded(ov, backups) => {
+                    self.busy_label = None;
+                    self.db_overview = Some(ov);
+                    self.db_backups = backups;
+                    cx.notify();
+                }
+                BgMsg::DiagnosticsLoaded(list) => {
+                    self.busy_label = None;
+                    self.diagnostics = list;
+                    cx.notify();
+                }
+                BgMsg::CompatLoaded(res) => {
+                    self.busy_label = None;
+                    match res {
+                        Ok(rep) => self.compat_report = Some(rep),
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    cx.notify();
+                }
+                BgMsg::PortsLoaded(ports) => {
+                    self.active_ports = ports;
+                    cx.notify();
+                }
+                BgMsg::HostsLoaded(res) => match res {
+                    Ok(info) => {
+                        let raw = info.raw_content.clone();
+                        self.hosts_info = Some(info);
+                        self.hosts_editor_input.update(cx, |i, cx| i.set_value(raw, cx));
+                        cx.notify();
+                    }
+                    Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                },
+                BgMsg::ApacheFilesLoaded(files, selected) => {
+                    self.apache_files = files;
+                    if let Some((path, content)) = selected {
+                        self.vhost_selected_path = Some(path);
+                        self.vhost_editor_input
+                            .update(cx, |i, cx| i.set_value(content, cx));
+                    }
+                    cx.notify();
+                }
+                BgMsg::MigrationInventoryLoaded(res) => {
+                    self.busy_label = None;
+                    match res {
+                        Ok(inv) => self.migration_inventory = Some(inv),
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    cx.notify();
+                }
+                BgMsg::ClearBusy => {
+                    self.busy_label = None;
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    fn poll_tray_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while let Ok(ev) = TrayIconEvent::receiver().try_recv() {
+            if let TrayIconEvent::Click {
+                button: TrayMouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = ev
+            {
+                window.activate_window();
+            }
+        }
+        while let Ok(ev) = MenuEvent::receiver().try_recv() {
+            let id = ev.id.0.as_str();
+            if let Some(url) = id.strip_prefix("site::") {
+                open_url(url);
+                continue;
+            }
+            if let Some(svc_id) = id.strip_prefix("svc::") {
+                self.toggle_service_async(svc_id.to_string(), cx);
+                continue;
+            }
+            if let Some(tool) = id.strip_prefix("tool::") {
+                let profile = self.core.active_profile();
+                match tool {
+                    "localhost" => open_url(&self.core.localhost_url()),
+                    "terminal" => {
+                        let _ = services::open_terminal_with_env(&profile, None);
+                    }
+                    "www" => {
+                        let _ = open_in_explorer(&profile.document_root);
+                    }
+                    "root" => {
+                        let _ = open_in_explorer(&profile.root_dir);
+                    }
+                    "hosts" => {
+                        let _ = hosts::open_hosts_in_editor(Path::new(&profile.root_dir));
+                    }
+                    "phpmyadmin" => open_url(&self.core.phpmyadmin_url(None)),
+                    "mailpit" => {
+                        let ui = profile
+                            .services
+                            .get("mailpit")
+                            .and_then(|s| s.ui_port)
+                            .unwrap_or(8025);
+                        open_url(&format!("http://localhost:{ui}"));
+                    }
+                    "sync" => self.sync_sites_ssl_hosts_async(cx),
+                    _ => {}
+                }
+                continue;
+            }
+            match id {
+                "open" => window.activate_window(),
+                "start_all" => self.start_all_async(cx),
+                "stop_all" => self.stop_all_async(cx),
+                "reload_web" => self.reload_web_async(cx),
+                "check_updates" => {
+                    window.activate_window();
+                    self.active_modal = Some(ActiveModal::Updates);
+                    self.check_updates_async(true);
+                    cx.notify();
+                }
+                "quit" => {
+                    self.core.shutdown_everything();
+                    cx.quit();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // --- Async Core Action Dispatchers ---
+
+    pub fn start_all_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Starting services…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = core.start_all_services();
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
+            if !res.started.is_empty() {
+                lock.push(BgMsg::Toast(ToastKind::Success, res.started.join(" • ")));
+            }
+            if !res.errors.is_empty() {
+                lock.push(BgMsg::Toast(ToastKind::Error, res.errors.join(" • ")));
+            } else if res.started.is_empty() && !res.skipped.is_empty() {
+                lock.push(BgMsg::Toast(ToastKind::Info, res.skipped.join(" • ")));
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn stop_all_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Stopping services…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let msgs = core.stop_all_services();
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
+            lock.push(BgMsg::Toast(
+                ToastKind::Info,
+                if msgs.is_empty() {
+                    "No managed services were running.".into()
+                } else {
+                    msgs.join(" • ")
+                },
+            ));
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn reload_web_async(&mut self, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        cx.notify();
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let mut running = core.services.lock().unwrap();
+            let res = if running.contains_key("apache") {
+                services::reload_service("apache", &profile, &mut running)
+            } else if running.contains_key("nginx") {
+                services::reload_service("nginx", &profile, &mut running)
+            } else {
+                Err("No web server is currently running.".into())
+            };
+            drop(running);
+            let mut lock = q.lock().unwrap();
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn toggle_service_async(&mut self, service_id: String, cx: &mut Context<Self>) {
+        let is_running = self
+            .services
+            .iter()
+            .find(|s| s.id == service_id)
+            .map(|s| s.running)
+            .unwrap_or(false);
+        self.busy_label = Some(format!(
+            "{} {}…",
+            if is_running { "Stopping" } else { "Starting" },
+            service_id
+        ));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let res = {
+                let mut running = core.services.lock().unwrap();
+                if is_running {
+                    services::stop_service(&service_id, &profile, &mut running)
+                } else {
+                    services::start_service(&service_id, &profile, &mut running)
+                }
+            };
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn reload_service_async(&mut self, service_id: String, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        cx.notify();
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let res = {
+                let mut running = core.services.lock().unwrap();
+                services::reload_service(&service_id, &profile, &mut running)
+            };
+            let mut lock = q.lock().unwrap();
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn trust_root_ca_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Trusting Root CA & reloading HTTPS…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = core.trust_root_ca_and_reload();
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn sync_sites_ssl_hosts_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Syncing vhosts, SSL & Windows hosts…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = core.sync_sites_hosts_and_ssl();
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn load_databases_async(&self) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let ov = database::list_databases_full(&profile);
+            let backups = database::list_backups(&profile);
+            q.lock().unwrap().push(BgMsg::DbLoaded(ov, backups));
+        });
+    }
+
+    pub fn load_ports_async(&self) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let ports = {
+                let mut sys = core.sys.lock().unwrap();
+                monitor::get_active_ports(&mut sys, &profile)
+            };
+            q.lock().unwrap().push(BgMsg::PortsLoaded(ports));
+        });
+    }
+
+    pub fn run_diagnostics_async(&self) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let checks = debug::run_health_diagnostics(&profile);
+            q.lock().unwrap().push(BgMsg::DiagnosticsLoaded(checks));
+        });
+    }
+
+    pub fn scan_compat_async(&mut self, site: String, php_folder: String, cx: &mut Context<Self>) {
+        self.busy_label = Some(format!("Scanning {site} with {php_folder}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let res = debug::scan_php_compatibility(&profile, &site, &php_folder);
+            q.lock().unwrap().push(BgMsg::CompatLoaded(res));
+        });
+    }
+
+    pub fn load_hosts_async(&self) {
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = hosts::read_hosts_file(&hosts::default_hosts_path());
+            q.lock().unwrap().push(BgMsg::HostsLoaded(res));
+        });
+    }
+
+    pub fn load_apache_files_async(&self, select_site_name: Option<String>) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let files = sites::list_apache_configs(&profile);
+            let picked = if let Some(ref site) = select_site_name {
+                files
+                    .iter()
+                    .find(|f| f.name.to_ascii_lowercase().contains(&site.to_ascii_lowercase()))
+                    .or_else(|| files.first())
+            } else {
+                files.first()
+            };
+            let selected = picked.and_then(|f| {
+                std::fs::read_to_string(&f.path)
+                    .ok()
+                    .map(|c| (f.path.clone(), c))
+            });
+            q.lock()
+                .unwrap()
+                .push(BgMsg::ApacheFilesLoaded(files, selected));
+        });
+    }
+
+    pub fn inspect_migration_async(&self, path: String) {
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = migration::inspect_migration_source(&path);
+            q.lock()
+                .unwrap()
+                .push(BgMsg::MigrationInventoryLoaded(res));
+        });
+    }
+
+    pub fn run_migration_async(&mut self, cx: &mut Context<Self>) {
+        let req = MigrationRequest {
+            source_path: self.migration_selected_path.clone(),
+            mode: self.migration_mode.clone(),
+            destination_root: Some(self.mig_dest_input.read(cx).value().trim().to_string())
+                .filter(|s| !s.is_empty()),
+            profile_name: self.mig_name_input.read(cx).value().trim().to_string(),
+            include_runtimes: self.migration_include_runtimes,
+            include_sites: self.migration_include_sites,
+            include_databases: self.migration_include_databases,
+            include_vhosts: self.migration_include_vhosts,
+        };
+        self.busy_label = Some("Running migration…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let q_prog = Arc::clone(&q);
+            let res = migration::execute_migration(req, move |prog| {
+                q_prog.lock().unwrap().push(BgMsg::MigrationProgress(prog));
+            });
+            let final_res = match res {
+                Ok(summary) => {
+                    let mut cfg = core.config.lock().unwrap();
+                    cfg.active_profile_id = summary.profile.id.clone();
+                    cfg.profiles.push(summary.profile.clone());
+                    let _ = cfg.save();
+                    Ok(summary)
+                }
+                Err(e) => Err(e),
+            };
+            q.lock().unwrap().push(BgMsg::MigrationFinished(final_res));
+        });
+    }
+
+    pub fn download_selected_catalog_async(&mut self, items: Vec<CatalogItem>, mark_wizard: bool, cx: &mut Context<Self>) {
+        if items.is_empty() {
+            self.push_toast(ToastKind::Info, "Select at least one runtime to install.", cx);
+            return;
+        }
+        self.core.reset_cancel();
+        self.busy_label = Some(format!("Installing {} module(s)…", items.len()));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let mut installed_count = 0usize;
+            let mut last_err: Option<String> = None;
+            for item in items {
+                if core.cancel_install.load(std::sync::atomic::Ordering::SeqCst) {
+                    last_err = Some("Installation cancelled.".into());
+                    break;
+                }
+                let mut profile = core.active_profile();
+                let q_prog = Arc::clone(&q);
+                match runtime_installer::download_and_install_runtime(
+                    &profile,
+                    &item.id,
+                    &item.category,
+                    &item.url,
+                    &item.folder_name,
+                    &core.cancel_install,
+                    move |prog| {
+                        q_prog.lock().unwrap().push(BgMsg::InstallProgress(prog));
+                    },
+                )
+                .await
+                {
+                    Ok(_) => {
+                        let _ = runtime_installer::auto_configure_after_install(
+                            &mut profile,
+                            &item.category,
+                            &item.folder_name,
+                        );
+                        {
+                            let mut cfg = core.config.lock().unwrap();
+                            *cfg.active_profile_mut() = profile;
+                            let _ = cfg.save();
+                        }
+                        installed_count += 1;
+                    }
+                    Err(e) => {
+                        last_err = Some(format!("{}: {e}", item.label));
+                        if e.contains("cancelled") {
+                            break;
+                        }
+                    }
+                }
+            }
+            if mark_wizard && installed_count > 0 {
+                let mut cfg = core.config.lock().unwrap();
+                cfg.setup_wizard_completed = true;
+                let _ = cfg.save();
+            }
+            let res = if installed_count > 0 && last_err.is_none() {
+                Ok(format!(
+                    "Installed & auto-configured {installed_count} module(s) ready to use."
+                ))
+            } else if installed_count > 0 {
+                Ok(format!(
+                    "Installed {installed_count} module(s) ({}).",
+                    last_err.unwrap_or_default()
+                ))
+            } else {
+                Err(last_err.unwrap_or_else(|| "Nothing installed.".into()))
+            };
+            q.lock().unwrap().push(BgMsg::InstallFinished(res));
+        });
+    }
+
+    pub fn import_laragon_stack_async(&mut self, cx: &mut Context<Self>) {
+        let Some(laragon_path) = self.laragon_detected.clone() else {
+            return;
+        };
+        let cats: Vec<String> = self.wizard_laragon_cats.iter().cloned().collect();
+        if cats.is_empty() {
+            self.push_toast(ToastKind::Info, "Select at least one component.", cx);
+            return;
+        }
+        self.core.reset_cancel();
+        self.busy_label = Some("Importing stack from Laragon…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let mut profile = core.active_profile();
+            let q_prog = Arc::clone(&q);
+            let res = runtime_installer::import_stack_from_laragon(
+                &mut profile,
+                &laragon_path,
+                &cats,
+                &core.cancel_install,
+                move |prog| {
+                    q_prog.lock().unwrap().push(BgMsg::InstallProgress(prog));
+                },
+            );
+            let out = match res {
+                Ok(list) => {
+                    let mut cfg = core.config.lock().unwrap();
+                    *cfg.active_profile_mut() = profile;
+                    cfg.setup_wizard_completed = true;
+                    let _ = cfg.save();
+                    Ok(format!(
+                        "Imported & configured {} component(s) from Laragon.",
+                        list.len()
+                    ))
+                }
+                Err(e) => Err(e),
+            };
+            q.lock().unwrap().push(BgMsg::InstallFinished(out));
+        });
+    }
+
+    pub fn install_cloudflared_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Downloading Cloudflare Tunnel…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let root = core.active_profile().root_dir;
+            let q_prog = Arc::clone(&q);
+            let res = tunnel::install_cloudflared(Path::new(&root), move |prog| {
+                q_prog.lock().unwrap().push(BgMsg::TunnelProgress(prog));
+            })
+            .await;
+            let mapped = res.map(|_| "Cloudflare Tunnel installed & ready.".to_string());
+            q.lock().unwrap().push(BgMsg::TunnelFinished(mapped));
+        });
+    }
+
+    pub fn start_tunnel_async(&mut self, site_name: String, domain: String, cx: &mut Context<Self>) {
+        self.busy_label = Some(format!("Opening public tunnel for {domain}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let ap_on = profile.services.get("apache").map(|s| s.enabled).unwrap_or(false);
+            let port = if ap_on {
+                profile.services.get("apache").map(|s| s.port).unwrap_or(80)
+            } else {
+                profile.services.get("nginx").map(|s| s.port).unwrap_or(80)
+            };
+            let res = tunnel::start_tunnel(
+                Path::new(&profile.root_dir),
+                &site_name,
+                &domain,
+                port,
+                &core.tunnels,
+            )
+            .map(|info| format!("Live public URL: {}", info.public_url));
+            q.lock().unwrap().push(BgMsg::TunnelFinished(res));
+        });
+    }
+
+    pub fn stop_tunnel_action(&mut self, site_name: &str, cx: &mut Context<Self>) {
+        match tunnel::stop_tunnel(site_name, &self.core.tunnels) {
+            Ok(m) => self.push_toast(ToastKind::Info, m, cx),
+            Err(e) => self.push_toast(ToastKind::Error, e, cx),
+        }
+        self.refresh_all(cx);
+    }
+
+    pub fn check_updates_async(&mut self, show_busy: bool) {
+        if show_busy {
+            self.busy_label = Some("Checking GitHub Releases…".into());
+        }
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let res = updater::check_for_updates().await;
+            q.lock().unwrap().push(BgMsg::UpdateChecked(res));
+        });
+    }
+
+    pub fn download_update_async(&mut self, url: String, cx: &mut Context<Self>) {
+        self.busy_label = Some("Downloading update installer…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let q_prog = Arc::clone(&q);
+            match updater::download_update_installer(&url, move |prog| {
+                q_prog.lock().unwrap().push(BgMsg::UpdateProgress(prog));
+            })
+            .await
+            {
+                Ok(exe_path) => {
+                    core.shutdown_everything();
+                    let _ = std::process::Command::new(&exe_path).spawn();
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    std::process::exit(0);
+                }
+                Err(e) => {
+                    q.lock().unwrap().push(BgMsg::UpdateDownloadFailed(e));
+                }
+            }
+        });
+    }
+
+    pub fn reload_logs(&mut self, cx: &mut Context<Self>) {
+        let profile = self.core.active_profile();
+        if !self.selected_log_source.is_empty() {
+            self.log_entries =
+                debug::read_parsed_logs(&profile, &self.selected_log_source, 250).unwrap_or_default();
+        }
+        cx.notify();
+    }
+
+    pub fn create_bug_from_log(&mut self, entry: &LogEntry, cx: &mut Context<Self>) {
+        let input = CreateBugInput {
+            site_name: entry.source.clone(),
+            title: entry.message.chars().take(90).collect(),
+            description: format!("Captured from {} log", entry.source),
+            severity: if entry.level == "fatal" {
+                "critical".into()
+            } else if entry.level == "error" {
+                "high".into()
+            } else {
+                "medium".into()
+            },
+            tags: vec![entry.level.clone(), entry.source.clone()],
+            file_path: entry.file.clone(),
+            line_number: entry.line,
+            log_excerpt: Some(entry.stack_trace.join("\n")),
+            php_version: self.config.active_profile().active_versions.php.clone(),
+        };
+        match bugs::create_bug_in(&bugs::bugs_file_path(), input) {
+            Ok(_) => {
+                self.bugs = bugs::load_bugs_from(&bugs::bugs_file_path());
+                self.push_toast(ToastKind::Success, "Bug ticket created from log entry.", cx);
+            }
+            Err(e) => self.push_toast(ToastKind::Error, e, cx),
+        }
+    }
+
+    pub fn save_php_ini_settings(&mut self, cx: &mut Context<Self>) {
+        if self.selected_php_dir.is_empty() {
+            return;
+        }
+        let mut map = HashMap::new();
+        map.insert(
+            "memory_limit".into(),
+            self.php_mem_input.read(cx).value().trim().to_string(),
+        );
+        map.insert(
+            "upload_max_filesize".into(),
+            self.php_upload_input.read(cx).value().trim().to_string(),
+        );
+        map.insert(
+            "post_max_size".into(),
+            self.php_post_input.read(cx).value().trim().to_string(),
+        );
+        map.insert(
+            "max_execution_time".into(),
+            self.php_exec_input.read(cx).value().trim().to_string(),
+        );
+        match debug::update_php_settings(Path::new(&self.selected_php_dir), &map) {
+            Ok(_) => {
+                self.reload_php_ini(cx);
+                self.push_toast(ToastKind::Success, "Saved php.ini settings.", cx);
+            }
+            Err(e) => self.push_toast(ToastKind::Error, e, cx),
+        }
+    }
+
+    pub fn is_catalog_item_installed(&self, item: &CatalogItem) -> bool {
+        let list = match item.category.as_str() {
+            "apache" => &self.discovery.apache,
+            "nginx" => &self.discovery.nginx,
+            "php" => &self.discovery.php,
+            "mysql" => &self.discovery.mysql,
+            "redis" => &self.discovery.redis,
+            "memcached" => &self.discovery.memcached,
+            "mailpit" => &self.discovery.mailpit,
+            "postgresql" => &self.discovery.postgresql,
+            "mongodb" => &self.discovery.mongodb,
+            "nodejs" => &self.discovery.nodejs,
+            "python" => &self.discovery.python,
+            "phpmyadmin" => &self.discovery.phpmyadmin,
+            _ => return false,
+        };
+        if item.category == "phpmyadmin" {
+            return !list.is_empty();
+        }
+        list.iter()
+            .any(|r| r.folder_name.eq_ignore_ascii_case(&item.folder_name) || r.version == item.version)
+    }
+
+    // --- Shell Layout Renderers ---
+
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        let running_count = self.services.iter().filter(|s| s.running).count();
+        let open_bugs = self
+            .bugs
+            .iter()
+            .filter(|b| b.status == "open" || b.status == "in_progress")
+            .count();
+        let active_tunnels = self.tunnel_status.active_tunnels.len();
+        let app_ram = self
+            .metrics
+            .as_ref()
+            .map(|m| format!("{:.1} MB", m.app_memory_mb))
+            .unwrap_or_else(|| "—".into());
+        let root_dir = self.config.active_profile().root_dir.clone();
+
+        let nav_items: &[(Page, &str, &str, Option<String>)] = &[
+            (Page::Dashboard, "⊞", "Dashboard", None),
+            (
+                Page::Sites,
+                "◎",
+                "Sites",
+                if !self.sites.is_empty() {
+                    Some(if active_tunnels > 0 {
+                        format!("{} • {} LIVE", self.sites.len(), active_tunnels)
+                    } else {
+                        self.sites.len().to_string()
+                    })
+                } else {
+                    None
+                },
+            ),
+            (Page::Runtimes, "◫", "Runtimes", None),
+            (Page::Databases, "⛁", "Databases", None),
+            (Page::Monitor, "∿", "Monitoring", None),
+            (
+                Page::Debug,
+                "⚑",
+                "Debug & Bugs",
+                if open_bugs > 0 {
+                    Some(open_bugs.to_string())
+                } else {
+                    None
+                },
+            ),
+            (Page::Migration, "⇄", "Migration", None),
+            (Page::Settings, "⚙", "Settings", None),
+        ];
+
+        div()
+            .w(px(224.))
+            .h_full()
+            .flex_shrink_0()
+            .bg(p.sidebar)
+            .border_r_1()
+            .border_color(p.border)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        // Brand header
+                        div()
+                            .px(px(16.))
+                            .py(px(16.))
+                            .flex()
+                            .items_center()
+                            .gap(px(11.))
+                            .child(brand_icon("neolocalserver", None, 34., p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_size(px(14.5))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child("NeoLocalServer"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
+                                            .mt(px(2.))
+                                            .child(status_dot(
+                                                if running_count > 0 { p.success } else { p.muted },
+                                                6.5,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(11.))
+                                                    .text_color(p.muted)
+                                                    .child(SharedString::from(format!(
+                                                        "v{} • {} active",
+                                                        env!("CARGO_PKG_VERSION"),
+                                                        running_count
+                                                    ))),
+                                            ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        // Nav items
+                        div()
+                            .px(px(10.))
+                            .mt(px(4.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.))
+                            .children(nav_items.iter().map(|(page, glyph, label, badge)| {
+                                let active = self.active_page == *page;
+                                let page_val = *page;
+                                let mut item = div()
+                                    .id(SharedString::from(format!("nav-{label}")))
+                                    .px(px(11.))
+                                    .py(px(8.5))
+                                    .rounded(px(9.))
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .bg(if active { p.accent } else { rgba(0x00000000).into() })
+                                    .text_color(if active { p.accent_text } else { p.text_secondary })
+                                    .hover(move |s| {
+                                        if active {
+                                            s.bg(p.accent_hover)
+                                        } else {
+                                            s.bg(p.hover).text_color(p.text)
+                                        }
+                                    })
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.navigate(page_val, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.))
+                                            .child(
+                                                div()
+                                                    .w(px(16.))
+                                                    .text_size(px(14.))
+                                                    .child(*glyph),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::MEDIUM
+                                                    })
+                                                    .child(*label),
+                                            ),
+                                    );
+                                if let Some(b) = badge {
+                                    item = item.child(
+                                        div()
+                                            .px(px(6.5))
+                                            .py(px(1.5))
+                                            .rounded(px(6.))
+                                            .bg(if active {
+                                                rgba(0xffffff2c).into()
+                                            } else {
+                                                p.elevated
+                                            })
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if active { p.accent_text } else { p.muted })
+                                            .child(SharedString::from(b.clone())),
+                                    );
+                                }
+                                item
+                            })),
+                    ),
+            )
+            .child(
+                // Footer metrics
+                div()
+                    .px(px(14.))
+                    .py(px(12.))
+                    .border_t_1()
+                    .border_color(p.border)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child("App RAM (Native)"),
+                            )
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.success)
+                                    .child(SharedString::from(app_ram)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .font_family("JetBrains Mono")
+                            .text_size(px(10.5))
+                            .text_color(p.muted)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(SharedString::from(root_dir)),
+                    ),
+            )
+    }
+
+    fn render_topbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        let profile = self.config.active_profile();
+        let php_label = self
+            .discovery
+            .php
+            .iter()
+            .find(|r| r.is_active)
+            .or_else(|| self.discovery.php.last())
+            .map(|r| {
+                let ts = match r.thread_safe {
+                    Some(true) => " (TS)",
+                    Some(false) => " (NTS)",
+                    None => "",
+                };
+                format!("PHP {}{}", r.version, ts)
+            })
+            .unwrap_or_else(|| "No PHP".into());
+        let lan_ip = self
+            .metrics
+            .as_ref()
+            .map(|m| m.lan_ip.clone())
+            .unwrap_or_else(|| "127.0.0.1".into());
+        let has_update = self
+            .update_info
+            .as_ref()
+            .map(|u| u.has_update)
+            .unwrap_or(false);
+        let latest_ver = self
+            .update_info
+            .as_ref()
+            .map(|u| u.latest_version.clone())
+            .unwrap_or_default();
+
+        let mut right = div().flex().items_center().gap(px(7.));
+
+        // Show Updates button ONLY when a newer GitHub release is available
+        if has_update {
+            right = right.child(
+                div()
+                    .id("top-update-pill")
+                    .px(px(10.))
+                    .py(px(5.5))
+                    .rounded(px(8.))
+                    .bg(p.accent_soft)
+                    .border_1()
+                    .border_color(p.accent)
+                    .text_color(p.accent)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.accent).text_color(p.accent_text))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.active_modal = Some(ActiveModal::Updates);
+                        cx.notify();
+                    }))
+                    .child(SharedString::from(format!("↑ Update v{latest_ver}"))),
+            );
+        }
+
+        // 1-click Localhost shortcut
+        right = right
+            .child(
+                div()
+                    .id("top-localhost")
+                    .px(px(10.5))
+                    .py(px(5.5))
+                    .rounded(px(8.))
+                    .bg(p.accent_soft)
+                    .border_1()
+                    .border_color(p.accent)
+                    .text_color(p.accent)
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(p.accent).text_color(p.accent_text))
+                    .on_click(cx.listener(|this, _ev, _w, _cx| {
+                        open_url(&this.core.localhost_url());
+                    }))
+                    .child("localhost →"),
+            )
+            .child({
+                let ip_copy = lan_ip.clone();
+                btn_small("top-lan-ip", SharedString::from(lan_ip), p)
+                    .font_family("JetBrains Mono")
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.copy_text(ip_copy.clone(), "LAN IP", cx);
+                    }))
+            })
+            .child(
+                btn_small("top-hosts", "Hosts", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.active_modal = Some(ActiveModal::Hosts);
+                    this.load_hosts_async();
+                    cx.notify();
+                })),
+            )
+            .child(
+                btn_small("top-term", ">_ Term", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    let prof = this.core.active_profile();
+                    if let Err(e) = services::open_terminal_with_env(&prof, None) {
+                        this.push_toast(ToastKind::Error, e, cx);
+                    }
+                })),
+            )
+            .child(
+                btn_small("top-www", "WWW", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                    let prof = this.core.active_profile();
+                    if let Err(e) = open_in_explorer(&prof.document_root) {
+                        this.push_toast(ToastKind::Error, e, cx);
+                    }
+                })),
+            );
+
+        div()
+            .h(px(54.))
+            .w_full()
+            .flex_shrink_0()
+            .px(px(20.))
+            .bg(p.sidebar)
+            .border_b_1()
+            .border_color(p.border)
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        // Profile dropdown trigger
+                        div()
+                            .id("dd-profile-btn")
+                            .px(px(11.))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_color(p.text)
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.open_dropdown = if this.open_dropdown == Some(TopDropdown::Profile) {
+                                    None
+                                } else {
+                                    Some(TopDropdown::Profile)
+                                };
+                                cx.notify();
+                            }))
+                            .child(SharedString::from(profile.name.clone()))
+                            .child(div().text_color(p.muted).text_size(px(10.)).child("▾")),
+                    )
+                    .child(
+                        // PHP quick switcher trigger
+                        div()
+                            .id("dd-php-btn")
+                            .px(px(10.))
+                            .py(px(5.5))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_color(p.text)
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.open_dropdown = if this.open_dropdown == Some(TopDropdown::Php) {
+                                    None
+                                } else {
+                                    Some(TopDropdown::Php)
+                                };
+                                cx.notify();
+                            }))
+                            .child(brand_icon("php", None, 20., p))
+                            .child(SharedString::from(php_label))
+                            .child(div().text_color(p.muted).text_size(px(10.)).child("▾")),
+                    )
+                    .when_some(self.busy_label.clone(), |el, msg| {
+                        el.child(
+                            div()
+                                .px(px(9.))
+                                .py(px(4.))
+                                .rounded(px(7.))
+                                .bg(p.accent_soft)
+                                .text_color(p.accent)
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(SharedString::from(msg)),
+                        )
+                    }),
+            )
+            .child(right)
+    }
+
+    fn render_dropdown_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let dd = self.open_dropdown.clone()?;
+        let p = self.palette();
+
+        let (left_px, top_px, items): (f32, f32, Vec<(String, bool, Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>)>) =
+            match dd {
+                TopDropdown::Profile => {
+                    let cur = self.config.active_profile_id.clone();
+                    let list = self
+                        .config
+                        .profiles
+                        .iter()
+                        .map(|pr| {
+                            let id = pr.id.clone();
+                            let active = id == cur;
+                            let label = format!("{}  ({})", pr.name, pr.root_dir);
+                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                                Box::new(move |app, cx| {
+                                    if let Err(e) = app.core.switch_profile(&id) {
+                                        app.push_toast(ToastKind::Error, e, cx);
+                                    } else {
+                                        app.refresh_all(cx);
+                                    }
+                                });
+                            (label, active, cb)
+                        })
+                        .collect();
+                    (244.0, 52.0, list)
+                }
+                TopDropdown::Php => {
+                    let list = self
+                        .discovery
+                        .php
+                        .iter()
+                        .map(|r| {
+                            let fname = r.folder_name.clone();
+                            let ts = match r.thread_safe {
+                                Some(true) => " [TS]",
+                                Some(false) => " [NTS]",
+                                None => "",
+                            };
+                            let label = format!("PHP {}{ts} — {}", r.version, r.folder_name);
+                            let active = r.is_active;
+                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                                Box::new(move |app, cx| {
+                                    match app.core.set_active_version("php", &fname) {
+                                        Ok(_) => {
+                                            app.refresh_all(cx);
+                                            app.push_toast(
+                                                ToastKind::Success,
+                                                format!("Switched PHP to {fname}. Reload web server to apply."),
+                                                cx,
+                                            );
+                                        }
+                                        Err(e) => app.push_toast(ToastKind::Error, e, cx),
+                                    }
+                                });
+                            (label, active, cb)
+                        })
+                        .collect();
+                    (400.0, 52.0, list)
+                }
+                TopDropdown::ServiceVersion(ref svc_id) => {
+                    let entries = match svc_id.as_str() {
+                        "apache" => &self.discovery.apache,
+                        "nginx" => &self.discovery.nginx,
+                        "mysql" => &self.discovery.mysql,
+                        "redis" => &self.discovery.redis,
+                        "memcached" => &self.discovery.memcached,
+                        "mailpit" => &self.discovery.mailpit,
+                        "postgresql" => &self.discovery.postgresql,
+                        "mongodb" => &self.discovery.mongodb,
+                        _ => return None,
+                    };
+                    let sid = svc_id.clone();
+                    let list = entries
+                        .iter()
+                        .map(|r| {
+                            let fname = r.folder_name.clone();
+                            let s_clone = sid.clone();
+                            let active = r.is_active;
+                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                                Box::new(move |app, cx| {
+                                    match app.core.set_active_version(&s_clone, &fname) {
+                                        Ok(_) => {
+                                            app.refresh_all(cx);
+                                            app.push_toast(
+                                                ToastKind::Success,
+                                                format!("Selected {fname} for {s_clone}."),
+                                                cx,
+                                            );
+                                        }
+                                        Err(e) => app.push_toast(ToastKind::Error, e, cx),
+                                    }
+                                });
+                            (r.folder_name.clone(), active, cb)
+                        })
+                        .collect();
+                    (320.0, 140.0, list)
+                }
+                TopDropdown::SitePhp(ref site_name) => {
+                    let current = self
+                        .sites
+                        .iter()
+                        .find(|s| s.name == *site_name)
+                        .and_then(|s| s.php_version.clone());
+                    let ssl_on = self
+                        .sites
+                        .iter()
+                        .find(|s| s.name == *site_name)
+                        .map(|s| s.ssl_enabled)
+                        .unwrap_or(true);
+                    let mut list: Vec<(String, bool, Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>)> =
+                        Vec::new();
+                    let sn0 = site_name.clone();
+                    list.push((
+                        "Default PHP (Workspace)".into(),
+                        current.is_none(),
+                        Box::new(move |app, cx| {
+                            app.update_site_php_override(&sn0, None, ssl_on, cx);
+                        }),
+                    ));
+                    for r in &self.discovery.php {
+                        let sn = site_name.clone();
+                        let fname = r.folder_name.clone();
+                        let active = current.as_deref() == Some(fname.as_str());
+                        list.push((
+                            format!("PHP {} ({})", r.version, r.folder_name),
+                            active,
+                            Box::new(move |app, cx| {
+                                app.update_site_php_override(&sn, Some(fname.clone()), ssl_on, cx);
+                            }),
+                        ));
+                    }
+                    (420.0, 180.0, list)
+                }
+            };
+
+        Some(
+            div()
+                .id("dropdown-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _w, cx| {
+                        this.open_dropdown = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .id("dropdown-menu-scroll")
+                        .absolute()
+                        .left(px(left_px))
+                        .top(px(top_px))
+                        .min_w(px(260.))
+                        .max_w(px(380.))
+                        .max_h(px(320.))
+                        .overflow_y_scroll()
+                        .p(px(6.))
+                        .rounded(px(10.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.border_strong)
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(items.into_iter().enumerate().map(|(idx, (label, active, cb))| {
+                            div()
+                                .id(SharedString::from(format!("dd-item-{idx}")))
+                                .px(px(10.))
+                                .py(px(7.))
+                                .rounded(px(7.))
+                                .cursor_pointer()
+                                .bg(if active { p.accent_soft } else { rgba(0x00000000).into() })
+                                .text_color(if active { p.accent } else { p.text })
+                                .text_size(px(12.5))
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .hover(move |s| s.bg(p.hover))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, _w, cx| {
+                                        this.open_dropdown = None;
+                                        cb(this, cx);
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(SharedString::from(if active {
+                                    format!("✓  {label}")
+                                } else {
+                                    label
+                                }))
+                        })),
+                ),
+        )
+    }
+
+    pub fn update_site_php_override(
+        &mut self,
+        site_name: &str,
+        php_version: Option<String>,
+        ssl_enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let prof_clone = {
+            let mut cfg = self.core.config.lock().unwrap();
+            let prof = cfg.active_profile_mut();
+            let entry = prof.site_overrides.entry(site_name.to_string()).or_default();
+            entry.php_version = php_version;
+            entry.ssl_enabled = ssl_enabled;
+            let cl = prof.clone();
+            let _ = cfg.save();
+            cl
+        };
+        let list = sites::scan_sites(&prof_clone);
+        let _ = sites::regenerate_vhosts(&prof_clone, &list);
+        self.refresh_all(cx);
+        self.push_toast(
+            ToastKind::Success,
+            format!("Updated PHP binding for {site_name}."),
+            cx,
+        );
+    }
+
+    fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (x, y) = self.context_menu?;
+        let p = self.palette();
+        let actions: &[(&str, &str)] = &[
+            ("localhost", "Open localhost"),
+            ("pma", "Open phpMyAdmin"),
+            ("refresh", "Refresh Workspace"),
+            ("sync", "Sync Sites, Hosts & HTTPS"),
+            ("hosts", "Edit Windows Hosts"),
+            ("term", "Open Terminal (Active PATH)"),
+            ("www", "Open WWW Folder"),
+        ];
+
+        Some(
+            div()
+                .id("ctx-menu-backdrop")
+                .absolute()
+                .inset_0()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _ev, _w, cx| {
+                        this.context_menu = None;
+                        cx.notify();
+                    }),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x.clamp(8.0, 960.0)))
+                        .top(px(y.clamp(8.0, 520.0)))
+                        .w(px(220.))
+                        .p(px(5.))
+                        .rounded(px(10.))
+                        .bg(p.card)
+                        .border_1()
+                        .border_color(p.border_strong)
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children(actions.iter().map(|(id, label)| {
+                            let act = (*id).to_string();
+                            div()
+                                .id(SharedString::from(format!("ctx-{id}")))
+                                .px(px(10.))
+                                .py(px(6.5))
+                                .rounded(px(7.))
+                                .text_size(px(12.5))
+                                .text_color(p.text)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.hover))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _ev, _w, cx| {
+                                        this.context_menu = None;
+                                        let prof = this.core.active_profile();
+                                        match act.as_str() {
+                                            "localhost" => open_url(&this.core.localhost_url()),
+                                            "pma" => open_url(&this.core.phpmyadmin_url(None)),
+                                            "refresh" => this.refresh_all(cx),
+                                            "sync" => this.sync_sites_ssl_hosts_async(cx),
+                                            "hosts" => {
+                                                this.active_modal = Some(ActiveModal::Hosts);
+                                                this.load_hosts_async();
+                                            }
+                                            "term" => {
+                                                let _ = services::open_terminal_with_env(&prof, None);
+                                            }
+                                            "www" => {
+                                                let _ = open_in_explorer(&prof.document_root);
+                                            }
+                                            _ => {}
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .child(*label)
+                        })),
+                ),
+        )
+    }
+
+    fn render_toasts(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+        div()
+            .absolute()
+            .right(px(18.))
+            .bottom(px(18.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .w(px(360.))
+            .children(self.toasts.iter().map(|t| {
+                let (border, fg, icon) = match t.kind {
+                    ToastKind::Success => (p.success, p.success, "✓"),
+                    ToastKind::Error => (p.danger, p.danger, "!"),
+                    ToastKind::Info => (p.accent, p.accent, "i"),
+                };
+                let tid = t.id;
+                div()
+                    .px(px(13.))
+                    .py(px(10.))
+                    .rounded(px(10.))
+                    .bg(p.card)
+                    .border_1()
+                    .border_color(border)
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_start()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_color(fg)
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_size(px(12.5))
+                                    .child(icon),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(p.text)
+                                    .child(SharedString::from(t.message.clone())),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("toast-x-{tid}")))
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .cursor_pointer()
+                            .hover(move |s| s.text_color(p.text))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.toasts.retain(|x| x.id != tid);
+                                cx.notify();
+                            }))
+                            .child("✕"),
+                    )
+            }))
+    }
+}
+
+impl Render for NeoApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette();
+
+        let content = match self.active_page {
+            Page::Dashboard => pages::dashboard::render(self, cx).into_any_element(),
+            Page::Sites => pages::sites::render(self, cx).into_any_element(),
+            Page::Runtimes => pages::runtimes::render(self, cx).into_any_element(),
+            Page::Databases => pages::databases::render(self, cx).into_any_element(),
+            Page::Monitor => pages::monitor::render(self, cx).into_any_element(),
+            Page::Debug => pages::debug_bugs::render(self, cx).into_any_element(),
+            Page::Migration => pages::migration::render(self, cx).into_any_element(),
+            Page::Settings => pages::settings::render(self, cx).into_any_element(),
+        };
+
+        div()
+            .id("neo-root")
+            .size_full()
+            .bg(p.canvas)
+            .text_color(p.text)
+            .font_family("Inter")
+            .relative()
+            .flex()
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                    let x: f32 = ev.position.x.into();
+                    let y: f32 = ev.position.y.into();
+                    this.open_dropdown = None;
+                    this.context_menu = Some((x, y));
+                    cx.notify();
+                }),
+            )
+            .child(self.render_sidebar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(self.render_topbar(cx))
+                    .child(
+                        div()
+                            .id("neo-main-scroll")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .w_full()
+                            .overflow_y_scroll()
+                            .p(px(22.))
+                            .child(content),
+                    ),
+            )
+            .children(self.render_dropdown_overlay(cx))
+            .children(modals::render_active_modal(self, cx))
+            .children(self.render_context_menu(cx))
+            .child(self.render_toasts(cx))
+    }
+}

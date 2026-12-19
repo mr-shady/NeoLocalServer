@@ -2,6 +2,13 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.0] - 2026-12-20
+- **100% Pure Rust + GPUI Rewrite (Zero WebView2 / Zero Node.js)**: Rebuilt the entire desktop interface from scratch on Zed's hardware-accelerated **GPUI (`gpui 0.2.2`)** DirectX/Vulkan engine — eliminating Edge WebView2 child processes for ultra-low single-process memory footprint, instant cold startup, and silky 120fps studio responsiveness.
+- **Native Full-Color Official Brand SVGs**: All 14 authentic original brand logos (Apache, Nginx, PHP, MariaDB, MySQL, PostgreSQL, MongoDB, Redis, Memcached, Mailpit, phpMyAdmin, Node.js, Python, Cloudflare) plus the machined Server Prism logo render directly on GPU via `resvg` with crisp light/dark tile backing across all 6 themes.
+- **Crisp Bundled Typography & 6 Studio Themes**: Bundled **Inter Variable** and **JetBrains Mono Variable** loaded directly into DirectWrite, paired with Obsidian Cobalt, Graphite Amber, Nord Frost, Tokyo Indigo, Studio Light, and Alabaster Slate.
+- **GPU Telemetry Sparklines & Scannable QR Codes**: Live 1.5s CPU/RAM sparkline charts and pixel-exact QR codes (for LAN & Cloudflare Quick Tunnels) render directly via hardware-accelerated `gpui::canvas`.
+- **Complete Feature Parity + Seamless In-Place NSIS Setup**: Preserves every v1.x capability (Shared Root CA local HTTPS, Auto-Start on launch, Sites Grid/List with color-coded stack badges & zero overflow, Cloudflare Quick Tunnels, all 12 Runtimes categories + PHP INI/Extensions + 1-click Recommended Defaults, Databases + phpMyAdmin + SQL Client + Snapshots, Error Logs + Bug Tracker + Diagnostics + PHP Compat Scanner, Laragon/WAMP/XAMPP Migration Wizard, Dynamic Color-Coded System Tray, and GitHub Auto-Updater) in a single-file pure-Rust NSIS installer that upgrades directly over `C:\NeoLocalServer` without ever asking to uninstall first.
+
 ## [1.2.1] - 2026-12-20
 - **Bulletproof Local HTTPS (Firefox + Chrome + Edge)**: All profiles now share one unified Root CA (`neo-ca-v2.crt`) with a unique Common Name to eliminate `SEC_ERROR_BAD_SIGNATURE` collisions across profiles and cached browser roots, strictly compliant ECDSA `DigitalSignature` KeyUsage (RFC 5480), leaf-only wire PEM (RFC 8446), and automatic web server reload after trusting the Root CA.
 - **Original Official Brand Icons**: Replaced hand-drawn service/runtime SVGs with authentic original brand artwork from **Devicon** and **Simple Icons**.

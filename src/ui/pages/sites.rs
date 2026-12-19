@@ -1,0 +1,704 @@
+use crate::core::{config, open_in_explorer, open_url, services};
+use crate::ui::app::{ActiveModal, DebugTab, NeoApp, Page, ToastKind, TopDropdown};
+use crate::ui::widgets::{
+    brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill, site_avatar,
+    stack_badge,
+};
+use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+
+pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
+    let p = app.palette();
+    let profile = app.config.active_profile();
+    let query = app.site_search_input.read(cx).value().trim().to_ascii_lowercase();
+
+    let filtered: Vec<_> = app
+        .sites
+        .iter()
+        .filter(|s| {
+            query.is_empty()
+                || s.name.to_ascii_lowercase().contains(&query)
+                || s.domain.to_ascii_lowercase().contains(&query)
+                || s.framework.to_ascii_lowercase().contains(&query)
+        })
+        .collect();
+
+    let active_php = app
+        .discovery
+        .php
+        .iter()
+        .find(|r| r.is_active)
+        .or_else(|| app.discovery.php.last());
+    let php_ver = active_php
+        .map(|r| r.version.clone())
+        .unwrap_or_else(|| "None".into());
+    let php_mode = active_php
+        .map(|r| match r.thread_safe {
+            Some(true) => "TS • 64-bit",
+            Some(false) => "NTS • 64-bit",
+            None => "64-bit",
+        })
+        .unwrap_or("Not installed");
+
+    let ws_is_apache = profile
+        .services
+        .get("apache")
+        .map(|s| s.enabled)
+        .unwrap_or(true);
+    let ws_id = if ws_is_apache { "apache" } else { "nginx" };
+    let ws_name = if ws_is_apache { "Apache" } else { "Nginx" };
+
+    let mut root = div().flex().flex_col().gap(px(16.));
+
+    // Header bar
+    root = root.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.))
+                    .child(
+                        div()
+                            .text_size(px(19.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Local Projects"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child("Watches www/ automatically — share any project temporarily online with Cloudflare Quick Tunnel."),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        btn_surface("sites-update-idx", "✦ Update localhost Page", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
+                                let prof = this.core.active_profile();
+                                match config::write_default_index_php(&prof, true) {
+                                    Ok(_) => this.push_toast(
+                                        ToastKind::Success,
+                                        "Updated www/index.php localhost dashboard.",
+                                        cx,
+                                    ),
+                                    Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn_surface("sites-sync-all", "↻ Sync Hosts & SSL", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
+                                this.sync_sites_ssl_hosts_async(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn_primary("sites-new-btn", "+ New Site", p).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.active_modal = Some(ActiveModal::NewSite);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            ),
+    );
+
+    // 4 KPI Cards
+    root = root.child(
+        div()
+            .flex()
+            .gap(px(12.))
+            .child(
+                card(p)
+                    .flex_1()
+                    .px(px(15.))
+                    .py(px(13.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(brand_icon("php", None, 36., p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("PHP Version"))
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child(SharedString::from(php_ver)),
+                            ),
+                    ),
+            )
+            .child(
+                card(p)
+                    .flex_1()
+                    .px(px(15.))
+                    .py(px(13.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .w(px(36.))
+                            .h(px(36.))
+                            .rounded(px(9.))
+                            .bg(p.success_soft)
+                            .border_1()
+                            .border_color(p.success)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(p.success)
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("◎"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("Projects"))
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child(SharedString::from(app.sites.len().to_string())),
+                            ),
+                    ),
+            )
+            .child(
+                card(p)
+                    .flex_1()
+                    .px(px(15.))
+                    .py(px(13.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(brand_icon(ws_id, None, 36., p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("Web Server"))
+                            .child(
+                                div()
+                                    .text_size(px(15.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child(ws_name),
+                            ),
+                    ),
+            )
+            .child(
+                card(p)
+                    .flex_1()
+                    .px(px(15.))
+                    .py(px(13.))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .w(px(36.))
+                            .h(px(36.))
+                            .rounded(px(9.))
+                            .bg(p.accent_soft)
+                            .border_1()
+                            .border_color(p.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(p.accent)
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("⚙"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(11.)).text_color(p.muted).child("PHP Mode"))
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child(php_mode),
+                            ),
+                    ),
+            ),
+    );
+
+    // Search + Grid / List Toggle Bar
+    root = root.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(div().w(px(360.)).child(app.site_search_input.clone()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .p(px(3.))
+                    .rounded(px(9.))
+                    .bg(p.elevated)
+                    .border_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .id("sites-view-grid")
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .bg(if app.sites_view_grid { p.accent } else { p.elevated })
+                            .text_color(if app.sites_view_grid { p.accent_text } else { p.muted })
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.sites_view_grid = true;
+                                cx.notify();
+                            }))
+                            .child("⊞ Grid"),
+                    )
+                    .child(
+                        div()
+                            .id("sites-view-list")
+                            .px(px(10.))
+                            .py(px(5.))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .bg(if !app.sites_view_grid { p.accent } else { p.elevated })
+                            .text_color(if !app.sites_view_grid { p.accent_text } else { p.muted })
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.sites_view_grid = false;
+                                cx.notify();
+                            }))
+                            .child("☰ List"),
+                    ),
+            ),
+    );
+
+    if filtered.is_empty() {
+        return root.child(
+            card(p)
+                .p(px(32.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child("No projects found in www/"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(p.muted)
+                        .child(SharedString::from(format!(
+                            "Create a folder inside {} or click + New Site to scaffold one instantly.",
+                            profile.document_root
+                        ))),
+                ),
+        );
+    }
+
+    if app.sites_view_grid {
+        // ZERO-OVERFLOW Grid View: fixed min-width responsive cards, HTTPS pill in header, wrapped action row
+        let mut grid = div().flex().flex_wrap().gap(px(12.));
+        for site in filtered {
+            let live_tunnel = app
+                .tunnel_status
+                .active_tunnels
+                .iter()
+                .find(|t| t.site_name == site.name);
+            let open_target = if site.ssl_enabled {
+                site.url_https.clone()
+            } else {
+                site.url_http.clone()
+            };
+            let s_name_t = site.name.clone();
+            let s_dom_t = site.domain.clone();
+            let s_name_vh = site.name.clone();
+            let s_name_qr = site.name.clone();
+            let s_dom_qr = site.domain.clone();
+            let s_http_qr = site.url_http.clone();
+            let s_https_qr = site.url_https.clone();
+            let s_path_dir = site.path.clone();
+            let s_path_term = site.path.clone();
+            let s_name_compat = site.name.clone();
+            let s_name_del = site.name.clone();
+
+            let mut c = card(p)
+                .w(px(310.))
+                .flex_grow()
+                .min_w(px(280.))
+                .p(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    // Header: Avatar + Name/Domain + HTTPS Pill
+                    div()
+                        .flex()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .min_w(px(0.))
+                                .flex_1()
+                                .child(site_avatar(&site.name, 36., p.is_dark))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w(px(0.))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(SharedString::from(site.name.clone())),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!("sg-open-{}", site.name)))
+                                                .font_family("JetBrains Mono")
+                                                .text_size(px(11.5))
+                                                .text_color(p.accent)
+                                                .cursor_pointer()
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .hover(move |s| s.text_color(p.accent_hover))
+                                                .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                                    open_url(&open_target);
+                                                }))
+                                                .child(SharedString::from(format!("{} →", site.domain))),
+                                        ),
+                                ),
+                        )
+                        .child(if site.ssl_enabled {
+                            pill("HTTPS", p.success_soft, p.success, p.success)
+                        } else {
+                            pill("HTTP", p.elevated, p.muted, p.border)
+                        }),
+                )
+                .child(
+                    // Stack Badge + Git Branch + Tunnel live badge
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .child(stack_badge(&site.framework, p.is_dark))
+                        .when_some(site.git_branch.clone(), |el, br| {
+                            el.child(pill(
+                                SharedString::from(format!("⎇ {br}")),
+                                p.elevated,
+                                p.muted,
+                                p.border,
+                            ))
+                        })
+                        .when(live_tunnel.is_some(), |el| {
+                            el.child(pill("● LIVE TUNNEL", p.success_soft, p.success, p.success))
+                        }),
+                )
+                .child(
+                    // Clean zero-overflow wrapped action bar
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(5.))
+                        .pt(px(4.))
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            btn_small(
+                                SharedString::from(format!("sg-tun-{}", site.name)),
+                                if live_tunnel.is_some() { "◉ Tunnel" } else { "Share" },
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.active_modal = Some(ActiveModal::Tunnel {
+                                    site_name: s_name_t.clone(),
+                                    domain: s_dom_t.clone(),
+                                });
+                                cx.notify();
+                            })),
+                        )
+                        .child(
+                            btn_small(SharedString::from(format!("sg-vh-{}", site.name)), "VHost", p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Vhost);
+                                    this.load_apache_files_async(Some(s_name_vh.clone()));
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            btn_small(SharedString::from(format!("sg-qr-{}", site.name)), "QR", p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Qr {
+                                        site_name: s_name_qr.clone(),
+                                        domain: s_dom_qr.clone(),
+                                        url_http: s_http_qr.clone(),
+                                        url_https: s_https_qr.clone(),
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            btn_small(SharedString::from(format!("sg-dir-{}", site.name)), "Folder", p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    if let Err(e) = open_in_explorer(&s_path_dir) {
+                                        this.push_toast(ToastKind::Error, e, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            btn_small(SharedString::from(format!("sg-trm-{}", site.name)), ">_", p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    let prof = this.core.active_profile();
+                                    if let Err(e) =
+                                        services::open_terminal_with_env(&prof, Some(&s_path_term))
+                                    {
+                                        this.push_toast(ToastKind::Error, e, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            btn_small(SharedString::from(format!("sg-cmp-{}", site.name)), "Lint", p)
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.compat_site = s_name_compat.clone();
+                                    this.debug_tab = DebugTab::Compat;
+                                    this.navigate(Page::Debug, cx);
+                                    if !this.compat_php.is_empty() {
+                                        let php = this.compat_php.clone();
+                                        this.scan_compat_async(s_name_compat.clone(), php, cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            btn_danger(SharedString::from(format!("sg-del-{}", site.name)), "✕", p)
+                                .px(px(7.))
+                                .py(px(4.))
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal =
+                                        Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            if live_tunnel.is_some() {
+                c = c.border_color(p.success);
+            }
+            grid = grid.child(c);
+        }
+        root = root.child(grid);
+    } else {
+        // List / Table View
+        let mut table = card(p).overflow_hidden().flex().flex_col();
+        table = table.child(
+            div()
+                .px(px(16.))
+                .py(px(10.))
+                .bg(p.elevated)
+                .border_b_1()
+                .border_color(p.border)
+                .flex()
+                .items_center()
+                .text_size(px(11.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child(div().flex_1().min_w(px(180.)).child("SITE / DOMAIN"))
+                .child(div().w(px(125.)).child("STACK"))
+                .child(div().w(px(155.)).child("PHP VERSION"))
+                .child(div().w(px(76.)).child("SSL"))
+                .child(div().w(px(230.)).child("ACTIONS")),
+        );
+
+        for site in filtered {
+            let live_tunnel = app
+                .tunnel_status
+                .active_tunnels
+                .iter()
+                .find(|t| t.site_name == site.name);
+            let open_target = if site.ssl_enabled {
+                site.url_https.clone()
+            } else {
+                site.url_http.clone()
+            };
+            let s_name_php = site.name.clone();
+            let s_name_t = site.name.clone();
+            let s_dom_t = site.domain.clone();
+            let s_name_vh = site.name.clone();
+            let s_name_qr = site.name.clone();
+            let s_dom_qr = site.domain.clone();
+            let s_http_qr = site.url_http.clone();
+            let s_https_qr = site.url_https.clone();
+            let s_path_dir = site.path.clone();
+            let s_name_del = site.name.clone();
+            let php_label = site
+                .php_version
+                .clone()
+                .unwrap_or_else(|| "Default PHP".into());
+
+            table = table.child(
+                div()
+                    .px(px(16.))
+                    .py(px(10.))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .hover(move |s| s.bg(p.elevated))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(180.))
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(site_avatar(&site.name, 32., p.is_dark))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w(px(0.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .child(SharedString::from(site.name.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("sl-open-{}", site.name)))
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(11.5))
+                                            .text_color(p.accent)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                                open_url(&open_target);
+                                            }))
+                                            .child(SharedString::from(format!("{} →", site.domain))),
+                                    ),
+                            ),
+                    )
+                    .child(div().w(px(125.)).child(stack_badge(&site.framework, p.is_dark)))
+                    .child(
+                        div().w(px(155.)).child(
+                            btn_small(
+                                SharedString::from(format!("sl-php-{}", site.name)),
+                                SharedString::from(format!("{php_label} ▾")),
+                                p,
+                            )
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.open_dropdown =
+                                    Some(TopDropdown::SitePhp(s_name_php.clone()));
+                                cx.notify();
+                            })),
+                        ),
+                    )
+                    .child(div().w(px(76.)).child(if site.ssl_enabled {
+                        pill("HTTPS", p.success_soft, p.success, p.success)
+                    } else {
+                        pill("HTTP", p.elevated, p.muted, p.border)
+                    }))
+                    .child(
+                        div()
+                            .w(px(230.))
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .child(
+                                btn_small(
+                                    SharedString::from(format!("sl-tun-{}", site.name)),
+                                    if live_tunnel.is_some() { "◉ Live" } else { "Share" },
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Tunnel {
+                                        site_name: s_name_t.clone(),
+                                        domain: s_dom_t.clone(),
+                                    });
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                btn_small(SharedString::from(format!("sl-vh-{}", site.name)), "VH", p)
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal =
+                                            Some(ActiveModal::Vhost);
+                                        this.load_apache_files_async(Some(s_name_vh.clone()));
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                btn_small(SharedString::from(format!("sl-qr-{}", site.name)), "QR", p)
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Qr {
+                                            site_name: s_name_qr.clone(),
+                                            domain: s_dom_qr.clone(),
+                                            url_http: s_http_qr.clone(),
+                                            url_https: s_https_qr.clone(),
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                btn_small(SharedString::from(format!("sl-dir-{}", site.name)), "Dir", p)
+                                    .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                        let _ = open_in_explorer(&s_path_dir);
+                                    })),
+                            )
+                            .child(
+                                btn_danger(SharedString::from(format!("sl-del-{}", site.name)), "✕", p)
+                                    .px(px(7.))
+                                    .py(px(4.))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal =
+                                            Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        root = root.child(table);
+    }
+
+    root
+}

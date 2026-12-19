@@ -1,0 +1,890 @@
+use crate::core::config::{self, ServicePortConfig};
+use crate::core::{open_url, services, sites};
+use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
+use crate::ui::theme::THEMES;
+use crate::ui::widgets::{
+    brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill, toggle_switch,
+};
+use gpui::{div, prelude::*, px, rgba, Context, FontWeight, SharedString};
+
+pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
+    let p = app.palette();
+    let cfg = app.config.clone();
+    let prof = cfg.active_profile().clone();
+
+    let mut root = div().flex().flex_col().gap(px(16.));
+
+    let tabs: &[(SettingsTab, &str)] = &[
+        (SettingsTab::General, "General"),
+        (SettingsTab::Appearance, "Appearance"),
+        (SettingsTab::Services, "Services & Ports"),
+        (SettingsTab::SslHosts, "HTTPS & Hosts"),
+        (SettingsTab::Apache, "Apache & VHosts"),
+        (SettingsTab::Profiles, "Profiles"),
+        (SettingsTab::About, "About & Updates"),
+    ];
+
+    root = root.child(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(19.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.text)
+                    .child("Settings"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(5.))
+                    .children(tabs.iter().map(|(t, lbl)| {
+                        let active = app.settings_tab == *t;
+                        let tv = *t;
+                        div()
+                            .id(SharedString::from(format!("set-tab-{lbl}")))
+                            .px(px(10.5))
+                            .py(px(6.))
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .bg(if active { p.accent } else { p.card })
+                            .border_1()
+                            .border_color(if active { p.accent } else { p.border })
+                            .text_color(if active { p.accent_text } else { p.text_secondary })
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.settings_tab = tv;
+                                if tv == SettingsTab::SslHosts {
+                                    this.load_hosts_async();
+                                } else if tv == SettingsTab::Apache {
+                                    this.load_apache_files_async(None);
+                                }
+                                cx.notify();
+                            }))
+                            .child(*lbl)
+                    })),
+            ),
+    );
+
+    match app.settings_tab {
+        SettingsTab::General => {
+            let toggle_row = |id: &'static str, title: &'static str, desc: &'static str, checked: bool, on_toggle: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child(title),
+                            )
+                            .child(div().text_size(px(11.5)).text_color(p.muted).child(desc)),
+                    )
+                    .child(toggle_switch(id, checked, p).on_click(cx.listener(
+                        move |this, _ev, _w, cx| {
+                            on_toggle(this, cx);
+                        },
+                    )))
+            };
+
+            root = root.child(
+                card(p)
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Workspace Paths & Defaults"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_size(px(11.5)).text_color(p.muted).child("Environment Root"))
+                                    .child(app.set_root_input.clone()),
+                            )
+                            .child(btn_surface("set-br-root", "Browse", p).on_click(cx.listener(
+                                |this, _ev, _w, cx| {
+                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                        let s = d.to_string_lossy().into_owned();
+                                        this.set_root_input.update(cx, |i, cx| i.set_value(s, cx));
+                                    }
+                                },
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_size(px(11.5)).text_color(p.muted).child("Document Root (www/)"))
+                                    .child(app.set_www_input.clone()),
+                            )
+                            .child(btn_surface("set-br-www", "Browse", p).on_click(cx.listener(
+                                |this, _ev, _w, cx| {
+                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                        let s = d.to_string_lossy().into_owned();
+                                        this.set_www_input.update(cx, |i, cx| i.set_value(s, cx));
+                                    }
+                                },
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_size(px(11.5)).text_color(p.muted).child("Database Data Dir (data/)"))
+                                    .child(app.set_data_input.clone()),
+                            )
+                            .child(btn_surface("set-br-data", "Browse", p).on_click(cx.listener(
+                                |this, _ev, _w, cx| {
+                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
+                                        let s = d.to_string_lossy().into_owned();
+                                        this.set_data_input.update(cx, |i, cx| i.set_value(s, cx));
+                                    }
+                                },
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_size(px(11.5)).text_color(p.muted).child("Hostname Template"))
+                                    .child(app.set_tpl_input.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(div().text_size(px(11.5)).text_color(p.muted).child("DB Root Password"))
+                                    .child(app.set_dbpass_input.clone()),
+                            ),
+                    )
+                    .child(toggle_row(
+                        "set-tog-autostart",
+                        "Start Enabled Services on App Launch",
+                        "Automatically launch Apache/Nginx + MariaDB when NeoLocalServer opens.",
+                        cfg.start_all_on_launch,
+                        Box::new(|this, cx| {
+                            let mut c = this.core.get_config();
+                            c.start_all_on_launch = !c.start_all_on_launch;
+                            let _ = this.core.save_config(c);
+                            this.refresh_all(cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "set-tog-tray",
+                        "Minimize to System Tray on Close",
+                        "Keep servers running smoothly in the background when closing the window.",
+                        cfg.minimize_to_tray,
+                        Box::new(|this, cx| {
+                            let mut c = this.core.get_config();
+                            c.minimize_to_tray = !c.minimize_to_tray;
+                            let _ = this.core.save_config(c);
+                            this.refresh_all(cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "set-tog-winstart",
+                        "Run at Windows Startup",
+                        "Launch NeoLocalServer automatically when you sign in to Windows.",
+                        cfg.run_at_startup,
+                        Box::new(|this, cx| {
+                            let mut c = this.core.get_config();
+                            c.run_at_startup = !c.run_at_startup;
+                            let _ = this.core.save_config(c);
+                            this.refresh_all(cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "set-tog-autosync",
+                        "Auto-Watch www/ & Sync Virtual Hosts",
+                        "Detect new or removed site folders automatically and regenerate vhosts & SAN certs.",
+                        prof.auto_sync_sites,
+                        Box::new(|this, cx| {
+                            let mut c = this.core.get_config();
+                            let pr = c.active_profile_mut();
+                            pr.auto_sync_sites = !pr.auto_sync_sites;
+                            let _ = this.core.save_config(c);
+                            this.refresh_all(cx);
+                        }),
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .pt(px(6.))
+                            .child(
+                                btn_surface("set-regen-idx", "✦ Regenerate www/index.php", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match config::write_default_index_php(&prof, true) {
+                                            Ok(_) => this.push_toast(
+                                                ToastKind::Success,
+                                                "Regenerated www/index.php localhost portal.",
+                                                cx,
+                                            ),
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    })),
+                            )
+                            .child(
+                                btn_primary("set-save-gen", "Save General Settings", p).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        let mut c = this.core.get_config();
+                                        let pr = c.active_profile_mut();
+                                        pr.root_dir = this.set_root_input.read(cx).value().trim().to_string();
+                                        pr.document_root = this.set_www_input.read(cx).value().trim().to_string();
+                                        pr.data_dir = this.set_data_input.read(cx).value().trim().to_string();
+                                        pr.hostname_template = this.set_tpl_input.read(cx).value().trim().to_string();
+                                        pr.db_root_password = this.set_dbpass_input.read(cx).value().to_string();
+                                        match this.core.save_config(c) {
+                                            Ok(_) => {
+                                                this.refresh_all(cx);
+                                                this.push_toast(ToastKind::Success, "General settings saved.", cx);
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    }),
+                                ),
+                            ),
+                    ),
+            );
+        }
+        SettingsTab::Appearance => {
+            let mut grid = div().flex().flex_wrap().gap(px(12.));
+            for th in THEMES {
+                let active = cfg.theme == th.id;
+                let tid = th.id.to_string();
+                grid = grid.child(
+                    card(p)
+                        .id(SharedString::from(format!("theme-card-{}", th.id)))
+                        .w(px(280.))
+                        .flex_grow()
+                        .p(px(14.))
+                        .cursor_pointer()
+                        .border_color(if active { p.accent } else { p.border })
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if let Ok(_) = this.core.set_theme(&tid) {
+                                this.refresh_all(cx);
+                            }
+                        }))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.))
+                        .child(
+                            // Visual Theme Preview Swatch
+                            div()
+                                .h(px(62.))
+                                .w_full()
+                                .rounded(px(8.))
+                                .bg(rgba(th.preview_canvas))
+                                .p(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .w(px(46.))
+                                        .h_full()
+                                        .rounded(px(5.))
+                                        .bg(rgba(th.preview_card)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h_full()
+                                        .rounded(px(5.))
+                                        .bg(rgba(th.preview_card))
+                                        .p(px(7.))
+                                        .flex()
+                                        .items_center()
+                                        .child(
+                                            div()
+                                                .w(px(48.))
+                                                .h(px(14.))
+                                                .rounded(px(4.))
+                                                .bg(rgba(th.preview_accent)),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child(th.label),
+                                )
+                                .when(active, |el| {
+                                    el.child(pill("Active", p.accent_soft, p.accent, p.accent))
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(p.muted)
+                                .child(th.description),
+                        ),
+                );
+            }
+            root = root.child(grid);
+        }
+        SettingsTab::Services => {
+            let mut list = card(p).overflow_hidden().flex().flex_col();
+            for (sid, sname) in services::SERVICE_ORDER {
+                let scfg = prof.services.get(*sid).cloned().unwrap_or(ServicePortConfig {
+                    enabled: false,
+                    port: 8080,
+                    ssl_port: None,
+                    ssl_enabled: false,
+                    ui_port: None,
+                });
+                let sid_en = (*sid).to_string();
+                let sid_dec = (*sid).to_string();
+                let sid_inc = (*sid).to_string();
+                list = list.child(
+                    div()
+                        .px(px(16.))
+                        .py(px(11.))
+                        .border_b_1()
+                        .border_color(p.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(brand_icon(sid, None, 28., p))
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child(*sname),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(btn_small(SharedString::from(format!("sp-dec-{sid}")), "-", p).on_click(
+                                    cx.listener(move |this, _ev, _w, cx| {
+                                        let mut c = this.core.get_config();
+                                        if let Some(e) = c.active_profile_mut().services.get_mut(&sid_dec) {
+                                            if e.port > 1 {
+                                                e.port -= 1;
+                                            }
+                                        }
+                                        let _ = this.core.save_config(c);
+                                        this.refresh_all(cx);
+                                    }),
+                                ))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(12.5))
+                                        .text_color(p.text)
+                                        .w(px(58.))
+                                        .child(SharedString::from(format!(":{}", scfg.port))),
+                                )
+                                .child(btn_small(SharedString::from(format!("sp-inc-{sid}")), "+", p).on_click(
+                                    cx.listener(move |this, _ev, _w, cx| {
+                                        let mut c = this.core.get_config();
+                                        if let Some(e) = c.active_profile_mut().services.get_mut(&sid_inc) {
+                                            if e.port < 65534 {
+                                                e.port += 1;
+                                            }
+                                        }
+                                        let _ = this.core.save_config(c);
+                                        this.refresh_all(cx);
+                                    }),
+                                ))
+                                .child(
+                                    toggle_switch(SharedString::from(format!("sp-en-{sid}")), scfg.enabled, p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut c = this.core.get_config();
+                                            let e = c
+                                                .active_profile_mut()
+                                                .services
+                                                .entry(sid_en.clone())
+                                                .or_insert(ServicePortConfig {
+                                                    enabled: false,
+                                                    port: 8080,
+                                                    ssl_port: None,
+                                                    ssl_enabled: false,
+                                                    ui_port: None,
+                                                });
+                                            e.enabled = !e.enabled;
+                                            let _ = this.core.save_config(c);
+                                            this.refresh_all(cx);
+                                        })),
+                                ),
+                        ),
+                );
+            }
+            root = root.child(list);
+        }
+        SettingsTab::SslHosts => {
+            root = root.child(
+                card(p)
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .child("Shared Local Root CA & HTTPS"),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(11.5))
+                                            .text_color(p.muted)
+                                            .child(SharedString::from(app.ssl_status.ca_cert_path.clone())),
+                                    ),
+                            )
+                            .child(if app.ssl_status.ca_trusted {
+                                pill("✓ Trusted in Windows Root Store", p.success_soft, p.success, p.success)
+                            } else {
+                                pill("Not Trusted Yet", p.warning_soft, p.warning, p.warning)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .child(
+                                btn_primary("set-ssl-trust", "Trust Root CA & Reload Web", p).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.trust_root_ca_async(cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                btn_surface("set-ssl-sync", "↻ Sync Hosts, VHosts & SAN Cert", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.sync_sites_ssl_hosts_async(cx);
+                                    })),
+                            )
+                            .child(
+                                btn_surface("set-hosts-edit", "✎ Open Hosts Editor", p).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Hosts);
+                                        this.load_hosts_async();
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    ),
+            );
+        }
+        SettingsTab::Apache => {
+            root = root.child(
+                card(p)
+                    .p(px(18.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.text)
+                                    .child("Apache httpd.conf & sites-enabled"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(8.))
+                                    .child(
+                                        btn_surface("set-ap-reset", "Reset Auto VHosts", p).on_click(
+                                            cx.listener(|this, _ev, _w, cx| {
+                                                let pr = this.core.active_profile();
+                                                match sites::reset_all_auto_vhosts(&pr) {
+                                                    Ok(n) => this.push_toast(
+                                                        ToastKind::Success,
+                                                        format!("Regenerated {n} auto vhost(s)."),
+                                                        cx,
+                                                    ),
+                                                    Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                                }
+                                            }),
+                                        ),
+                                    )
+                                    .child(
+                                        btn_primary("set-ap-open", "Open VHost Editor", p).on_click(
+                                            cx.listener(|this, _ev, _w, cx| {
+                                                this.active_modal =
+                                                    Some(ActiveModal::Vhost);
+                                                this.load_apache_files_async(None);
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.))
+                            .children(app.apache_files.iter().map(|f| {
+                                let fp = f.path.clone();
+                                div()
+                                    .id(SharedString::from(format!("set-ap-f-{}", f.name)))
+                                    .px(px(12.))
+                                    .py(px(8.))
+                                    .rounded(px(8.))
+                                    .bg(p.elevated)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .hover(move |s| s.bg(p.hover))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Vhost);
+                                        if let Ok(content) = std::fs::read_to_string(&fp) {
+                                            this.vhost_selected_path = Some(fp.clone());
+                                            this.vhost_editor_input
+                                                .update(cx, |i, cx| i.set_value(content, cx));
+                                        }
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(12.))
+                                            .text_color(p.text)
+                                            .child(SharedString::from(f.name.clone())),
+                                    )
+                                    .child(pill(
+                                        if f.is_auto { "Auto" } else { "Custom" },
+                                        p.accent_soft,
+                                        p.accent,
+                                        p.accent,
+                                    ))
+                            })),
+                    ),
+            );
+        }
+        SettingsTab::Profiles => {
+            let mut pr_card = card(p).p(px(16.)).flex().flex_col().gap(px(10.)).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.text)
+                            .child("Workspace Profiles"),
+                    )
+                    .child(
+                        btn_primary("set-new-prof", "+ New Profile", p).on_click(cx.listener(
+                            |this, _ev, _w, cx| {
+                                this.active_modal = Some(ActiveModal::NewProfile);
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            );
+            for pr in &cfg.profiles {
+                let active = pr.id == cfg.active_profile_id;
+                let pid_sw = pr.id.clone();
+                let pid_del = pr.id.clone();
+                pr_card = pr_card.child(
+                    div()
+                        .px(px(13.))
+                        .py(px(10.))
+                        .rounded(px(9.))
+                        .bg(p.elevated)
+                        .border_1()
+                        .border_color(if active { p.accent } else { p.border })
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(pr.name.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(11.5))
+                                        .text_color(p.muted)
+                                        .child(SharedString::from(pr.root_dir.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .when(!active, |el| {
+                                    el.child(
+                                        btn_small(
+                                            SharedString::from(format!("pr-sw-{}", pr.id)),
+                                            "Switch",
+                                            p,
+                                        )
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let _ = this.core.switch_profile(&pid_sw);
+                                            this.refresh_all(cx);
+                                        })),
+                                    )
+                                })
+                                .when(active, |el| {
+                                    el.child(pill("Active", p.success_soft, p.success, p.success))
+                                })
+                                .when(cfg.profiles.len() > 1, |el| {
+                                    el.child(
+                                        btn_danger(
+                                            SharedString::from(format!("pr-del-{}", pr.id)),
+                                            "Delete",
+                                            p,
+                                        )
+                                        .py(px(4.))
+                                        .px(px(8.))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            match this.core.delete_profile(&pid_del) {
+                                                Ok(_) => this.refresh_all(cx),
+                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                            }
+                                        })),
+                                    )
+                                }),
+                        ),
+                );
+            }
+            root = root.child(pr_card);
+        }
+        SettingsTab::About => {
+            root = root.child(
+                card(p)
+                    .p(px(20.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(14.))
+                                    .child(brand_icon("neolocalserver", None, 48., p))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(3.))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(18.))
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(p.text)
+                                                            .child("NeoLocalServer"),
+                                                    )
+                                                    .child(pill(
+                                                        SharedString::from(format!(
+                                                            "v{} • Pure Rust + GPUI",
+                                                            env!("CARGO_PKG_VERSION")
+                                                        )),
+                                                        p.accent_soft,
+                                                        p.accent,
+                                                        p.accent,
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.5))
+                                                    .text_color(p.muted)
+                                                    .child("GPU-accelerated, zero-WebView, single-process local development stack for Windows."),
+                                            ),
+                                    ),
+                            )
+                            .child(
+                                btn_primary("about-check-upd", "↻ Check for Updates", p).on_click(
+                                    cx.listener(|this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Updates);
+                                        this.check_updates_async(true);
+                                        cx.notify();
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        // Credit line linked to reza-nemati.ir
+                        div()
+                            .px(px(14.))
+                            .py(px(10.))
+                            .rounded(px(9.))
+                            .bg(p.elevated)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .text_size(px(12.5))
+                                    .child(div().text_color(p.muted).child("Developed by"))
+                                    .child(
+                                        div()
+                                            .id("about-author-link")
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.accent)
+                                            .cursor_pointer()
+                                            .hover(move |s| s.text_color(p.accent_hover))
+                                            .on_click(cx.listener(|_this, _ev, _w, _cx| {
+                                                open_url("https://reza-nemati.ir");
+                                            }))
+                                            .child("Reza Nemati (reza-nemati.ir) →"),
+                                    ),
+                            )
+                            .child(
+                                btn_small("about-gh-link", "GitHub Repo →", p).on_click(
+                                    cx.listener(|_this, _ev, _w, _cx| {
+                                        open_url("https://github.com/mr-shady/NeoLocalServer");
+                                    }),
+                                ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.muted)
+                            .child("RELEASE HISTORY"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.))
+                            .children(app.changelog.iter().take(4).map(|rel| {
+                                div()
+                                    .p(px(12.))
+                                    .rounded(px(9.))
+                                    .bg(p.input_bg)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .child(SharedString::from(format!(
+                                                "v{} — {}",
+                                                rel.version, rel.name
+                                            ))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .text_color(p.text_secondary)
+                                            .child(SharedString::from(rel.notes.clone())),
+                                    )
+                            })),
+                    ),
+            );
+        }
+    }
+
+    root
+}

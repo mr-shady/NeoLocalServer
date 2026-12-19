@@ -1,4 +1,4 @@
-// NeoLocalServer v1.2.0 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
+// NeoLocalServer v2.0.0 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
@@ -7,12 +7,12 @@ const I18N = {
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
-    ctaDownloadHero: "Download v1.2.0",
+    ctaDownloadHero: "Download v2.0.0",
     ctaSource: "View Source",
-    heroEyebrow: "v1.2.0 • RUST & TAURI 2 • WINDOWS X64",
+    heroEyebrow: "v2.0.0 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
     heroTitle: "Local servers,<br />machined for speed.",
     heroSub:
-      "Native Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration at ~38 MB RAM.",
+      "GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.24 MB setup, 0 WebView2 processes.",
     heroLocalhost: "localhost ↗",
     heroKpiPhp: "Active PHP",
     heroKpiDb: "Database",
@@ -22,8 +22,8 @@ const I18N = {
     floatRam: "Memory Footprint",
     floatSsl: "Trusted Local Root CA • TLS 1.3",
     floatTray: "System Tray Live",
-    mBinary: "Release Binary",
-    mRam: "Working Set RAM",
+    mBinary: "NSIS Installer",
+    mRam: "Pure Rust + GPUI",
     mRoot: "Default Install Root",
     mUpdater: "In-Place Auto-Update",
 
@@ -128,7 +128,7 @@ const I18N = {
     cmpSub:
       "Native Rust performance combined with modern developer tools that older local servers require plugins or manual scripts to replicate.",
     cmpColCap: "Capability",
-    c1: "Rust + Tauri 2 native engine (~38 MB RAM)",
+    c1: "100% Pure Rust + GPUI native engine (0 WebView2)",
     c2: "Smart Runtime Advisor (x64/VC++/TS vs NTS) & Batch Queue",
     c3: "Built-in searchable localhost dashboard (www/index.php)",
     c4: "Zero-config .test HTTPS + inline hosts & VHost editor",
@@ -145,6 +145,12 @@ const I18N = {
     relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
+    rel200: [
+      "<strong>100% Pure Rust + GPUI</strong> rewrite (zero WebView2, zero Node.js, 4.24 MB NSIS setup) with GPU-accelerated DirectX rendering.",
+      "Native full-color official brand SVGs (<code>resvg</code>), bundled <strong>Inter</strong> + <strong>JetBrains Mono</strong> fonts, and color-coded site stack badges.",
+      "Hardware-accelerated GPU sparkline charts &amp; scannable QR codes alongside bulletproof shared Root CA local HTTPS.",
+      "Full feature parity: Cloudflare Quick Tunnels, all 12 Runtime categories, Databases + phpMyAdmin, Migration Wizard, and Dynamic System Tray.",
+    ],
     rel120: [
       "Instant public sharing via <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + live QR code, zero account needed.",
       "Modernized built-in <code>www/index.php</code> localhost dashboard with live search, Grid/List toggle, runtime stat pills, and colored initial avatars.",
@@ -182,12 +188,12 @@ const I18N = {
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
-    ctaDownloadHero: "دانلود نسخه 1.2.0",
+    ctaDownloadHero: "دانلود نسخه 2.0.0",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 1.2.0 • RUST و TAURI 2 • ویندوز 64 بیتی",
+    heroEyebrow: "نسخه 2.0.0 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
     heroSub:
-      "محیط توسعه بومی ویندوز با Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی با مصرف رم ~38 مگابایت.",
+      "محیط توسعه کاملاً بومی با Rust خالص و موتور گرافیکی GPUI برای Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی — نصب‌کننده ۴.۲۴ مگابایتی بدون WebView2.",
     heroLocalhost: "localhost ↗",
     heroKpiPhp: "PHP فعال",
     heroKpiDb: "دیتابیس",
@@ -197,8 +203,8 @@ const I18N = {
     floatRam: "مصرف حافظه رم",
     floatSsl: "گواهی Root CA معتبر • TLS 1.3",
     floatTray: "آیکن زنده System Tray",
-    mBinary: "حجم فایل اجرایی",
-    mRam: "مصرف رم واقعی",
+    mBinary: "حجم اینستالر NSIS",
+    mRam: "موتور خالص Rust + GPUI",
     mRoot: "مسیر پیش‌فرض نصب",
     mUpdater: "آپدیت درجا و خودکار",
 
@@ -303,7 +309,7 @@ const I18N = {
     cmpSub:
       "سرعت بومی Rust همراه با ابزارهای مدرن توسعه که در سرورهای قدیمی نیازمند پلاگین یا اسکریپت‌های دستی هستند.",
     cmpColCap: "قابلیت",
-    c1: "هسته بومی Rust + Tauri 2 (مصرف رم ~38 MB)",
+    c1: "موتور ۱۰۰٪ بومی Rust + GPUI (بدون WebView2)",
     c2: "مشاور هوشمند رانتم (x64/VC++/TS/NTS) و نصب گروهی",
     c3: "داشبورد قابل‌جستجوی localhost داخلی (www/index.php)",
     c4: "HTTPS خودکار .test + ویرایشگر داخلی hosts و VHost",
@@ -320,6 +326,12 @@ const I18N = {
     relKicker: "تاریخچه نسخه‌ها",
     relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
+    rel200: [
+      "بازنویسی کامل با <strong>Rust خالص + GPUI</strong> (بدون WebView2 و Node.js، اینستالر ۴.۲۴ مگابایتی) با رندر سخت‌افزاری DirectX.",
+      "آیکن‌های تمام‌رنگی و اورجینال برندها (<code>resvg</code>)، فونت‌های داخلی <strong>Inter</strong> و <strong>JetBrains Mono</strong> و برچسب رنگی استک سایت‌ها.",
+      "نمودار زنده Sparkline و QR Code با رندر GPU در کنار گواهی Root CA یکپارچه برای HTTPS محلی بدون خطا.",
+      "پشتیبانی کامل از تمام امکانات: تانل فوری کلودفلر، ۱۲ دسته رانتم، دیتابیس و phpMyAdmin، ویزارد مهاجرت و آیکن زنده System Tray.",
+    ],
     rel120: [
       "اشتراک‌گذاری عمومی با <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + QR Code زنده بدون نیاز به اکانت.",
       "بازطراحی داشبورد داخلی <code>www/index.php</code> با جستجوی زنده، نمای کارتی/لیستی، آمار رانتم و آواتار رنگی پروژه‌ها.",

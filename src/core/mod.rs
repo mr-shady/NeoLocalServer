@@ -1,0 +1,548 @@
+pub mod bugs;
+pub mod config;
+pub mod database;
+pub mod debug;
+pub mod discovery;
+pub mod hosts;
+pub mod migration;
+pub mod monitor;
+pub mod runtime_installer;
+pub mod services;
+pub mod sites;
+pub mod ssl;
+pub mod tray;
+pub mod tunnel;
+pub mod updater;
+pub mod util;
+
+use config::{AppConfig, Profile};
+use services::{BatchServiceResult, RunningService};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use sysinfo::System;
+use tunnel::RunningTunnel;
+
+static TOKIO_RT: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    TOKIO_RT.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("Failed to initialize Tokio runtime")
+    })
+}
+
+pub struct CoreState {
+    pub config: Mutex<AppConfig>,
+    pub services: Mutex<HashMap<String, RunningService>>,
+    pub tunnels: Mutex<HashMap<String, RunningTunnel>>,
+    pub cancel_install: Arc<AtomicBool>,
+    pub sys: Mutex<System>,
+    pub auto_sync_notice: Mutex<Option<String>>,
+}
+
+impl CoreState {
+    pub fn init() -> Arc<Self> {
+        let mut cfg = AppConfig::load();
+        config::ensure_default_workspace(cfg.active_profile());
+        seed_bundled_runtimes_if_empty(cfg.active_profile());
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&cfg.active_profile().root_dir),
+            &cfg.active_profile().active_versions,
+            &cfg.active_profile().active_phpmyadmin,
+        );
+        discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+        let _ = cfg.save();
+
+        let mut sys = System::new();
+        sys.refresh_cpu_usage();
+
+        Arc::new(Self {
+            config: Mutex::new(cfg),
+            services: Mutex::new(HashMap::new()),
+            tunnels: Mutex::new(HashMap::new()),
+            cancel_install: Arc::new(AtomicBool::new(false)),
+            sys: Mutex::new(sys),
+            auto_sync_notice: Mutex::new(None),
+        })
+    }
+
+    pub fn active_profile(&self) -> Profile {
+        self.config.lock().unwrap().active_profile().clone()
+    }
+
+    pub fn get_config(&self) -> AppConfig {
+        self.config.lock().unwrap().clone()
+    }
+
+    pub fn save_config(&self, config: AppConfig) -> Result<AppConfig, String> {
+        let prev_startup = self.config.lock().unwrap().run_at_startup;
+        if prev_startup != config.run_at_startup {
+            let _ = config::set_run_at_startup(config.run_at_startup);
+        }
+        config.save()?;
+        *self.config.lock().unwrap() = config.clone();
+        Ok(config)
+    }
+
+    pub fn set_theme(&self, theme: &str) -> Result<AppConfig, String> {
+        let mut cfg = self.config.lock().unwrap();
+        cfg.theme = config::normalize_theme(theme);
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn switch_profile(&self, profile_id: &str) -> Result<AppConfig, String> {
+        let mut cfg = self.config.lock().unwrap();
+        if !cfg.profiles.iter().any(|p| p.id == profile_id) {
+            return Err(format!("Profile '{profile_id}' not found."));
+        }
+        cfg.active_profile_id = profile_id.to_string();
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&cfg.active_profile().root_dir),
+            &cfg.active_profile().active_versions,
+            &cfg.active_profile().active_phpmyadmin,
+        );
+        discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn create_standalone_profile(&self, name: &str, root_dir: &str) -> Result<AppConfig, String> {
+        let mut cfg = self.config.lock().unwrap();
+        let id = format!("env-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
+        let mut p = Profile::default_standalone();
+        p.id = id.clone();
+        p.name = name.trim().to_string();
+        p.root_dir = root_dir.trim().to_string();
+        p.document_root = Path::new(&p.root_dir).join("www").to_string_lossy().into_owned();
+        p.data_dir = Path::new(&p.root_dir).join("data").to_string_lossy().into_owned();
+        config::ensure_default_workspace(&p);
+        let disc = discovery::discover_all(Path::new(&p.root_dir), &p.active_versions);
+        discovery::auto_select_defaults(&mut p, &disc);
+        cfg.active_profile_id = id;
+        cfg.profiles.push(p);
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn delete_profile(&self, profile_id: &str) -> Result<AppConfig, String> {
+        let mut cfg = self.config.lock().unwrap();
+        if cfg.profiles.len() <= 1 {
+            return Err("Cannot delete the last remaining profile.".into());
+        }
+        cfg.profiles.retain(|p| p.id != profile_id);
+        if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile_id) {
+            cfg.active_profile_id = cfg.profiles[0].id.clone();
+        }
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn link_laragon_folder(&self, path: &str) -> Result<AppConfig, String> {
+        let p = Path::new(path);
+        if !p.is_dir() {
+            return Err(format!("Directory does not exist: {path}"));
+        }
+        let mut cfg = self.config.lock().unwrap();
+        let existing_id = cfg
+            .profiles
+            .iter()
+            .find(|pr| pr.root_dir.eq_ignore_ascii_case(path))
+            .map(|pr| pr.id.clone());
+
+        if let Some(id) = existing_id {
+            cfg.active_profile_id = id;
+        } else {
+            let id = "laragon-linked".to_string();
+            let mut profile = config::build_laragon_linked_profile(p, &id, "Laragon (Linked)");
+            let disc = discovery::discover_all(p, &profile.active_versions);
+            discovery::auto_select_defaults(&mut profile, &disc);
+            cfg.active_profile_id = profile.id.clone();
+            cfg.profiles.push(profile);
+        }
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn set_active_version(&self, category: &str, folder_name: &str) -> Result<AppConfig, String> {
+        let mut cfg = self.config.lock().unwrap();
+        let av = &mut cfg.active_profile_mut().active_versions;
+        let val = Some(folder_name.to_string());
+        match category {
+            "apache" => av.apache = val,
+            "nginx" => av.nginx = val,
+            "php" => av.php = val,
+            "mysql" => av.mysql = val,
+            "redis" => av.redis = val,
+            "memcached" => av.memcached = val,
+            "mailpit" => av.mailpit = val,
+            "nodejs" => av.nodejs = val,
+            "python" => av.python = val,
+            "postgresql" => av.postgresql = val,
+            "mongodb" => av.mongodb = val,
+            _ => return Err(format!("Unknown runtime category: {category}")),
+        }
+        cfg.save()?;
+        Ok(cfg.clone())
+    }
+
+    pub fn toggle_phpmyadmin(&self, enabled: bool) -> Result<AppConfig, String> {
+        let prof = {
+            let mut cfg = self.config.lock().unwrap();
+            cfg.active_profile_mut().phpmyadmin_enabled = enabled;
+            cfg.save()?;
+            cfg.active_profile().clone()
+        };
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&prof.root_dir),
+            &prof.active_versions,
+            &prof.active_phpmyadmin,
+        );
+        if let Some(ap) = services::find_active_runtime(&disc.apache, &prof.active_versions.apache) {
+            let php = services::find_active_runtime(&disc.php, &prof.active_versions.php);
+            let _ = services::generate_apache_config(&prof, ap, php);
+        }
+        if let Some(ng) = services::find_active_runtime(&disc.nginx, &prof.active_versions.nginx) {
+            let _ = services::generate_nginx_config(&prof, ng);
+        }
+        Ok(self.get_config())
+    }
+
+    pub fn set_active_phpmyadmin(&self, folder_name: &str) -> Result<AppConfig, String> {
+        let prof = {
+            let mut cfg = self.config.lock().unwrap();
+            cfg.active_profile_mut().active_phpmyadmin = Some(folder_name.to_string());
+            cfg.save()?;
+            cfg.active_profile().clone()
+        };
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&prof.root_dir),
+            &prof.active_versions,
+            &prof.active_phpmyadmin,
+        );
+        if let Some(pma) = disc.phpmyadmin.iter().find(|p| p.is_active) {
+            let port = prof.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+            let _ = runtime_installer::configure_phpmyadmin_ready(Path::new(&pma.path), port, false);
+        }
+        if let Some(ap) = services::find_active_runtime(&disc.apache, &prof.active_versions.apache) {
+            let php = services::find_active_runtime(&disc.php, &prof.active_versions.php);
+            let _ = services::generate_apache_config(&prof, ap, php);
+        }
+        if let Some(ng) = services::find_active_runtime(&disc.nginx, &prof.active_versions.nginx) {
+            let _ = services::generate_nginx_config(&prof, ng);
+        }
+        Ok(self.get_config())
+    }
+
+    pub fn configure_phpmyadmin_now(&self) -> Result<String, String> {
+        let prof = self.active_profile();
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&prof.root_dir),
+            &prof.active_versions,
+            &prof.active_phpmyadmin,
+        );
+        let pma = disc
+            .phpmyadmin
+            .iter()
+            .find(|p| p.is_active)
+            .or_else(|| disc.phpmyadmin.last())
+            .ok_or("No phpMyAdmin installation found in bin/.")?;
+        let port = prof.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+        runtime_installer::configure_phpmyadmin_ready(Path::new(&pma.path), port, true)?;
+        Ok(format!("Regenerated config.inc.php for {} (port {port}).", pma.folder_name))
+    }
+
+    pub fn start_all_services(&self) -> BatchServiceResult {
+        let profile = self.active_profile();
+        let mut result = BatchServiceResult::default();
+        let mut running = self.services.lock().unwrap();
+        let statuses = services::collect_statuses(&profile, &mut running);
+        for st in statuses {
+            if !st.enabled {
+                continue;
+            }
+            if st.running {
+                let note = if st.external {
+                    format!("{} already running (external on :{})", st.name, st.port)
+                } else {
+                    format!("{} already running", st.name)
+                };
+                result.skipped.push(note);
+                continue;
+            }
+            if !st.installed {
+                result.missing_services.push(st.id.clone());
+                result
+                    .errors
+                    .push(format!("{}: binary not found in bin/{}", st.name, st.id));
+                continue;
+            }
+            match services::start_service(&st.id, &profile, &mut running) {
+                Ok(m) => result.started.push(m),
+                Err(e) => result.errors.push(format!("{}: {e}", st.name)),
+            }
+        }
+        result
+    }
+
+    pub fn stop_all_services(&self) -> Vec<String> {
+        let profile = self.active_profile();
+        let mut running = self.services.lock().unwrap();
+        let mut msgs = Vec::new();
+        for (id, _) in services::SERVICE_ORDER {
+            if running.contains_key(*id) {
+                if let Ok(m) = services::stop_service(id, &profile, &mut running) {
+                    msgs.push(m);
+                }
+            }
+        }
+        msgs
+    }
+
+    pub fn shutdown_everything(&self) {
+        let _ = self.stop_all_services();
+        tunnel::stop_all_tunnels(&self.tunnels);
+    }
+
+    pub fn sync_sites_hosts_and_ssl(&self) -> Result<String, String> {
+        let profile = self.active_profile();
+        let site_list = sites::scan_sites(&profile);
+        let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+        ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains)?;
+        let vhost_count = sites::regenerate_vhosts(&profile, &site_list)?;
+        let hosts_msg = hosts::sync_hosts_at_path(&hosts::default_hosts_path(), &domains)?;
+        Ok(format!(
+            "Generated {vhost_count} vhost(s) & SAN SSL cert. {hosts_msg}"
+        ))
+    }
+
+    pub fn trust_root_ca_and_reload(&self) -> Result<String, String> {
+        let profile = self.active_profile();
+        let msg = ssl::trust_root_ca(&profile.resolved_ssl_dir())?;
+        let site_list = sites::scan_sites(&profile);
+        let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+        let _ = ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+        let _ = sites::regenerate_vhosts(&profile, &site_list);
+        {
+            let mut running = self.services.lock().unwrap();
+            let statuses = services::collect_statuses(&profile, &mut running);
+            for ws in ["apache", "nginx"] {
+                if statuses.iter().any(|s| s.id == ws && s.running) {
+                    let _ = services::reload_service(ws, &profile, &mut running);
+                }
+            }
+        }
+        Ok(msg)
+    }
+
+    pub fn localhost_url(&self) -> String {
+        let profile = self.active_profile();
+        let ap = profile.services.get("apache");
+        let ng = profile.services.get("nginx");
+        let (port, ssl_port, use_ssl) = if ap.map(|s| s.enabled).unwrap_or(false) {
+            (
+                ap.map(|s| s.port).unwrap_or(80),
+                ap.and_then(|s| s.ssl_port).unwrap_or(443),
+                ap.map(|s| s.ssl_enabled).unwrap_or(true),
+            )
+        } else {
+            (
+                ng.map(|s| s.port).unwrap_or(80),
+                ng.and_then(|s| s.ssl_port).unwrap_or(443),
+                ng.map(|s| s.ssl_enabled).unwrap_or(true),
+            )
+        };
+        if use_ssl && ssl::get_ssl_status(&profile.resolved_ssl_dir()).ca_trusted {
+            if ssl_port == 443 {
+                "https://localhost".into()
+            } else {
+                format!("https://localhost:{ssl_port}")
+            }
+        } else if port == 80 {
+            "http://localhost".into()
+        } else {
+            format!("http://localhost:{port}")
+        }
+    }
+
+    pub fn phpmyadmin_url(&self, db_name: Option<&str>) -> String {
+        let profile = self.active_profile();
+        let ap_on = profile.services.get("apache").map(|s| s.enabled).unwrap_or(false);
+        let port = if ap_on {
+            profile.services.get("apache").map(|s| s.port).unwrap_or(80)
+        } else {
+            profile.services.get("nginx").map(|s| s.port).unwrap_or(80)
+        };
+        let base = if port == 80 {
+            "http://localhost/phpmyadmin".to_string()
+        } else {
+            format!("http://localhost:{port}/phpmyadmin")
+        };
+        match db_name {
+            Some(db) if !db.is_empty() => {
+                format!("{base}/index.php?route=/database/structure&db={db}")
+            }
+            _ => base,
+        }
+    }
+
+    pub fn cancel_install(&self) {
+        self.cancel_install.store(true, Ordering::SeqCst);
+    }
+
+    pub fn reset_cancel(&self) {
+        self.cancel_install.store(false, Ordering::SeqCst);
+    }
+
+    pub fn spawn_background_watcher(self: &Arc<Self>) {
+        let core = Arc::clone(self);
+        runtime().spawn(async move {
+            let mut last_profile_id = String::new();
+            let mut known_sites: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let mut initialized = false;
+
+            // Optional auto-start on launch
+            let auto_start = core.config.lock().unwrap().start_all_on_launch;
+            if auto_start {
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                let res = core.start_all_services();
+                if !res.started.is_empty() {
+                    *core.auto_sync_notice.lock().unwrap() = Some(format!(
+                        "Auto-started {} service(s) — localhost is ready.",
+                        res.started.len()
+                    ));
+                }
+            }
+
+            loop {
+                let profile = core.active_profile();
+                if profile.auto_sync_sites {
+                    let current_list = sites::scan_sites(&profile);
+                    let current_names: std::collections::HashSet<String> =
+                        current_list.iter().map(|s| s.name.clone()).collect();
+
+                    if profile.id != last_profile_id || !initialized {
+                        last_profile_id = profile.id.clone();
+                        known_sites = current_names;
+                        initialized = true;
+                        if profile.auto_vhosts && !current_list.is_empty() {
+                            let domains: Vec<String> =
+                                current_list.iter().map(|s| s.domain.clone()).collect();
+                            let _ = ssl::generate_site_bundle_cert(
+                                &profile.resolved_ssl_dir(),
+                                &domains,
+                            );
+                            let _ = sites::regenerate_vhosts(&profile, &current_list);
+                            let _ = hosts::try_sync_hosts_silent(
+                                &hosts::default_hosts_path(),
+                                &domains,
+                            );
+                        }
+                    } else if current_names != known_sites {
+                        let added: Vec<String> =
+                            current_names.difference(&known_sites).cloned().collect();
+                        let removed: Vec<String> =
+                            known_sites.difference(&current_names).cloned().collect();
+                        known_sites = current_names;
+
+                        let domains: Vec<String> =
+                            current_list.iter().map(|s| s.domain.clone()).collect();
+                        let _ = ssl::generate_site_bundle_cert(
+                            &profile.resolved_ssl_dir(),
+                            &domains,
+                        );
+                        let _ = sites::regenerate_vhosts(&profile, &current_list);
+                        let hosts_synced = hosts::try_sync_hosts_silent(
+                            &hosts::default_hosts_path(),
+                            &domains,
+                        );
+                        let mut parts = Vec::new();
+                        if !added.is_empty() {
+                            parts.push(format!("+{}", added.join(", ")));
+                        }
+                        if !removed.is_empty() {
+                            parts.push(format!("-{}", removed.join(", ")));
+                        }
+                        let suffix = if hosts_synced {
+                            "vhosts, SSL & hosts synced."
+                        } else {
+                            "vhosts & SSL updated (click Sync Hosts for admin hosts edit)."
+                        };
+                        *core.auto_sync_notice.lock().unwrap() =
+                            Some(format!("Detected {}: {suffix}", parts.join(" / ")));
+                    }
+                } else {
+                    initialized = true;
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    }
+}
+
+pub fn open_url(url: &str) {
+    #[cfg(windows)]
+    {
+        let _ = util::silent_cmd("cmd").args(["/C", "start", "", url]).spawn();
+    }
+}
+
+pub fn open_in_explorer(path: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        util::silent_cmd("explorer")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+    Ok(())
+}
+
+pub fn seed_bundled_runtimes_if_empty(profile: &Profile) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(exe_dir) = exe.parent() else {
+        return;
+    };
+    let bundle_dir = exe_dir.join("resources").join("bundle");
+    if !bundle_dir.is_dir() {
+        return;
+    }
+    let dst_bin = Path::new(&profile.root_dir).join("bin");
+    let already_seeded = dst_bin.join("php").is_dir() || dst_bin.join("mysql").is_dir();
+    if already_seeded {
+        return;
+    }
+    for entry in walkdir::WalkDir::new(&bundle_dir)
+        .follow_links(false)
+        .into_iter()
+        .flatten()
+    {
+        let p = entry.path();
+        let Ok(rel) = p.strip_prefix(&bundle_dir) else {
+            continue;
+        };
+        let target = Path::new(&profile.root_dir).join(rel);
+        if entry.file_type().is_dir() {
+            let _ = fs::create_dir_all(&target);
+        } else {
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if !target.exists() {
+                let _ = fs::copy(p, &target);
+            }
+        }
+    }
+}

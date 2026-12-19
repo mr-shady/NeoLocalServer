@@ -1,0 +1,47 @@
+[package]
+name = "neo-local-server"
+version = "2.0.0"
+description = "Ultra-fast, low-memory local development server manager built in Pure Rust + GPUI"
+authors = ["Reza Nemati <https://reza-nemati.ir>"]
+edition = "2021"
+
+[[bin]]
+name = "neo-local-server"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.2.2"
+tray-icon = "0.27"
+rfd = "0.15"
+qrcode = { version = "0.14", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "process", "sync"] }
+sysinfo = "0.33"
+rcgen = { version = "0.13", features = ["x509-parser"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+futures-util = "0.3"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+chrono = { version = "0.4", features = ["serde"] }
+walkdir = "2"
+regex = "1"
+uuid = { version = "1", features = ["v4"] }
+local-ip-address = "0.6"
+dirs = "5"
+anyhow = "1"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
+strip = true
+
+# shortcut: gpui 0.2.2 gates runtime d3dcompiler_47.dll HLSL compilation on debug-assertions;
+# upgrade by removing these two overrides once gpui supports feature="runtime_shaders" on Windows.
+[profile.release.build-override]
+debug-assertions = true
+
+[profile.release.package.gpui]
+opt-level = "s"
+debug-assertions = true
