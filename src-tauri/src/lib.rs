@@ -24,7 +24,7 @@ use migration::{MigrationInventory, MigrationRequest, MigrationSource, Migration
 use monitor::{ActivePort, SystemMetrics};
 use runtime_installer::CatalogItem;
 use serde::Serialize;
-use services::{RunningService, ServiceStatus};
+use services::{BatchServiceResult, RunningService, ServiceStatus};
 use sites::{ApacheConfigFile, SiteInfo};
 use ssl::SslStatus;
 use updater::{ReleaseEntry, UpdateCheckResult};
@@ -200,9 +200,116 @@ fn install_runtime_folder(
     category: String,
     source_folder: String,
     folder_name: String,
+    app: tauri::AppHandle,
 ) -> Result<String, String> {
-    let profile = active_profile(&state);
-    runtime_installer::install_runtime_folder(&profile, &category, &source_folder, &folder_name)
+    let mut profile = active_profile(&state);
+    let msg =
+        runtime_installer::install_runtime_folder(&profile, &category, &source_folder, &folder_name)?;
+    let _ = runtime_installer::auto_configure_after_install(&mut profile, &category, &folder_name);
+    {
+        let mut cfg = state.config.lock().unwrap();
+        *cfg.active_profile_mut() = profile;
+        let _ = cfg.save();
+    }
+    tray::refresh_tray(&app);
+    Ok(msg)
+}
+
+#[tauri::command]
+fn import_stack_from_laragon(
+    state: State<'_, AppState>,
+    laragon_path: String,
+    categories: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<String>, String> {
+    let mut profile = active_profile(&state);
+    let imported =
+        runtime_installer::import_stack_from_laragon(&mut profile, &laragon_path, &categories, &app)?;
+    {
+        let mut cfg = state.config.lock().unwrap();
+        *cfg.active_profile_mut() = profile;
+        cfg.setup_wizard_completed = true;
+        cfg.save()?;
+    }
+    tray::refresh_tray(&app);
+    Ok(imported)
+}
+
+#[tauri::command]
+fn toggle_phpmyadmin(state: State<'_, AppState>, enabled: bool) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.active_profile_mut().phpmyadmin_enabled = enabled;
+    let prof = cfg.active_profile().clone();
+    cfg.save()?;
+    drop(cfg);
+    let disc = discovery::discover_all_with_pma(
+        Path::new(&prof.root_dir),
+        &prof.active_versions,
+        &prof.active_phpmyadmin,
+    );
+    if let Some(ap) = services::find_active_runtime(&disc.apache, &prof.active_versions.apache) {
+        let php = services::find_active_runtime(&disc.php, &prof.active_versions.php);
+        let _ = services::generate_apache_config(&prof, ap, php);
+    }
+    if let Some(ng) = services::find_active_runtime(&disc.nginx, &prof.active_versions.nginx) {
+        let _ = services::generate_nginx_config(&prof, ng);
+    }
+    Ok(state.config.lock().unwrap().clone())
+}
+
+#[tauri::command]
+fn set_active_phpmyadmin(
+    state: State<'_, AppState>,
+    folder_name: String,
+) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.active_profile_mut().active_phpmyadmin = Some(folder_name);
+    let prof = cfg.active_profile().clone();
+    cfg.save()?;
+    drop(cfg);
+    let disc = discovery::discover_all_with_pma(
+        Path::new(&prof.root_dir),
+        &prof.active_versions,
+        &prof.active_phpmyadmin,
+    );
+    if let Some(pma) = disc.phpmyadmin.iter().find(|p| p.is_active) {
+        let port = prof.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+        let _ = runtime_installer::configure_phpmyadmin_ready(Path::new(&pma.path), port, false);
+    }
+    if let Some(ap) = services::find_active_runtime(&disc.apache, &prof.active_versions.apache) {
+        let php = services::find_active_runtime(&disc.php, &prof.active_versions.php);
+        let _ = services::generate_apache_config(&prof, ap, php);
+    }
+    if let Some(ng) = services::find_active_runtime(&disc.nginx, &prof.active_versions.nginx) {
+        let _ = services::generate_nginx_config(&prof, ng);
+    }
+    Ok(state.config.lock().unwrap().clone())
+}
+
+#[tauri::command]
+fn configure_phpmyadmin_now(state: State<'_, AppState>) -> Result<String, String> {
+    let prof = active_profile(&state);
+    let disc = discovery::discover_all_with_pma(
+        Path::new(&prof.root_dir),
+        &prof.active_versions,
+        &prof.active_phpmyadmin,
+    );
+    let pma = disc
+        .phpmyadmin
+        .iter()
+        .find(|p| p.is_active)
+        .or_else(|| disc.phpmyadmin.last())
+        .ok_or("No phpMyAdmin installation found in bin/.")?;
+    let port = prof.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+    runtime_installer::configure_phpmyadmin_ready(Path::new(&pma.path), port, true)?;
+    Ok(format!("Regenerated config.inc.php for {} (port {port}).", pma.folder_name))
+}
+
+#[tauri::command]
+fn mark_setup_wizard_done(state: State<'_, AppState>) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.setup_wizard_completed = true;
+    cfg.save()
 }
 
 #[tauri::command]
@@ -253,7 +360,11 @@ fn list_databases_full(state: State<'_, AppState>) -> DatabaseOverview {
 #[tauri::command]
 fn discover_runtimes(state: State<'_, AppState>) -> DiscoveryResult {
     let profile = active_profile(&state);
-    discovery::discover_all(Path::new(&profile.root_dir), &profile.active_versions)
+    discovery::discover_all_with_pma(
+        Path::new(&profile.root_dir),
+        &profile.active_versions,
+        &profile.active_phpmyadmin,
+    )
 }
 
 #[tauri::command]
@@ -269,21 +380,62 @@ fn install_runtime_zip(
     folder_name: String,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
-    let profile = active_profile(&state);
-    runtime_installer::install_runtime_from_zip(&profile, &category, &zip_path, &folder_name, &app)
+    let mut profile = active_profile(&state);
+    let msg = runtime_installer::install_runtime_from_zip(
+        &profile,
+        &category,
+        &zip_path,
+        &folder_name,
+        &app,
+    )?;
+    let _ = runtime_installer::auto_configure_after_install(&mut profile, &category, &folder_name);
+    {
+        let mut cfg = state.config.lock().unwrap();
+        *cfg.active_profile_mut() = profile;
+        let _ = cfg.save();
+    }
+    tray::refresh_tray(&app);
+    Ok(msg)
 }
 
 #[tauri::command]
 async fn download_runtime(
     state: State<'_, AppState>,
+    item_id: Option<String>,
     category: String,
     url: String,
     folder_name: String,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
-    let profile = state.config.lock().unwrap().active_profile().clone();
-    runtime_installer::download_and_install_runtime(&profile, &category, &url, &folder_name, &app)
-        .await
+    let id = item_id.unwrap_or_else(|| folder_name.clone());
+    let mut profile = state.config.lock().unwrap().active_profile().clone();
+    let msg = runtime_installer::download_and_install_runtime(
+        &profile,
+        &id,
+        &category,
+        &url,
+        &folder_name,
+        &app,
+    )
+    .await?;
+    let _ = runtime_installer::auto_configure_after_install(&mut profile, &category, &folder_name);
+    {
+        let mut cfg = state.config.lock().unwrap();
+        *cfg.active_profile_mut() = profile;
+        let _ = cfg.save();
+    }
+    let _ = app.emit(
+        "runtime-progress",
+        runtime_installer::InstallProgress {
+            item_id: id,
+            task: folder_name.clone(),
+            stage: "done".into(),
+            percent: 100,
+            message: format!("Ready: {category}/{folder_name}"),
+        },
+    );
+    tray::refresh_tray(&app);
+    Ok(msg)
 }
 
 // --- Services ---
@@ -390,23 +542,40 @@ fn reload_service(
 }
 
 #[tauri::command]
-fn start_all_services(state: State<'_, AppState>, app: tauri::AppHandle) -> Vec<String> {
+fn start_all_services(state: State<'_, AppState>, app: tauri::AppHandle) -> BatchServiceResult {
     let profile = active_profile(&state);
-    let msgs = {
+    let mut result = BatchServiceResult::default();
+    {
         let mut running = state.services.lock().unwrap();
-        let mut m_list = Vec::new();
-        for (id, _) in services::SERVICE_ORDER {
-            if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
-                match services::start_service(id, &profile, &mut running) {
-                    Ok(m) => m_list.push(m),
-                    Err(e) => m_list.push(format!("{id}: {e}")),
-                }
+        let statuses = services::collect_statuses(&profile, &mut running);
+        for st in statuses {
+            if !st.enabled {
+                continue;
+            }
+            if st.running {
+                let note = if st.external {
+                    format!("{} already running (external on :{})", st.name, st.port)
+                } else {
+                    format!("{} already running", st.name)
+                };
+                result.skipped.push(note);
+                continue;
+            }
+            if !st.installed {
+                result.missing_services.push(st.id.clone());
+                result
+                    .errors
+                    .push(format!("{}: binary not found in bin/{}", st.name, st.id));
+                continue;
+            }
+            match services::start_service(&st.id, &profile, &mut running) {
+                Ok(m) => result.started.push(m),
+                Err(e) => result.errors.push(format!("{}: {e}", st.name)),
             }
         }
-        m_list
-    };
+    }
     tray::refresh_tray(&app);
-    msgs
+    result
 }
 
 #[tauri::command]
@@ -1126,6 +1295,11 @@ pub fn run() {
             get_runtime_catalog,
             install_runtime_zip,
             install_runtime_folder,
+            import_stack_from_laragon,
+            toggle_phpmyadmin,
+            set_active_phpmyadmin,
+            configure_phpmyadmin_now,
+            mark_setup_wizard_done,
             download_runtime,
             get_services_status,
             start_service,

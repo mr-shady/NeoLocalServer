@@ -11,12 +11,17 @@ import {
   ExternalLink,
   Sparkles,
   FolderInput,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  Database,
 } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "../api";
 import type {
+  AppConfig,
   CatalogItem,
   DiscoveryResult,
   InstallProgress,
@@ -26,17 +31,23 @@ import type {
 } from "../types";
 
 interface RuntimesPageProps {
+  config: AppConfig;
   runtimes: DiscoveryResult | null;
   onRefresh: () => void;
   onSwitchVersion: (category: string, folderName: string) => void;
+  onConfigChanged: (cfg: AppConfig) => void;
+  onOpenSetupWizard: () => void;
   onToast: (kind: "success" | "error" | "info", msg: string) => void;
 }
+
+type ItemInstallState = "idle" | "queued" | "running" | "done" | "error";
 
 const CATEGORIES = [
   { id: "php", label: "PHP" },
   { id: "mysql", label: "MariaDB / MySQL" },
   { id: "apache", label: "Apache" },
   { id: "nginx", label: "Nginx" },
+  { id: "phpmyadmin", label: "phpMyAdmin" },
   { id: "redis", label: "Redis" },
   { id: "memcached", label: "Memcached" },
   { id: "mailpit", label: "Mailpit" },
@@ -45,15 +56,21 @@ const CATEGORIES = [
 ] as const;
 
 export function RuntimesPage({
+  config,
   runtimes,
   onRefresh,
   onSwitchVersion,
+  onConfigChanged,
+  onOpenSetupWizard,
   onToast,
 }: RuntimesPageProps) {
   const [cat, setCat] = useState<string>("php");
   const [showAdd, setShowAdd] = useState(false);
   const [addTab, setAddTab] = useState<"catalog" | "zip" | "folder">("catalog");
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [itemStates, setItemStates] = useState<Record<string, ItemInstallState>>({});
+  const [itemMsgs, setItemMsgs] = useState<Record<string, string>>({});
   const [recs, setRecs] = useState<SystemRecommendations | null>(null);
   const [zipCategory, setZipCategory] = useState("php");
   const [zipFolder, setZipFolder] = useState("");
@@ -65,11 +82,25 @@ export function RuntimesPage({
   const [iniDraft, setIniDraft] = useState<Record<string, string>>({});
   const [extSearch, setExtSearch] = useState("");
 
+  const profile =
+    config.profiles.find((p) => p.id === config.active_profile_id) ?? config.profiles[0];
+
   useEffect(() => {
     api.getRuntimeCatalog().then(setCatalog).catch(() => {});
     api.getSystemRecommendations().then(setRecs).catch(() => {});
     const unlistenPromise = listen<InstallProgress>("runtime-progress", (e) => {
-      setProgress(e.payload);
+      const p = e.payload;
+      setProgress(p);
+      if (p.item_id) {
+        setItemMsgs((prev) => ({ ...prev, [p.item_id!]: p.message }));
+        if (p.stage === "done") {
+          setItemStates((prev) => ({ ...prev, [p.item_id!]: "done" }));
+        } else if (p.stage === "error") {
+          setItemStates((prev) => ({ ...prev, [p.item_id!]: "error" }));
+        } else {
+          setItemStates((prev) => ({ ...prev, [p.item_id!]: "running" }));
+        }
+      }
     });
     return () => {
       unlistenPromise.then((f) => f());
@@ -81,7 +112,17 @@ export function RuntimesPage({
     : [];
 
   const activePhp = runtimes?.php.find((p) => p.is_active) ?? runtimes?.php[0] ?? null;
-  const catGuidance = recs?.guidance.find((g) => g.category === cat) ?? null;
+  const catGuidance =
+    cat === "phpmyadmin"
+      ? {
+          category: "phpmyadmin",
+          recommended_build: "phpMyAdmin 5.2.x (All Languages ZIP)",
+          reason:
+            "Auto-configured with blowfish secret and MariaDB/MySQL host at http://localhost/phpmyadmin.",
+          official_url: "https://www.phpmyadmin.net/downloads/",
+          official_label: "phpmyadmin.net",
+        }
+      : recs?.guidance.find((g) => g.category === cat) ?? null;
 
   useEffect(() => {
     if (cat === "php" && activePhp) {
@@ -124,7 +165,7 @@ export function RuntimesPage({
         addTab === "folder"
           ? await api.installRuntimeFolder(zipCategory, zipPath, zipFolder.trim())
           : await api.installRuntimeZip(zipCategory, zipPath, zipFolder.trim());
-      onToast("success", msg);
+      onToast("success", `${msg} Auto-configured ready to use.`);
       setShowAdd(false);
       setProgress(null);
       setZipPath("");
@@ -137,19 +178,46 @@ export function RuntimesPage({
     }
   };
 
-  const handleDownloadCatalog = async (item: CatalogItem) => {
+  const installItemsSequentially = async (items: CatalogItem[]) => {
+    if (items.length === 0) return;
     setInstalling(true);
-    try {
-      const msg = await api.downloadRuntime(item.category, item.url, item.folder_name);
-      onToast("success", msg);
-      setShowAdd(false);
-      setProgress(null);
-      onRefresh();
-    } catch (e) {
-      onToast("error", String(e));
-    } finally {
-      setInstalling(false);
+    const queued: Record<string, ItemInstallState> = {};
+    items.forEach((it) => {
+      queued[it.id] = "queued";
+    });
+    setItemStates((prev) => ({ ...prev, ...queued }));
+
+    let okCount = 0;
+    let errCount = 0;
+    for (const item of items) {
+      setItemStates((prev) => ({ ...prev, [item.id]: "running" }));
+      setItemMsgs((prev) => ({ ...prev, [item.id]: "Starting download…" }));
+      try {
+        await api.downloadRuntime(item.category, item.url, item.folder_name, item.id);
+        setItemStates((prev) => ({ ...prev, [item.id]: "done" }));
+        setItemMsgs((prev) => ({ ...prev, [item.id]: "Installed & auto-configured ✓" }));
+        okCount++;
+      } catch (e) {
+        setItemStates((prev) => ({ ...prev, [item.id]: "error" }));
+        setItemMsgs((prev) => ({ ...prev, [item.id]: String(e) }));
+        errCount++;
+      }
     }
+
+    setInstalling(false);
+    setSelectedIds([]);
+    onRefresh();
+    if (errCount === 0) {
+      onToast("success", `Installed & configured ${okCount} module(s) ready to use!`);
+    } else {
+      onToast("error", `Installed ${okCount}, failed ${errCount}. Check item messages to retry.`);
+    }
+  };
+
+  const toggleSelectItem = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
   };
 
   const handleToggleExt = async (name: string, enabled: boolean) => {
@@ -178,6 +246,29 @@ export function RuntimesPage({
     }
   };
 
+  const handleTogglePma = async (enabled: boolean) => {
+    try {
+      const cfg = await api.togglePhpmyadmin(enabled);
+      onConfigChanged(cfg);
+      onToast("success", `phpMyAdmin alias ${enabled ? "enabled" : "disabled"}.`);
+    } catch (e) {
+      onToast("error", String(e));
+    }
+  };
+
+  const handleSelectPma = async (folderName: string) => {
+    try {
+      const cfg = await api.setActivePhpmyadmin(folderName);
+      onConfigChanged(cfg);
+      onToast("success", `Active phpMyAdmin set to ${folderName}.`);
+    } catch (e) {
+      onToast("error", String(e));
+    }
+  };
+
+  const apachePort = profile.services.apache?.port ?? 80;
+  const pmaUrl = `http://localhost${apachePort !== 80 ? `:${apachePort}` : ""}/phpmyadmin`;
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -189,7 +280,14 @@ export function RuntimesPage({
             <span className="font-mono">{recs?.web_server_mode ?? ""}</span>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={onOpenSetupWizard}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium hover:opacity-100"
+            style={{ borderColor: "var(--accent)", color: "var(--accent)" }}
+          >
+            <Sparkles className="h-3.5 w-3.5" /> Setup Wizard
+          </button>
           <button
             onClick={onRefresh}
             className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
@@ -227,9 +325,7 @@ export function RuntimesPage({
               key={c.id}
               onClick={() => setCat(c.id)}
               className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
-                cat === c.id
-                  ? "btn-accent"
-                  : "opacity-75 hover:bg-white/5 hover:opacity-100"
+                cat === c.id ? "btn-accent" : "opacity-75 hover:bg-white/5 hover:opacity-100"
               }`}
             >
               {c.label}
@@ -239,7 +335,7 @@ export function RuntimesPage({
         })}
       </div>
 
-      {/* Smart System-Aware Recommendation + Official Download Link */}
+      {/* Smart System-Aware Recommendation + Official Site */}
       {catGuidance && (
         <div
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs"
@@ -250,7 +346,9 @@ export function RuntimesPage({
             <div>
               <div className="font-semibold">
                 Recommended for your PC:{" "}
-                <span className="font-mono" style={{ color: "var(--accent)" }}>{catGuidance.recommended_build}</span>
+                <span className="font-mono" style={{ color: "var(--accent)" }}>
+                  {catGuidance.recommended_build}
+                </span>
               </div>
               <div className="mt-0.5 opacity-80">{catGuidance.reason}</div>
             </div>
@@ -262,6 +360,60 @@ export function RuntimesPage({
             Official Site: {catGuidance.official_label}
             <ExternalLink className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* Dedicated phpMyAdmin Control Card */}
+      {cat === "phpmyadmin" && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4 text-xs"
+          style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className="flex h-9 w-9 items-center justify-center rounded-lg"
+              style={{ backgroundColor: "var(--accent-soft)", color: "var(--accent)" }}
+            >
+              <Database className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-sm font-semibold">phpMyAdmin Web Interface</div>
+              <div className="mt-0.5 font-mono text-[11px] opacity-65">
+                {profile.phpmyadmin_enabled !== false
+                  ? `Alias enabled at ${pmaUrl} (Apache & Nginx)`
+                  : "Alias disabled"}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5" style={{ borderColor: "var(--border-subtle)" }}>
+              <input
+                type="checkbox"
+                checked={profile.phpmyadmin_enabled !== false}
+                onChange={(e) => handleTogglePma(e.target.checked)}
+                className="accent-blue-500"
+              />
+              Enable /phpmyadmin
+            </label>
+            <button
+              onClick={() =>
+                api
+                  .configurePhpmyadminNow()
+                  .then((m) => onToast("success", m))
+                  .catch((e) => onToast("error", String(e)))
+              }
+              className="rounded-lg border px-3 py-1.5 font-medium"
+              style={{ borderColor: "var(--border-strong)" }}
+            >
+              Regen config.inc.php
+            </button>
+            <button
+              onClick={() => openUrl(pmaUrl)}
+              className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-semibold"
+            >
+              Open UI <ExternalLink className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -303,6 +455,17 @@ export function RuntimesPage({
                       Xdebug
                     </span>
                   )}
+                  {cat === "phpmyadmin" && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        rt.has_ini
+                          ? "bg-emerald-500/15 text-emerald-400"
+                          : "bg-amber-500/15 text-amber-400"
+                      }`}
+                    >
+                      {rt.has_ini ? "Configured" : "Needs config"}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1 truncate font-mono text-[11px] opacity-60">
                   {rt.folder_name}
@@ -327,8 +490,12 @@ export function RuntimesPage({
               </button>
               {!rt.is_active && (
                 <button
-                  onClick={() => onSwitchVersion(cat, rt.folder_name)}
-                  className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                  onClick={() =>
+                    cat === "phpmyadmin"
+                      ? handleSelectPma(rt.folder_name)
+                      : onSwitchVersion(cat, rt.folder_name)
+                  }
+                  className="btn-accent rounded-md px-2.5 py-1 text-[11px] font-semibold"
                 >
                   Set Active
                 </button>
@@ -342,7 +509,7 @@ export function RuntimesPage({
             style={{ borderColor: "var(--border-strong)" }}
           >
             No {cat} versions found in <span className="font-mono">bin/{cat}/</span>. Click{" "}
-            <strong>Add Version</strong> to download from the catalog, import a ZIP, or import an extracted folder.
+            <strong>Add Version</strong> or <strong>Setup Wizard</strong> to install and auto-configure.
           </div>
         )}
       </div>
@@ -375,7 +542,7 @@ export function RuntimesPage({
                   <input
                     value={iniDraft[k] ?? ""}
                     onChange={(e) => setIniDraft({ ...iniDraft, [k]: e.target.value })}
-                    className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-emerald-500"
+                    className="w-full rounded-md border px-2.5 py-1.5 font-mono text-xs outline-none focus:border-blue-500"
                     style={{
                       backgroundColor: "var(--bg-elevated)",
                       borderColor: "var(--border-subtle)",
@@ -394,7 +561,7 @@ export function RuntimesPage({
               value={extSearch}
               onChange={(e) => setExtSearch(e.target.value)}
               placeholder="Filter extensions…"
-              className="rounded-md border px-2.5 py-1 text-xs outline-none focus:border-emerald-500"
+              className="rounded-md border px-2.5 py-1 text-xs outline-none focus:border-blue-500"
               style={{
                 backgroundColor: "var(--bg-elevated)",
                 borderColor: "var(--border-subtle)",
@@ -440,12 +607,16 @@ export function RuntimesPage({
               <button
                 key={g.category}
                 onClick={() => openUrl(g.official_url)}
-                className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition hover:border-emerald-500/50"
+                className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition hover:border-blue-500/50"
                 style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
               >
                 <div className="min-w-0">
-                  <div className="font-semibold capitalize">{g.category === "mysql" ? "MariaDB" : g.category}</div>
-                  <div className="truncate font-mono text-[10px] opacity-60">{g.official_label}</div>
+                  <div className="font-semibold capitalize">
+                    {g.category === "mysql" ? "MariaDB" : g.category}
+                  </div>
+                  <div className="truncate font-mono text-[10px] opacity-60">
+                    {g.official_label}
+                  </div>
                 </div>
                 <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-60" />
               </button>
@@ -454,160 +625,299 @@ export function RuntimesPage({
         </div>
       )}
 
-      {/* Add Runtime Modal */}
+      {/* Multi-Select Add Runtime or Module Modal */}
       {showAdd && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
           onClick={() => !installing && setShowAdd(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl rounded-xl border p-5 shadow-2xl"
+            className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
             style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-strong)" }}
           >
-            <div className="mb-3 flex items-center justify-between">
-              <h3 className="text-sm font-semibold">Add Runtime or Module</h3>
-              <button disabled={installing} onClick={() => setShowAdd(false)} className="opacity-60 hover:opacity-100">
+            <div
+              className="flex items-center justify-between border-b px-5 py-3.5"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <div>
+                <h3 className="text-sm font-semibold">Add Runtime or Module</h3>
+                <p className="text-[11px] opacity-60">
+                  Select one or multiple modules — each is auto-configured ready to use after install.
+                </p>
+              </div>
+              <button
+                disabled={installing}
+                onClick={() => setShowAdd(false)}
+                className="opacity-60 hover:opacity-100 disabled:opacity-30"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="mb-4 flex gap-1 rounded-lg border p-1" style={{ borderColor: "var(--border-subtle)" }}>
-              <button
-                onClick={() => setAddTab("catalog")}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
-                  addTab === "catalog" ? "bg-emerald-600 text-white" : "opacity-75"
-                }`}
-              >
-                <Download className="mr-1 inline h-3.5 w-3.5" /> Online Catalog
-              </button>
-              <button
-                onClick={() => {
-                  setAddTab("zip");
-                  setZipPath("");
-                }}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
-                  addTab === "zip" ? "bg-emerald-600 text-white" : "opacity-75"
-                }`}
-              >
-                <FileArchive className="mr-1 inline h-3.5 w-3.5" /> Local ZIP
-              </button>
-              <button
-                onClick={() => {
-                  setAddTab("folder");
-                  setZipPath("");
-                }}
-                className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
-                  addTab === "folder" ? "bg-emerald-600 text-white" : "opacity-75"
-                }`}
-              >
-                <FolderInput className="mr-1 inline h-3.5 w-3.5" /> Folder
-              </button>
+            <div className="px-5 pt-3">
+              <div className="flex gap-1 rounded-lg border p-1" style={{ borderColor: "var(--border-subtle)" }}>
+                <button
+                  disabled={installing}
+                  onClick={() => setAddTab("catalog")}
+                  className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
+                    addTab === "catalog" ? "btn-accent" : "opacity-75"
+                  }`}
+                >
+                  <Download className="mr-1 inline h-3.5 w-3.5" /> Online Catalog
+                </button>
+                <button
+                  disabled={installing}
+                  onClick={() => {
+                    setAddTab("zip");
+                    setZipPath("");
+                  }}
+                  className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
+                    addTab === "zip" ? "btn-accent" : "opacity-75"
+                  }`}
+                >
+                  <FileArchive className="mr-1 inline h-3.5 w-3.5" /> Local ZIP
+                </button>
+                <button
+                  disabled={installing}
+                  onClick={() => {
+                    setAddTab("folder");
+                    setZipPath("");
+                  }}
+                  className={`flex-1 rounded-md py-1.5 text-xs font-medium ${
+                    addTab === "folder" ? "btn-accent" : "opacity-75"
+                  }`}
+                >
+                  <FolderInput className="mr-1 inline h-3.5 w-3.5" /> Folder
+                </button>
+              </div>
             </div>
 
-            {progress && (
-              <div className="mb-4 rounded-lg border p-3" style={{ borderColor: "var(--border-subtle)" }}>
-                <div className="mb-1 flex justify-between text-xs">
-                  <span>{progress.message}</span>
-                  <span className="font-mono">{progress.percent}%</span>
+            {progress && installing && (
+              <div className="mx-5 mt-3 rounded-lg border p-3 text-xs" style={{ borderColor: "var(--border-subtle)", backgroundColor: "var(--bg-elevated)" }}>
+                <div className="mb-1 flex justify-between gap-2">
+                  <span className="truncate">{progress.message}</span>
+                  <span className="font-mono font-semibold tabular-nums">{progress.percent}%</span>
                 </div>
                 <div className="h-1.5 overflow-hidden rounded-full bg-zinc-700/40">
                   <div
-                    className="h-full bg-emerald-500 transition-all"
-                    style={{ width: `${progress.percent}%` }}
+                    className="h-full transition-all duration-300"
+                    style={{ width: `${progress.percent}%`, backgroundColor: "var(--accent)" }}
                   />
                 </div>
               </div>
             )}
 
-            {addTab === "catalog" ? (
-              <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
-                {catalog.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border p-3"
-                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-                  >
-                    <div>
-                      <div className="text-xs font-semibold">{item.label}</div>
-                      <div className="text-[11px] opacity-65">{item.note}</div>
+            <div className="flex-1 overflow-y-auto p-5">
+              {addTab === "catalog" ? (
+                <div className="space-y-2">
+                  <div className="mb-2 flex items-center justify-between text-[11px]">
+                    <span className="opacity-70">
+                      Checked: <strong>{selectedIds.length}</strong>
+                    </span>
+                    <div className="flex gap-3">
+                      <button
+                        disabled={installing}
+                        onClick={() =>
+                          setSelectedIds(catalog.filter((c) => c.recommended).map((c) => c.id))
+                        }
+                        className="hover:underline"
+                        style={{ color: "var(--accent)" }}
+                      >
+                        Select Recommended
+                      </button>
+                      <button
+                        disabled={installing}
+                        onClick={() => setSelectedIds([])}
+                        className="opacity-65 hover:opacity-100"
+                      >
+                        Clear
+                      </button>
                     </div>
-                    <button
-                      disabled={installing}
-                      onClick={() => handleDownloadCatalog(item)}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Install
-                    </button>
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-medium opacity-75">Category</label>
-                  <select
-                    value={zipCategory}
-                    onChange={(e) => setZipCategory(e.target.value)}
-                    className="w-full rounded-lg border px-3 py-2 text-xs outline-none"
-                    style={{
-                      backgroundColor: "var(--bg-elevated)",
-                      borderColor: "var(--border-subtle)",
-                      color: "var(--text-primary)",
-                    }}
-                  >
-                    {CATEGORIES.map((c) => (
-                      <option key={c.id} value={c.id}>{c.label}</option>
-                    ))}
-                    <option value="phpmyadmin">phpMyAdmin</option>
-                  </select>
+                  {catalog.map((item) => {
+                    const checked = selectedIds.includes(item.id);
+                    const st = itemStates[item.id] ?? "idle";
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border p-3 text-xs transition"
+                        style={{
+                          backgroundColor: checked ? "var(--accent-soft)" : "var(--bg-elevated)",
+                          borderColor:
+                            st === "done"
+                              ? "rgba(16,185,129,0.5)"
+                              : st === "error"
+                              ? "rgba(239,68,68,0.5)"
+                              : checked
+                              ? "var(--accent)"
+                              : "var(--border-subtle)",
+                        }}
+                      >
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+                          <input
+                            type="checkbox"
+                            disabled={installing}
+                            checked={checked}
+                            onChange={() => toggleSelectItem(item.id)}
+                            className="h-4 w-4 shrink-0 accent-blue-500"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5 font-semibold">
+                              <span>{item.label}</span>
+                              {item.size_hint && (
+                                <span className="font-mono text-[10px] opacity-55">
+                                  {item.size_hint}
+                                </span>
+                              )}
+                            </div>
+                            <div className="truncate text-[11px] opacity-65">
+                              {itemMsgs[item.id] || item.note}
+                            </div>
+                          </div>
+                        </label>
+                        <button
+                          disabled={installing}
+                          onClick={() => installItemsSequentially([item])}
+                          className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-semibold transition disabled:opacity-60 ${
+                            st === "done"
+                              ? "bg-emerald-600/20 text-emerald-400"
+                              : st === "error"
+                              ? "bg-rose-600/20 text-rose-400"
+                              : "btn-accent"
+                          }`}
+                        >
+                          {st === "running" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                          {st === "done" && <CheckCircle2 className="h-3.5 w-3.5" />}
+                          {st === "error" && <AlertCircle className="h-3.5 w-3.5" />}
+                          {st === "idle" && <Download className="h-3.5 w-3.5" />}
+                          {st === "running"
+                            ? "Installing…"
+                            : st === "queued"
+                            ? "Queued"
+                            : st === "done"
+                            ? "Installed"
+                            : st === "error"
+                            ? "Retry"
+                            : "Install"}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium opacity-75">
-                    {addTab === "folder" ? "Extracted Folder" : "ZIP Archive"}
-                  </label>
-                  <div className="flex gap-2">
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-medium opacity-75">Category</label>
+                    <select
+                      value={zipCategory}
+                      onChange={(e) => setZipCategory(e.target.value)}
+                      className="w-full rounded-lg border px-3 py-2 text-xs outline-none"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-subtle)",
+                        color: "var(--text-primary)",
+                      }}
+                    >
+                      {CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium opacity-75">
+                      {addTab === "folder" ? "Extracted Folder" : "ZIP Archive"}
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        value={zipPath}
+                        readOnly
+                        placeholder={
+                          addTab === "folder"
+                            ? "Select extracted runtime folder…"
+                            : "Select downloaded runtime .zip…"
+                        }
+                        className="flex-1 rounded-lg border px-3 py-2 font-mono text-xs"
+                        style={{
+                          backgroundColor: "var(--bg-elevated)",
+                          borderColor: "var(--border-subtle)",
+                        }}
+                      />
+                      <button
+                        onClick={addTab === "folder" ? handlePickFolder : handlePickZip}
+                        className="rounded-lg border px-3 py-2 text-xs font-medium"
+                        style={{ borderColor: "var(--border-strong)" }}
+                      >
+                        Browse
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-medium opacity-75">
+                      Target Folder Name
+                    </label>
                     <input
-                      value={zipPath}
-                      readOnly
-                      placeholder={
-                        addTab === "folder"
-                          ? "Select extracted runtime folder…"
-                          : "Select downloaded runtime .zip…"
-                      }
-                      className="flex-1 rounded-lg border px-3 py-2 font-mono text-xs"
-                      style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
+                      value={zipFolder}
+                      onChange={(e) => setZipFolder(e.target.value)}
+                      placeholder="php-8.4.5-nts"
+                      className="w-full rounded-lg border px-3 py-2 font-mono text-xs outline-none focus:border-blue-500"
+                      style={{
+                        backgroundColor: "var(--bg-elevated)",
+                        borderColor: "var(--border-subtle)",
+                      }}
                     />
-                    <button
-                      onClick={addTab === "folder" ? handlePickFolder : handlePickZip}
-                      className="rounded-lg border px-3 py-2 text-xs font-medium"
-                      style={{ borderColor: "var(--border-strong)" }}
-                    >
-                      Browse
-                    </button>
                   </div>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-medium opacity-75">Target Folder Name</label>
-                  <input
-                    value={zipFolder}
-                    onChange={(e) => setZipFolder(e.target.value)}
-                    placeholder="php-8.4.5-nts"
-                    className="w-full rounded-lg border px-3 py-2 font-mono text-xs outline-none focus:border-emerald-500"
-                    style={{ backgroundColor: "var(--bg-elevated)", borderColor: "var(--border-subtle)" }}
-                  />
-                </div>
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    disabled={installing || !zipPath || !zipFolder.trim()}
-                    onClick={handleInstallZip}
-                    className="rounded-lg bg-emerald-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-                  >
-                    {installing ? "Importing…" : addTab === "folder" ? "Import Folder" : "Extract & Install"}
-                  </button>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            <div
+              className="flex items-center justify-between border-t px-5 py-3 text-xs"
+              style={{ borderColor: "var(--border-subtle)" }}
+            >
+              <button
+                disabled={installing}
+                onClick={() => setShowAdd(false)}
+                className="rounded-lg border px-3 py-1.5 opacity-80 hover:opacity-100 disabled:opacity-40"
+                style={{ borderColor: "var(--border-strong)" }}
+              >
+                Close
+              </button>
+              {addTab === "catalog" ? (
+                <button
+                  disabled={installing || selectedIds.length === 0}
+                  onClick={() =>
+                    installItemsSequentially(
+                      catalog.filter((c) => selectedIds.includes(c.id))
+                    )
+                  }
+                  className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 font-semibold disabled:opacity-45"
+                >
+                  {installing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  {installing
+                    ? "Installing Selected…"
+                    : `Install Selected (${selectedIds.length})`}
+                </button>
+              ) : (
+                <button
+                  disabled={installing || !zipPath || !zipFolder.trim()}
+                  onClick={handleInstallZip}
+                  className="btn-accent rounded-lg px-4 py-1.5 font-semibold disabled:opacity-45"
+                >
+                  {installing
+                    ? "Importing…"
+                    : addTab === "folder"
+                    ? "Import & Configure"
+                    : "Extract & Configure"}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

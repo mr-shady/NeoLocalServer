@@ -2,6 +2,13 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [1.1.1] - 2026-12-19
+- Fixed **Start All** error toast coloring (missing binaries / startup failures now show as red errors instead of green success).
+- **First-Run Stack Setup Wizard**: automatically detects missing core runtimes on launch (or when Start All finds missing binaries) with selectable Online Recommended Stack and instant offline import from `C:\laragon`.
+- **Multi-Select Batch Runtime Installer**: select multiple modules in the Online Catalog and install them sequentially with live per-item status (`Queued`, `Downloading %`, `Extracting`, `Configuring`, `Ready`).
+- **Ready-to-Use Auto-Configuration**: installing PHP, MariaDB/MySQL, Apache, Nginx, or phpMyAdmin automatically generates `php.ini` (with essential extensions), `config.inc.php`, `my.ini`, SSL certs, and Apache/Nginx aliases.
+- **First-Class phpMyAdmin Management**: dedicated `phpMyAdmin` tab in Runtimes to enable/disable `/phpmyadmin` alias (Apache & Nginx), switch versions, regenerate `config.inc.php`, or install/update directly.
+
 ## [1.1.0] - 2026-12-19
 - New machined **Server Prism** app icon with subtle negative-space `N`, brushed titanium monoliths, and electric-cobalt fiber bus.
 - Default Windows Setup install directory changed to **`C:\NeoLocalServer`** via custom NSIS template.

@@ -44,6 +44,7 @@ pub struct DiscoveryResult {
     pub mongodb: Vec<RuntimeEntry>,
     pub nodejs: Vec<RuntimeEntry>,
     pub python: Vec<RuntimeEntry>,
+    pub phpmyadmin: Vec<RuntimeEntry>,
     pub tools: Vec<DiscoveredTool>,
 }
 
@@ -95,6 +96,35 @@ fn folder_name(p: &Path) -> String {
 }
 
 pub fn discover_all(root: &Path, active: &ActiveVersions) -> DiscoveryResult {
+    discover_all_with_pma(root, active, &None)
+}
+
+fn detect_phpmyadmin_version(dir: &Path, fallback: &str) -> String {
+    if let Ok(raw) = fs::read_to_string(dir.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
+                if !ver.trim().is_empty() {
+                    return ver.trim().to_string();
+                }
+            }
+        }
+    }
+    for rel in ["libraries/classes/Version.php", "src/Version.php"] {
+        if let Ok(raw) = fs::read_to_string(dir.join(rel)) {
+            let re = Regex::new(r"VERSION\s*=\s*'([^']+)'").unwrap();
+            if let Some(cap) = re.captures(&raw) {
+                return cap[1].to_string();
+            }
+        }
+    }
+    extract_version(fallback)
+}
+
+pub fn discover_all_with_pma(
+    root: &Path,
+    active: &ActiveVersions,
+    active_pma: &Option<String>,
+) -> DiscoveryResult {
     let bin = root.join("bin");
     let mut res = DiscoveryResult {
         root_dir: root.to_string_lossy().into_owned(),
@@ -335,6 +365,52 @@ pub fn discover_all(root: &Path, active: &ActiveVersions) -> DiscoveryResult {
                 has_ini: false,
                 has_xdebug: false,
             });
+        }
+    }
+
+    // phpMyAdmin (supports bin/phpmyadmin, bin/phpmyadmin6, and subfolders inside bin/phpmyadmin/*)
+    let mut pma_dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(&bin) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.is_dir() {
+                continue;
+            }
+            let n = folder_name(&p).to_ascii_lowercase();
+            if n.starts_with("phpmyadmin") {
+                if p.join("index.php").is_file() {
+                    pma_dirs.push(p);
+                } else {
+                    for sub in list_subdirs(&p) {
+                        if sub.join("index.php").is_file() {
+                            pma_dirs.push(sub);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pma_dirs.sort_by(|a, b| a.cmp(b));
+    for d in pma_dirs {
+        let fnm = folder_name(&d);
+        let ver = detect_phpmyadmin_version(&d, &fnm);
+        let is_active = active_pma.as_deref() == Some(fnm.as_str());
+        res.phpmyadmin.push(RuntimeEntry {
+            category: "phpmyadmin".into(),
+            version: ver,
+            is_active,
+            folder_name: fnm.clone(),
+            path: d.to_string_lossy().into_owned(),
+            executable: d.join("index.php").to_string_lossy().into_owned(),
+            thread_safe: None,
+            engine: Some("phpmyadmin".into()),
+            has_ini: d.join("config.inc.php").is_file(),
+            has_xdebug: false,
+        });
+    }
+    if res.phpmyadmin.iter().all(|p| !p.is_active) {
+        if let Some(last) = res.phpmyadmin.last_mut() {
+            last.is_active = true;
         }
     }
 
@@ -628,6 +704,18 @@ pub fn auto_select_defaults(profile: &mut Profile, disc: &DiscoveryResult) {
     valid_or_pick(&mut profile.active_versions.mongodb, &disc.mongodb, false);
     valid_or_pick(&mut profile.active_versions.nodejs, &disc.nodejs, false);
     valid_or_pick(&mut profile.active_versions.python, &disc.python, false);
+    let pma_valid = profile
+        .active_phpmyadmin
+        .as_deref()
+        .map(|c| disc.phpmyadmin.iter().any(|r| r.folder_name == c))
+        .unwrap_or(false);
+    if !pma_valid {
+        profile.active_phpmyadmin = disc
+            .phpmyadmin
+            .iter()
+            .max_by(|a, b| cmp_versions(&a.version, &b.version))
+            .map(|r| r.folder_name.clone());
+    }
 }
 
 #[cfg(test)]

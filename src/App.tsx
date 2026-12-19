@@ -23,6 +23,7 @@ import { ToastContainer, type ToastItem } from "./components/Toast";
 import { HostsModal } from "./components/HostsModal";
 import { VhostModal } from "./components/VhostModal";
 import { UpdatesModal } from "./components/UpdatesModal";
+import { StackSetupWizard } from "./components/StackSetupWizard";
 import { DashboardPage } from "./pages/DashboardPage";
 import { SitesPage } from "./pages/SitesPage";
 import { RuntimesPage } from "./pages/RuntimesPage";
@@ -84,6 +85,7 @@ export default function App() {
   const [appVersion, setAppVersion] = useState("1.1.0");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [showUpdatesModal, setShowUpdatesModal] = useState(false);
+  const [showSetupWizard, setShowSetupWizard] = useState(false);
   const [justUpdated, setJustUpdated] = useState(false);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(1);
@@ -131,13 +133,24 @@ export default function App() {
       setServices(svc);
       setSites(st);
       setBugs(bg);
+      return { cfg, rt, svc };
     } catch (e) {
       pushToast("error", String(e));
+      return null;
     }
   }, [pushToast]);
 
   useEffect(() => {
-    refreshWorkspace();
+    refreshWorkspace().then((res) => {
+      if (!res) return;
+      const hasCore =
+        res.rt.php.length > 0 &&
+        res.rt.mysql.length > 0 &&
+        (res.rt.apache.length > 0 || res.rt.nginx.length > 0);
+      if (!hasCore && !res.cfg.setup_wizard_completed) {
+        setShowSetupWizard(true);
+      }
+    });
     api
       .detectMigrationSources()
       .then((list) => {
@@ -280,8 +293,23 @@ export default function App() {
   const handleStartAll = async () => {
     setBusyService("all");
     try {
-      const msgs = await api.startAllServices();
-      pushToast("success", msgs.join(" • ") || "Started enabled services.");
+      const res = await api.startAllServices();
+      if (res.started.length > 0) {
+        pushToast("success", res.started.join(" • "));
+      }
+      if (res.errors.length > 0) {
+        pushToast("error", res.errors.join(" • "));
+      }
+      if (res.missing_services.length > 0) {
+        setShowSetupWizard(true);
+      }
+      if (
+        res.started.length === 0 &&
+        res.errors.length === 0 &&
+        res.skipped.length > 0
+      ) {
+        pushToast("info", res.skipped.join(" • "));
+      }
       setServices(await api.getServicesStatus());
     } catch (e) {
       pushToast("error", String(e));
@@ -605,9 +633,15 @@ export default function App() {
           )}
           {page === "runtimes" && (
             <RuntimesPage
+              config={config}
               runtimes={runtimes}
               onRefresh={refreshWorkspace}
               onSwitchVersion={handleSwitchVersion}
+              onConfigChanged={(cfg) => {
+                setConfig(cfg);
+                refreshWorkspace();
+              }}
+              onOpenSetupWizard={() => setShowSetupWizard(true)}
               onToast={pushToast}
             />
           )}
@@ -677,6 +711,20 @@ export default function App() {
               api.acknowledgeVersion().catch(() => {});
             }
           }}
+          onToast={pushToast}
+        />
+      )}
+      {showSetupWizard && (
+        <StackSetupWizard
+          laragonDetected={laragonDetected}
+          onFinished={async (startNow) => {
+            setShowSetupWizard(false);
+            await refreshWorkspace();
+            if (startNow) {
+              await handleStartAll();
+            }
+          }}
+          onClose={() => setShowSetupWizard(false)}
           onToast={pushToast}
         />
       )}

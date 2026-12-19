@@ -309,9 +309,9 @@ mod tests {
     #[test]
     fn parses_embedded_changelog_entries() {
         let list = get_embedded_changelog();
-        assert!(list.len() >= 2);
-        assert_eq!(list[0].version, "1.1.0");
-        assert!(list[0].notes.contains("Server Prism"));
-        assert_eq!(list[1].version, "1.0.0");
+        assert!(list.len() >= 3);
+        assert_eq!(list[0].version, current_version());
+        assert!(list.iter().any(|r| r.version == "1.1.0" && r.notes.contains("Server Prism")));
+        assert!(list.iter().any(|r| r.version == "1.0.0"));
     }
 }

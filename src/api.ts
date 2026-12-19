@@ -4,6 +4,7 @@ import type {
   ApacheConfigFile,
   AppConfig,
   BackupFile,
+  BatchServiceResult,
   BugTicket,
   CatalogItem,
   CompatReport,
@@ -55,14 +56,27 @@ export const api = {
     invoke<string>("install_runtime_zip", { category, zipPath, folderName }),
   installRuntimeFolder: (category: string, sourceFolder: string, folderName: string) =>
     invoke<string>("install_runtime_folder", { category, sourceFolder, folderName }),
-  downloadRuntime: (category: string, url: string, folderName: string) =>
-    invoke<string>("download_runtime", { category, url, folderName }),
+  importStackFromLaragon: (laragonPath: string, categories: string[]) =>
+    invoke<string[]>("import_stack_from_laragon", { laragonPath, categories }),
+  togglePhpmyadmin: (enabled: boolean) =>
+    invoke<AppConfig>("toggle_phpmyadmin", { enabled }),
+  setActivePhpmyadmin: (folderName: string) =>
+    invoke<AppConfig>("set_active_phpmyadmin", { folderName }),
+  configurePhpmyadminNow: () => invoke<string>("configure_phpmyadmin_now"),
+  markSetupWizardDone: () => invoke<void>("mark_setup_wizard_done"),
+  downloadRuntime: (category: string, url: string, folderName: string, itemId?: string) =>
+    invoke<string>("download_runtime", {
+      itemId: itemId ?? folderName,
+      category,
+      url,
+      folderName,
+    }),
 
   getServicesStatus: () => invoke<ServiceStatus[]>("get_services_status"),
   startService: (serviceId: string) => invoke<string>("start_service", { serviceId }),
   stopService: (serviceId: string) => invoke<string>("stop_service", { serviceId }),
   reloadService: (serviceId: string) => invoke<string>("reload_service", { serviceId }),
-  startAllServices: () => invoke<string[]>("start_all_services"),
+  startAllServices: () => invoke<BatchServiceResult>("start_all_services"),
   stopAllServices: () => invoke<string[]>("stop_all_services"),
   openTerminal: (workingDir?: string) => invoke<string>("open_terminal", { workingDir: workingDir ?? null }),
   openPathInExplorer: (path: string) => invoke<void>("open_path_in_explorer", { path }),

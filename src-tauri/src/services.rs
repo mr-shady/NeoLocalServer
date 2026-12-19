@@ -10,6 +10,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct BatchServiceResult {
+    pub started: Vec<String>,
+    pub skipped: Vec<String>,
+    pub errors: Vec<String>,
+    pub missing_services: Vec<String>,
+}
+
 pub struct RunningService {
     pub child: Child,
     pub pid: u32,
@@ -134,18 +142,36 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         doc = to_unix_slashes(&doc_root),
     );
 
-    // Optional phpMyAdmin aliases if installed
-    for pma in ["phpmyadmin", "phpmyadmin6"] {
-        let pma_dir = PathBuf::from(&profile.root_dir).join("bin").join(pma);
-        if pma_dir.is_dir() {
+    // phpMyAdmin aliases (only when enabled in profile)
+    if profile.phpmyadmin_enabled {
+        let pma_disc =
+            crate::discovery::discover_all_with_pma(Path::new(&profile.root_dir), &profile.active_versions, &profile.active_phpmyadmin);
+        if let Some(active_pma) = pma_disc
+            .phpmyadmin
+            .iter()
+            .find(|p| p.is_active)
+            .or_else(|| pma_disc.phpmyadmin.last())
+        {
             conf.push_str(&format!(
-                "\nAlias /{pma} \"{p}\"\n\
+                "\nAlias /phpmyadmin \"{p}\"\n\
                 <Directory \"{p}\">\n\
                     Options FollowSymLinks\n\
                     AllowOverride All\n\
                     Require all granted\n\
                 </Directory>\n",
-                p = to_unix_slashes(&pma_dir)
+                p = to_unix_slashes(Path::new(&active_pma.path))
+            ));
+        }
+        let pma6_dir = PathBuf::from(&profile.root_dir).join("bin/phpmyadmin6");
+        if pma6_dir.is_dir() && pma6_dir.join("index.php").is_file() {
+            conf.push_str(&format!(
+                "\nAlias /phpmyadmin6 \"{p}\"\n\
+                <Directory \"{p}\">\n\
+                    Options FollowSymLinks\n\
+                    AllowOverride All\n\
+                    Require all granted\n\
+                </Directory>\n",
+                p = to_unix_slashes(&pma6_dir)
             ));
         }
     }
@@ -296,6 +322,47 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
         String::new()
     };
 
+    let pma_nginx_block = if profile.phpmyadmin_enabled {
+        let pma_disc = crate::discovery::discover_all_with_pma(
+            Path::new(&profile.root_dir),
+            &profile.active_versions,
+            &profile.active_phpmyadmin,
+        );
+        pma_disc
+            .phpmyadmin
+            .iter()
+            .find(|p| p.is_active)
+            .or_else(|| pma_disc.phpmyadmin.last())
+            .map(|pma| {
+                format!(
+                    "                location /phpmyadmin {{\n\
+                    alias \"{p}/\";\n\
+                    index index.php;\n\
+                }}\n\
+                location ~ ^/phpmyadmin/(.+\\.php)$ {{\n\
+                    alias \"{p}/$1\";\n\
+                    fastcgi_pass php_upstream;\n\
+                    fastcgi_index index.php;\n\
+                    fastcgi_param SCRIPT_FILENAME \"{p}/$1\";\n\
+                    fastcgi_param QUERY_STRING $query_string;\n\
+                    fastcgi_param REQUEST_METHOD $request_method;\n\
+                    fastcgi_param CONTENT_TYPE $content_type;\n\
+                    fastcgi_param CONTENT_LENGTH $content_length;\n\
+                    fastcgi_param REQUEST_URI $request_uri;\n\
+                    fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
+                    fastcgi_param REMOTE_ADDR $remote_addr;\n\
+                    fastcgi_param SERVER_ADDR $server_addr;\n\
+                    fastcgi_param SERVER_PORT $server_port;\n\
+                    fastcgi_param SERVER_NAME $server_name;\n\
+                }}\n",
+                    p = to_unix_slashes(Path::new(&pma.path))
+                )
+            })
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+
     let conf = format!(
         "worker_processes 1;\n\
         error_log \"{err}\";\n\
@@ -319,6 +386,7 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
                 server_name localhost;\n\
                 root \"{doc}\";\n\
                 index index.php index.html;\n\
+        {pma_nginx_block}\
                 location / {{\n\
                     try_files $uri $uri/ /index.php?$query_string;\n\
                 }}\n\

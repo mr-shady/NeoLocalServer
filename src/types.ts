@@ -41,6 +41,8 @@ export interface Profile {
   auto_vhosts: boolean;
   auto_sync_sites?: boolean;
   db_root_password?: string;
+  phpmyadmin_enabled?: boolean;
+  active_phpmyadmin?: string | null;
   linked_from?: string | null;
   services: Record<string, ServicePortConfig>;
   active_versions: ActiveVersions;
@@ -57,6 +59,7 @@ export interface AppConfig {
   auto_backup_hours: number;
   auto_check_updates?: boolean;
   last_seen_version?: string | null;
+  setup_wizard_completed?: boolean;
 }
 
 export interface RuntimeEntry {
@@ -94,7 +97,15 @@ export interface DiscoveryResult {
   mongodb: RuntimeEntry[];
   nodejs: RuntimeEntry[];
   python: RuntimeEntry[];
+  phpmyadmin: RuntimeEntry[];
   tools: DiscoveredTool[];
+}
+
+export interface BatchServiceResult {
+  started: string[];
+  skipped: string[];
+  errors: string[];
+  missing_services: string[];
 }
 
 export interface ServiceStatus {
@@ -285,10 +296,14 @@ export interface CatalogItem {
   folder_name: string;
   url: string;
   note: string;
+  recommended?: boolean;
+  size_hint?: string;
 }
 
 export interface InstallProgress {
+  item_id?: string;
   task: string;
+  stage?: "downloading" | "extracting" | "configuring" | "done" | "error";
   percent: number;
   message: string;
 }

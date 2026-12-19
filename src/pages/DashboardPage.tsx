@@ -235,7 +235,7 @@ export function DashboardPage({
             Services
           </h2>
           <div className="flex items-center gap-3 text-xs">
-            <button onClick={onOpenVhosts} className="text-emerald-500 hover:underline">
+            <button onClick={onOpenVhosts} className="hover:underline" style={{ color: "var(--accent)" }}>
               Apache sites-enabled
             </button>
             <button onClick={() => onNavigate("runtimes")} className="opacity-70 hover:opacity-100">

@@ -83,6 +83,10 @@ pub struct Profile {
     pub auto_sync_sites: bool,
     #[serde(default)]
     pub db_root_password: String,
+    #[serde(default = "default_true")]
+    pub phpmyadmin_enabled: bool,
+    #[serde(default)]
+    pub active_phpmyadmin: Option<String>,
     #[serde(default)]
     pub linked_from: Option<String>,
     #[serde(default = "default_services")]
@@ -197,6 +201,8 @@ impl Profile {
             auto_vhosts: true,
             auto_sync_sites: true,
             db_root_password: String::new(),
+            phpmyadmin_enabled: true,
+            active_phpmyadmin: None,
             linked_from: None,
             services: default_services(),
             active_versions: ActiveVersions::default(),
@@ -343,6 +349,8 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     #[serde(default)]
     pub last_seen_version: Option<String>,
+    #[serde(default)]
+    pub setup_wizard_completed: bool,
 }
 
 impl Default for AppConfig {
@@ -358,6 +366,7 @@ impl Default for AppConfig {
             auto_backup_hours: 0,
             auto_check_updates: true,
             last_seen_version: None,
+            setup_wizard_completed: false,
         }
     }
 }
