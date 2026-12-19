@@ -1,0 +1,970 @@
+mod bugs;
+mod config;
+mod database;
+mod debug;
+mod discovery;
+mod hosts;
+mod migration;
+mod monitor;
+mod runtime_installer;
+mod services;
+mod sites;
+mod ssl;
+mod util;
+
+use bugs::{BugTicket, CreateBugInput, UpdateBugInput};
+use config::{AppConfig, Profile};
+use database::{BackupFile, DatabaseOverview};
+use debug::{CompatReport, DiagnosticCheck, LogEntry, LogSource, PhpIniState, XdebugConfig};
+use discovery::{DiscoveryResult, SystemRecommendations};
+use hosts::HostsInfo;
+use migration::{MigrationInventory, MigrationRequest, MigrationSource, MigrationSummary};
+use monitor::{ActivePort, SystemMetrics};
+use runtime_installer::CatalogItem;
+use serde::Serialize;
+use services::{RunningService, ServiceStatus};
+use sites::{ApacheConfigFile, SiteInfo};
+use ssl::SslStatus;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
+use sysinfo::System;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, State};
+
+#[derive(Debug, Clone, Serialize)]
+struct SitesAutoSyncedPayload {
+    added: Vec<String>,
+    removed: Vec<String>,
+    hosts_synced: bool,
+    total_sites: usize,
+}
+
+pub struct AppState {
+    pub config: Mutex<AppConfig>,
+    pub services: Mutex<HashMap<String, RunningService>>,
+    pub sys: Mutex<System>,
+}
+
+fn active_profile(state: &State<'_, AppState>) -> Profile {
+    state.config.lock().unwrap().active_profile().clone()
+}
+
+// --- Config & Profiles ---
+
+#[tauri::command]
+fn get_config(state: State<'_, AppState>) -> AppConfig {
+    state.config.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn save_config(state: State<'_, AppState>, config: AppConfig) -> Result<AppConfig, String> {
+    let prev_startup = state.config.lock().unwrap().run_at_startup;
+    if prev_startup != config.run_at_startup {
+        let _ = config::set_run_at_startup(config.run_at_startup);
+    }
+    config.save()?;
+    *state.config.lock().unwrap() = config.clone();
+    Ok(config)
+}
+
+#[tauri::command]
+fn set_theme(state: State<'_, AppState>, theme: String) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.theme = config::normalize_theme(&theme);
+    cfg.save()
+}
+
+#[tauri::command]
+fn create_standalone_profile(
+    state: State<'_, AppState>,
+    name: String,
+    root_dir: String,
+) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let id = format!("env-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
+    let mut p = Profile::default_standalone();
+    p.id = id.clone();
+    p.name = name.trim().to_string();
+    p.root_dir = root_dir.trim().to_string();
+    p.document_root = Path::new(&p.root_dir).join("www").to_string_lossy().into_owned();
+    p.data_dir = Path::new(&p.root_dir).join("data").to_string_lossy().into_owned();
+    config::ensure_default_workspace(&p);
+    let disc = discovery::discover_all(Path::new(&p.root_dir), &p.active_versions);
+    discovery::auto_select_defaults(&mut p, &disc);
+    cfg.active_profile_id = id;
+    cfg.profiles.push(p);
+    cfg.save()?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn delete_profile(state: State<'_, AppState>, profile_id: String) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    if cfg.profiles.len() <= 1 {
+        return Err("Cannot delete the last remaining profile.".into());
+    }
+    cfg.profiles.retain(|p| p.id != profile_id);
+    if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile_id) {
+        cfg.active_profile_id = cfg.profiles[0].id.clone();
+    }
+    cfg.save()?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn switch_profile(state: State<'_, AppState>, profile_id: String) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    if !cfg.profiles.iter().any(|p| p.id == profile_id) {
+        return Err(format!("Profile '{profile_id}' not found."));
+    }
+    cfg.active_profile_id = profile_id;
+    let disc = discovery::discover_all(
+        Path::new(&cfg.active_profile().root_dir),
+        &cfg.active_profile().active_versions,
+    );
+    discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+    cfg.save()?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn set_active_version(
+    state: State<'_, AppState>,
+    category: String,
+    folder_name: String,
+) -> Result<AppConfig, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let av = &mut cfg.active_profile_mut().active_versions;
+    let val = Some(folder_name);
+    match category.as_str() {
+        "apache" => av.apache = val,
+        "nginx" => av.nginx = val,
+        "php" => av.php = val,
+        "mysql" => av.mysql = val,
+        "redis" => av.redis = val,
+        "memcached" => av.memcached = val,
+        "mailpit" => av.mailpit = val,
+        "nodejs" => av.nodejs = val,
+        "python" => av.python = val,
+        "postgresql" => av.postgresql = val,
+        "mongodb" => av.mongodb = val,
+        _ => return Err(format!("Unknown runtime category: {category}")),
+    }
+    cfg.save()?;
+    Ok(cfg.clone())
+}
+
+#[tauri::command]
+fn link_laragon_folder(state: State<'_, AppState>, path: String) -> Result<AppConfig, String> {
+    let p = Path::new(&path);
+    if !p.is_dir() {
+        return Err(format!("Directory does not exist: {path}"));
+    }
+    let mut cfg = state.config.lock().unwrap();
+    let existing_id = cfg
+        .profiles
+        .iter()
+        .find(|pr| pr.root_dir.eq_ignore_ascii_case(&path))
+        .map(|pr| pr.id.clone());
+
+    if let Some(id) = existing_id {
+        cfg.active_profile_id = id;
+    } else {
+        let id = "laragon-linked".to_string();
+        let mut profile = config::build_laragon_linked_profile(p, &id, "Laragon (Linked)");
+        let disc = discovery::discover_all(p, &profile.active_versions);
+        discovery::auto_select_defaults(&mut profile, &disc);
+        cfg.active_profile_id = profile.id.clone();
+        cfg.profiles.push(profile);
+    }
+    cfg.save()?;
+    Ok(cfg.clone())
+}
+
+// --- Discovery & Runtime Installer ---
+
+#[tauri::command]
+fn get_system_recommendations(state: State<'_, AppState>) -> SystemRecommendations {
+    let profile = active_profile(&state);
+    discovery::get_system_recommendations(&profile)
+}
+
+#[tauri::command]
+fn install_runtime_folder(
+    state: State<'_, AppState>,
+    category: String,
+    source_folder: String,
+    folder_name: String,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    runtime_installer::install_runtime_folder(&profile, &category, &source_folder, &folder_name)
+}
+
+#[tauri::command]
+fn list_apache_configs(state: State<'_, AppState>) -> Vec<ApacheConfigFile> {
+    let profile = active_profile(&state);
+    sites::list_apache_configs(&profile)
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| format!("Failed to read file: {e}"))
+}
+
+#[tauri::command]
+fn save_apache_config(
+    state: State<'_, AppState>,
+    path: String,
+    content: String,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    sites::save_apache_config_file(&profile, &path, &content)
+}
+
+#[tauri::command]
+fn reset_auto_vhosts(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let n = sites::reset_all_auto_vhosts(&profile)?;
+    Ok(format!("Regenerated {n} virtual host config(s) and SAN SSL certificate."))
+}
+
+#[tauri::command]
+fn save_raw_hosts(content: String) -> Result<String, String> {
+    hosts::save_raw_hosts_content(&hosts::default_hosts_path(), &content)
+}
+
+#[tauri::command]
+fn open_hosts_editor(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    hosts::open_hosts_in_editor(Path::new(&profile.root_dir))
+}
+
+#[tauri::command]
+fn list_databases_full(state: State<'_, AppState>) -> DatabaseOverview {
+    let profile = active_profile(&state);
+    database::list_databases_full(&profile)
+}
+
+#[tauri::command]
+fn discover_runtimes(state: State<'_, AppState>) -> DiscoveryResult {
+    let profile = active_profile(&state);
+    discovery::discover_all(Path::new(&profile.root_dir), &profile.active_versions)
+}
+
+#[tauri::command]
+fn get_runtime_catalog() -> Vec<CatalogItem> {
+    runtime_installer::get_runtime_catalog()
+}
+
+#[tauri::command]
+fn install_runtime_zip(
+    state: State<'_, AppState>,
+    category: String,
+    zip_path: String,
+    folder_name: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    runtime_installer::install_runtime_from_zip(&profile, &category, &zip_path, &folder_name, &app)
+}
+
+#[tauri::command]
+async fn download_runtime(
+    state: State<'_, AppState>,
+    category: String,
+    url: String,
+    folder_name: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let profile = state.config.lock().unwrap().active_profile().clone();
+    runtime_installer::download_and_install_runtime(&profile, &category, &url, &folder_name, &app)
+        .await
+}
+
+// --- Services ---
+
+#[tauri::command]
+fn get_services_status(state: State<'_, AppState>) -> Vec<ServiceStatus> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    services::collect_statuses(&profile, &mut running)
+}
+
+#[tauri::command]
+fn start_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    services::start_service(&service_id, &profile, &mut running)
+}
+
+#[tauri::command]
+fn stop_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    services::stop_service(&service_id, &profile, &mut running)
+}
+
+#[tauri::command]
+fn reload_service(state: State<'_, AppState>, service_id: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    services::reload_service(&service_id, &profile, &mut running)
+}
+
+#[tauri::command]
+fn start_all_services(state: State<'_, AppState>) -> Vec<String> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    let mut msgs = Vec::new();
+    for (id, _) in services::SERVICE_ORDER {
+        if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
+            match services::start_service(id, &profile, &mut running) {
+                Ok(m) => msgs.push(m),
+                Err(e) => msgs.push(format!("{id}: {e}")),
+            }
+        }
+    }
+    msgs
+}
+
+#[tauri::command]
+fn stop_all_services(state: State<'_, AppState>) -> Vec<String> {
+    let profile = active_profile(&state);
+    let mut running = state.services.lock().unwrap();
+    let mut msgs = Vec::new();
+    for (id, _) in services::SERVICE_ORDER {
+        if running.contains_key(*id) {
+            if let Ok(m) = services::stop_service(id, &profile, &mut running) {
+                msgs.push(m);
+            }
+        }
+    }
+    msgs
+}
+
+#[tauri::command]
+fn open_terminal(state: State<'_, AppState>, working_dir: Option<String>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    services::open_terminal_with_env(&profile, working_dir.as_deref())
+}
+
+#[tauri::command]
+fn open_path_in_explorer(path: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        util::silent_cmd("explorer")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn launch_tool(exe_path: String) -> Result<(), String> {
+    let p = Path::new(&exe_path);
+    if !p.is_file() {
+        return Err(format!("Tool not found: {exe_path}"));
+    }
+    std::process::Command::new(p)
+        .spawn()
+        .map_err(|e| format!("Failed to launch tool: {e}"))?;
+    Ok(())
+}
+
+// --- Sites ---
+
+#[tauri::command]
+fn list_sites(state: State<'_, AppState>) -> Vec<SiteInfo> {
+    let profile = active_profile(&state);
+    sites::scan_sites(&profile)
+}
+
+#[tauri::command]
+fn update_site_override(
+    state: State<'_, AppState>,
+    site_name: String,
+    custom_domain: Option<String>,
+    php_version: Option<String>,
+    ssl_enabled: bool,
+) -> Result<String, String> {
+    let mut cfg = state.config.lock().unwrap();
+    let prof = cfg.active_profile_mut();
+    let entry = prof.site_overrides.entry(site_name).or_default();
+    entry.custom_domain = custom_domain.filter(|s| !s.trim().is_empty());
+    entry.php_version = php_version.filter(|s| !s.trim().is_empty());
+    entry.ssl_enabled = ssl_enabled;
+    let prof_clone = prof.clone();
+    cfg.save()?;
+    drop(cfg);
+    let site_list = sites::scan_sites(&prof_clone);
+    sites::regenerate_vhosts(&prof_clone, &site_list)?;
+    Ok("Updated site configuration and virtual hosts.".into())
+}
+
+#[tauri::command]
+fn create_quick_app(
+    state: State<'_, AppState>,
+    name: String,
+    template: String,
+) -> Result<SiteInfo, String> {
+    let profile = active_profile(&state);
+    sites::create_quick_app(&profile, &name, &template)
+}
+
+#[tauri::command]
+fn delete_site(state: State<'_, AppState>, name: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    sites::delete_site(&profile, &name)
+}
+
+#[tauri::command]
+fn sync_sites_hosts_and_ssl(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let site_list = sites::scan_sites(&profile);
+    let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+    ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains)?;
+    let vhost_count = sites::regenerate_vhosts(&profile, &site_list)?;
+    let hosts_msg = hosts::sync_hosts_at_path(&hosts::default_hosts_path(), &domains)?;
+    Ok(format!("Generated {vhost_count} vhost(s) & SAN SSL cert. {hosts_msg}"))
+}
+
+// --- SSL & Hosts ---
+
+#[tauri::command]
+fn get_ssl_status(state: State<'_, AppState>) -> SslStatus {
+    let profile = active_profile(&state);
+    ssl::get_ssl_status(&profile.resolved_ssl_dir())
+}
+
+#[tauri::command]
+fn trust_root_ca(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    ssl::trust_root_ca(&profile.resolved_ssl_dir())
+}
+
+#[tauri::command]
+fn regenerate_ssl_certs(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let site_list = sites::scan_sites(&profile);
+    let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+    ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains)?;
+    sites::regenerate_vhosts(&profile, &site_list)?;
+    Ok(format!("Regenerated SAN SSL certificate for {} site(s).", domains.len()))
+}
+
+#[tauri::command]
+fn get_hosts_info() -> Result<HostsInfo, String> {
+    hosts::read_hosts_file(&hosts::default_hosts_path())
+}
+
+#[tauri::command]
+fn sync_hosts(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let domains: Vec<String> = sites::scan_sites(&profile)
+        .into_iter()
+        .map(|s| s.domain)
+        .collect();
+    hosts::sync_hosts_at_path(&hosts::default_hosts_path(), &domains)
+}
+
+// --- Monitoring ---
+
+#[tauri::command]
+fn get_system_metrics(state: State<'_, AppState>) -> SystemMetrics {
+    let profile = active_profile(&state);
+    let tracked: Vec<(String, Option<u32>, u64)> = {
+        let mut running = state.services.lock().unwrap();
+        services::collect_statuses(&profile, &mut running)
+            .into_iter()
+            .map(|s| (s.id, s.pid, s.uptime_secs))
+            .collect()
+    };
+    let mut sys = state.sys.lock().unwrap();
+    monitor::collect_system_metrics(&mut sys, &profile, &tracked)
+}
+
+#[tauri::command]
+fn get_active_ports(state: State<'_, AppState>) -> Vec<ActivePort> {
+    let profile = active_profile(&state);
+    let mut sys = state.sys.lock().unwrap();
+    monitor::get_active_ports(&mut sys, &profile)
+}
+
+#[tauri::command]
+fn kill_process(pid: u32) -> Result<String, String> {
+    monitor::kill_pid_safely(pid)
+}
+
+// --- Debug, PHP Config & Diagnostics ---
+
+#[tauri::command]
+fn list_log_sources(state: State<'_, AppState>) -> Vec<LogSource> {
+    let profile = active_profile(&state);
+    debug::list_log_sources(&profile)
+}
+
+#[tauri::command]
+fn read_logs(
+    state: State<'_, AppState>,
+    source_id: String,
+    tail_lines: Option<usize>,
+) -> Result<Vec<LogEntry>, String> {
+    let profile = active_profile(&state);
+    debug::read_parsed_logs(&profile, &source_id, tail_lines.unwrap_or(300))
+}
+
+#[tauri::command]
+fn clear_log(state: State<'_, AppState>, source_id: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    debug::clear_log_file(&profile, &source_id)
+}
+
+#[tauri::command]
+fn get_php_ini(php_dir: String) -> Result<PhpIniState, String> {
+    debug::read_php_ini_state(Path::new(&php_dir))
+}
+
+#[tauri::command]
+fn toggle_php_extension(
+    php_dir: String,
+    ext_name: String,
+    enabled: bool,
+) -> Result<(), String> {
+    debug::toggle_php_extension(Path::new(&php_dir), &ext_name, enabled)
+}
+
+#[tauri::command]
+fn save_php_settings(
+    php_dir: String,
+    settings: HashMap<String, String>,
+) -> Result<(), String> {
+    debug::update_php_settings(Path::new(&php_dir), &settings)
+}
+
+#[tauri::command]
+fn save_xdebug_config(php_dir: String, config: XdebugConfig) -> Result<(), String> {
+    debug::update_xdebug_config(Path::new(&php_dir), &config)
+}
+
+#[tauri::command]
+fn run_diagnostics(state: State<'_, AppState>) -> Vec<DiagnosticCheck> {
+    let profile = active_profile(&state);
+    debug::run_health_diagnostics(&profile)
+}
+
+#[tauri::command]
+fn scan_php_compat(
+    state: State<'_, AppState>,
+    site_name: String,
+    php_folder: String,
+) -> Result<CompatReport, String> {
+    let profile = active_profile(&state);
+    debug::scan_php_compatibility(&profile, &site_name, &php_folder)
+}
+
+// --- Bug Tracker ---
+
+#[tauri::command]
+fn list_bugs() -> Vec<BugTicket> {
+    bugs::load_bugs_from(&bugs::bugs_file_path())
+}
+
+#[tauri::command]
+fn create_bug(input: CreateBugInput) -> Result<BugTicket, String> {
+    bugs::create_bug_in(&bugs::bugs_file_path(), input)
+}
+
+#[tauri::command]
+fn update_bug(input: UpdateBugInput) -> Result<BugTicket, String> {
+    bugs::update_bug_in(&bugs::bugs_file_path(), input)
+}
+
+#[tauri::command]
+fn delete_bug(id: String) -> Result<(), String> {
+    bugs::delete_bug_in(&bugs::bugs_file_path(), &id)
+}
+
+#[tauri::command]
+fn export_bugs_md() -> String {
+    bugs::export_bugs_markdown(&bugs::load_bugs_from(&bugs::bugs_file_path()))
+}
+
+// --- Databases ---
+
+#[tauri::command]
+fn list_databases(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    let profile = active_profile(&state);
+    database::list_databases(&profile)
+}
+
+#[tauri::command]
+fn create_database(state: State<'_, AppState>, db_name: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    database::create_database(&profile, &db_name)
+}
+
+#[tauri::command]
+fn drop_database(state: State<'_, AppState>, db_name: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    database::drop_database(&profile, &db_name)
+}
+
+#[tauri::command]
+fn backup_database(state: State<'_, AppState>, db_name: String) -> Result<BackupFile, String> {
+    let profile = active_profile(&state);
+    database::backup_database(&profile, &db_name)
+}
+
+#[tauri::command]
+fn list_db_backups(state: State<'_, AppState>) -> Vec<BackupFile> {
+    let profile = active_profile(&state);
+    database::list_backups(&profile)
+}
+
+#[tauri::command]
+fn restore_database(
+    state: State<'_, AppState>,
+    db_name: String,
+    sql_path: String,
+) -> Result<String, String> {
+    let profile = active_profile(&state);
+    database::restore_database(&profile, &db_name, &sql_path)
+}
+
+// --- Migration Wizard ---
+
+#[tauri::command]
+fn detect_migration_sources() -> Vec<MigrationSource> {
+    migration::detect_migration_sources()
+}
+
+#[tauri::command]
+fn inspect_migration_source(path: String) -> Result<MigrationInventory, String> {
+    migration::inspect_migration_source(&path)
+}
+
+#[tauri::command]
+fn execute_migration(
+    state: State<'_, AppState>,
+    request: MigrationRequest,
+    app: tauri::AppHandle,
+) -> Result<MigrationSummary, String> {
+    let summary = migration::execute_migration(request, &app)?;
+    let mut cfg = state.config.lock().unwrap();
+    cfg.active_profile_id = summary.profile.id.clone();
+    cfg.profiles.push(summary.profile.clone());
+    cfg.save()?;
+    Ok(summary)
+}
+
+/// If the installer bundled runtimes under <exe_dir>/resources/bundle/, seed them into <root>/bin once.
+fn seed_bundled_runtimes_if_empty(profile: &Profile) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(exe_dir) = exe.parent() else {
+        return;
+    };
+    let bundle_dir = exe_dir.join("resources").join("bundle");
+    if !bundle_dir.is_dir() {
+        return;
+    }
+    let dst_bin = Path::new(&profile.root_dir).join("bin");
+    let already_seeded = dst_bin.join("php").is_dir() || dst_bin.join("mysql").is_dir();
+    if already_seeded {
+        return;
+    }
+    for entry in walkdir::WalkDir::new(&bundle_dir).follow_links(false).into_iter().flatten() {
+        let p = entry.path();
+        let Ok(rel) = p.strip_prefix(&bundle_dir) else {
+            continue;
+        };
+        let target = Path::new(&profile.root_dir).join(rel);
+        if entry.file_type().is_dir() {
+            let _ = fs::create_dir_all(&target);
+        } else {
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if !target.exists() {
+                let _ = fs::copy(p, &target);
+            }
+        }
+    }
+}
+
+fn spawn_site_watcher(app_handle: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut last_profile_id = String::new();
+        let mut known_sites: HashSet<String> = HashSet::new();
+        let mut initialized = false;
+
+        loop {
+            let profile = {
+                let state = app_handle.state::<AppState>();
+                let p = state.config.lock().unwrap().active_profile().clone();
+                p
+            };
+
+            if profile.auto_sync_sites {
+                let current_list = sites::scan_sites(&profile);
+                let current_names: HashSet<String> =
+                    current_list.iter().map(|s| s.name.clone()).collect();
+
+                if profile.id != last_profile_id || !initialized {
+                    last_profile_id = profile.id.clone();
+                    known_sites = current_names.clone();
+                    initialized = true;
+                    // On startup / profile switch, quietly ensure vhosts & SAN cert exist
+                    if profile.auto_vhosts && !current_list.is_empty() {
+                        let domains: Vec<String> =
+                            current_list.iter().map(|s| s.domain.clone()).collect();
+                        let _ = ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+                        let _ = sites::regenerate_vhosts(&profile, &current_list);
+                        let hosts_synced =
+                            hosts::try_sync_hosts_silent(&hosts::default_hosts_path(), &domains);
+                        let _ = app_handle.emit(
+                            "sites-auto-synced",
+                            SitesAutoSyncedPayload {
+                                added: Vec::new(),
+                                removed: Vec::new(),
+                                hosts_synced,
+                                total_sites: current_list.len(),
+                            },
+                        );
+                    }
+                } else if current_names != known_sites {
+                    let added: Vec<String> =
+                        current_names.difference(&known_sites).cloned().collect();
+                    let removed: Vec<String> =
+                        known_sites.difference(&current_names).cloned().collect();
+                    known_sites = current_names;
+
+                    let domains: Vec<String> =
+                        current_list.iter().map(|s| s.domain.clone()).collect();
+                    let _ = ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+                    let _ = sites::regenerate_vhosts(&profile, &current_list);
+                    let hosts_synced =
+                        hosts::try_sync_hosts_silent(&hosts::default_hosts_path(), &domains);
+
+                    let _ = app_handle.emit(
+                        "sites-auto-synced",
+                        SitesAutoSyncedPayload {
+                            added,
+                            removed,
+                            hosts_synced,
+                            total_sites: current_list.len(),
+                        },
+                    );
+                }
+            }
+
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+    });
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let mut cfg = AppConfig::load();
+    config::ensure_default_workspace(cfg.active_profile());
+    seed_bundled_runtimes_if_empty(cfg.active_profile());
+    let disc = discovery::discover_all(
+        Path::new(&cfg.active_profile().root_dir),
+        &cfg.active_profile().active_versions,
+    );
+    discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+    let _ = cfg.save();
+
+    let mut sys = System::new_all();
+    sys.refresh_cpu_usage();
+
+    tauri::Builder::default()
+        .manage(AppState {
+            config: Mutex::new(cfg),
+            services: Mutex::new(HashMap::new()),
+            sys: Mutex::new(sys),
+        })
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            spawn_site_watcher(app.handle().clone());
+            let open_item = MenuItemBuilder::with_id("open", "Open NeoLocalServer").build(app)?;
+            let start_all = MenuItemBuilder::with_id("start_all", "Start All Services").build(app)?;
+            let stop_all = MenuItemBuilder::with_id("stop_all", "Stop All Services").build(app)?;
+            let reload_web = MenuItemBuilder::with_id("reload_web", "Reload Web Server").build(app)?;
+            let quit_item = MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+
+            let menu = MenuBuilder::new(app)
+                .items(&[&open_item, &start_all, &stop_all, &reload_web])
+                .separator()
+                .item(&quit_item)
+                .build()?;
+
+            let icon = app.default_window_icon().cloned();
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("NeoLocalServer")
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "open" => {
+                        if let Some(w) = app.get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                    "start_all" => {
+                        let state = app.state::<AppState>();
+                        let profile = state.config.lock().unwrap().active_profile().clone();
+                        let mut running = state.services.lock().unwrap();
+                        for (id, _) in services::SERVICE_ORDER {
+                            if profile.services.get(*id).map(|c| c.enabled).unwrap_or(false) {
+                                let _ = services::start_service(id, &profile, &mut running);
+                            }
+                        }
+                    }
+                    "stop_all" => {
+                        let state = app.state::<AppState>();
+                        let profile = state.config.lock().unwrap().active_profile().clone();
+                        let mut running = state.services.lock().unwrap();
+                        for (id, _) in services::SERVICE_ORDER {
+                            if running.contains_key(*id) {
+                                let _ = services::stop_service(id, &profile, &mut running);
+                            }
+                        }
+                    }
+                    "reload_web" => {
+                        let state = app.state::<AppState>();
+                        let profile = state.config.lock().unwrap().active_profile().clone();
+                        let mut running = state.services.lock().unwrap();
+                        if running.contains_key("apache") {
+                            let _ = services::reload_service("apache", &profile, &mut running);
+                        } else if running.contains_key("nginx") {
+                            let _ = services::reload_service("nginx", &profile, &mut running);
+                        }
+                    }
+                    "quit" => {
+                        let state = app.state::<AppState>();
+                        let profile = state.config.lock().unwrap().active_profile().clone();
+                        let mut running = state.services.lock().unwrap();
+                        let ids: Vec<String> = running.keys().cloned().collect();
+                        for id in ids {
+                            let _ = services::stop_service(&id, &profile, &mut running);
+                        }
+                        app.exit(0);
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        if let Some(w) = tray.app_handle().get_webview_window("main") {
+                            let _ = w.show();
+                            let _ = w.set_focus();
+                        }
+                    }
+                });
+            if let Some(ic) = icon {
+                tray_builder = tray_builder.icon(ic);
+            }
+            tray_builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let minimize = window
+                    .state::<AppState>()
+                    .config
+                    .lock()
+                    .unwrap()
+                    .minimize_to_tray;
+                if minimize {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_config,
+            save_config,
+            set_theme,
+            switch_profile,
+            create_standalone_profile,
+            delete_profile,
+            set_active_version,
+            link_laragon_folder,
+            discover_runtimes,
+            get_system_recommendations,
+            get_runtime_catalog,
+            install_runtime_zip,
+            install_runtime_folder,
+            download_runtime,
+            get_services_status,
+            start_service,
+            stop_service,
+            reload_service,
+            start_all_services,
+            stop_all_services,
+            open_terminal,
+            open_path_in_explorer,
+            launch_tool,
+            list_sites,
+            list_apache_configs,
+            read_text_file,
+            save_apache_config,
+            reset_auto_vhosts,
+            update_site_override,
+            create_quick_app,
+            delete_site,
+            sync_sites_hosts_and_ssl,
+            get_ssl_status,
+            trust_root_ca,
+            regenerate_ssl_certs,
+            get_hosts_info,
+            sync_hosts,
+            save_raw_hosts,
+            open_hosts_editor,
+            get_system_metrics,
+            get_active_ports,
+            kill_process,
+            list_log_sources,
+            read_logs,
+            clear_log,
+            get_php_ini,
+            toggle_php_extension,
+            save_php_settings,
+            save_xdebug_config,
+            run_diagnostics,
+            scan_php_compat,
+            list_bugs,
+            create_bug,
+            update_bug,
+            delete_bug,
+            export_bugs_md,
+            list_databases,
+            list_databases_full,
+            create_database,
+            drop_database,
+            backup_database,
+            list_db_backups,
+            restore_database,
+            detect_migration_sources,
+            inspect_migration_source,
+            execute_migration,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running NeoLocalServer");
+}
