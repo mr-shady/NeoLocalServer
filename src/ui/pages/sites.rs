@@ -1,15 +1,20 @@
 use crate::core::{config, open_in_explorer, open_url, services};
 use crate::ui::app::{ActiveModal, DebugTab, NeoApp, Page, ToastKind, TopDropdown};
 use crate::ui::widgets::{
-    brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill, site_avatar,
-    stack_badge,
+    brand_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon, icon_btn,
+    icon_btn_danger, pill, site_avatar, stack_badge,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
     let profile = app.config.active_profile();
-    let query = app.site_search_input.read(cx).value().trim().to_ascii_lowercase();
+    let query = app
+        .site_search_input
+        .read(cx)
+        .value()
+        .trim()
+        .to_ascii_lowercase();
 
     let filtered: Vec<_> = app
         .sites
@@ -81,8 +86,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        btn_surface("sites-update-idx", "✦ Update localhost Page", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                        btn_surface_icon("sites-update-idx", "sparkles", "Update localhost Page", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                 let prof = this.core.active_profile();
                                 match config::write_default_index_php(&prof, true) {
                                     Ok(_) => this.push_toast(
@@ -92,23 +97,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ),
                                     Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                 }
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        btn_surface("sites-sync-all", "↻ Sync Hosts & SSL", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                        btn_surface_icon("sites-sync-all", "refresh-cw", "Sync Hosts & SSL", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.sync_sites_ssl_hosts_async(cx);
-                            }),
-                        ),
+                            })),
                     )
                     .child(
-                        btn_primary("sites-new-btn", "+ New Site", p).on_click(cx.listener(
-                            |this, _ev, _w, cx| {
+                        btn_primary_icon("sites-new-btn", "plus", "New Site", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::NewSite);
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             ),
     );
@@ -126,7 +129,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(brand_icon("php", None, 36., p))
+                    .child(brand_icon("php", None, 38., p))
                     .child(
                         div()
                             .flex()
@@ -152,8 +155,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .gap(px(12.))
                     .child(
                         div()
-                            .w(px(36.))
-                            .h(px(36.))
+                            .w(px(38.))
+                            .h(px(38.))
                             .rounded(px(9.))
                             .bg(p.success_soft)
                             .border_1()
@@ -161,10 +164,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(p.success)
-                            .text_size(px(15.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("◎"),
+                            .child(icon("globe", 18., p.success)),
                     )
                     .child(
                         div()
@@ -189,7 +189,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(brand_icon(ws_id, None, 36., p))
+                    .child(brand_icon(ws_id, None, 38., p))
                     .child(
                         div()
                             .flex()
@@ -214,8 +214,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .gap(px(12.))
                     .child(
                         div()
-                            .w(px(36.))
-                            .h(px(36.))
+                            .w(px(38.))
+                            .h(px(38.))
                             .rounded(px(9.))
                             .bg(p.accent_soft)
                             .border_1()
@@ -223,10 +223,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_color(p.accent)
-                            .text_size(px(14.))
-                            .font_weight(FontWeight::BOLD)
-                            .child("⚙"),
+                            .child(icon("cpu", 18., p.accent)),
                     )
                     .child(
                         div()
@@ -252,7 +249,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .items_center()
             .justify_between()
             .gap(px(12.))
-            .child(div().w(px(360.)).child(app.site_search_input.clone()))
+            .child(
+                div()
+                    .w(px(360.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(app.site_search_input.clone()),
+            )
             .child(
                 div()
                     .flex()
@@ -274,11 +278,19 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .text_color(if app.sites_view_grid { p.accent_text } else { p.muted })
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.sites_view_grid = true;
                                 cx.notify();
                             }))
-                            .child("⊞ Grid"),
+                            .child(icon(
+                                "layout-grid",
+                                13.5,
+                                if app.sites_view_grid { p.accent_text } else { p.muted },
+                            ))
+                            .child("Grid"),
                     )
                     .child(
                         div()
@@ -291,11 +303,19 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .text_color(if !app.sites_view_grid { p.accent_text } else { p.muted })
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.sites_view_grid = false;
                                 cx.notify();
                             }))
-                            .child("☰ List"),
+                            .child(icon(
+                                "list",
+                                13.5,
+                                if !app.sites_view_grid { p.accent_text } else { p.muted },
+                            ))
+                            .child("List"),
                     ),
             ),
     );
@@ -308,6 +328,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .flex_col()
                 .items_center()
                 .gap(px(10.))
+                .child(icon("folder", 28., p.muted))
                 .child(
                     div()
                         .text_size(px(14.))
@@ -320,7 +341,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .text_size(px(12.5))
                         .text_color(p.muted)
                         .child(SharedString::from(format!(
-                            "Create a folder inside {} or click + New Site to scaffold one instantly.",
+                            "Create a folder inside {} or click New Site to scaffold one instantly.",
                             profile.document_root
                         ))),
                 ),
@@ -328,7 +349,6 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
 
     if app.sites_view_grid {
-        // ZERO-OVERFLOW Grid View: fixed min-width responsive cards, HTTPS pill in header, wrapped action row
         let mut grid = div().flex().flex_wrap().gap(px(12.));
         for site in filtered {
             let live_tunnel = app
@@ -360,163 +380,223 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .p(px(14.))
                 .flex()
                 .flex_col()
+                .justify_between()
                 .gap(px(10.))
                 .child(
-                    // Header: Avatar + Name/Domain + HTTPS Pill
                     div()
                         .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(px(8.))
+                        .flex_col()
+                        .gap(px(9.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_start()
+                                        .gap(px(10.))
+                                        .min_w(px(0.))
+                                        .flex_1()
+                                        .child(site_avatar(&site.name, 36., p.is_dark))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .min_w(px(0.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.5))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(p.text)
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .child(SharedString::from(site.name.clone())),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "sg-open-{}",
+                                                            site.name
+                                                        )))
+                                                        .flex()
+                                                        .items_center()
+                                                        .gap(px(4.))
+                                                        .font_family("JetBrains Mono")
+                                                        .text_size(px(11.5))
+                                                        .text_color(p.accent)
+                                                        .cursor_pointer()
+                                                        .overflow_hidden()
+                                                        .whitespace_nowrap()
+                                                        .on_click(cx.listener(
+                                                            move |_this, _ev, _w, _cx| {
+                                                                open_url(&open_target);
+                                                            },
+                                                        ))
+                                                        .child(SharedString::from(
+                                                            site.domain.clone(),
+                                                        ))
+                                                        .child(icon("external-link", 11.5, p.accent)),
+                                                ),
+                                        ),
+                                )
+                                .child(if site.ssl_enabled {
+                                    pill("HTTPS", p.success_soft, p.success, p.success)
+                                } else {
+                                    pill("HTTP", p.elevated, p.muted, p.border)
+                                }),
+                        )
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(10.))
-                                .min_w(px(0.))
-                                .flex_1()
-                                .child(site_avatar(&site.name, 36., p.is_dark))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .min_w(px(0.))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .child(SharedString::from(site.name.clone())),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("sg-open-{}", site.name)))
-                                                .font_family("JetBrains Mono")
-                                                .text_size(px(11.5))
-                                                .text_color(p.accent)
-                                                .cursor_pointer()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .hover(move |s| s.text_color(p.accent_hover))
-                                                .on_click(cx.listener(move |_this, _ev, _w, _cx| {
-                                                    open_url(&open_target);
-                                                }))
-                                                .child(SharedString::from(format!("{} →", site.domain))),
-                                        ),
-                                ),
-                        )
-                        .child(if site.ssl_enabled {
-                            pill("HTTPS", p.success_soft, p.success, p.success)
-                        } else {
-                            pill("HTTP", p.elevated, p.muted, p.border)
-                        }),
+                                .flex_wrap()
+                                .gap(px(6.))
+                                .child(stack_badge(&site.framework, p.is_dark))
+                                .when_some(site.git_branch.clone(), |el, br| {
+                                    el.child(
+                                        div()
+                                            .px(px(7.))
+                                            .py(px(2.5))
+                                            .rounded(px(6.))
+                                            .bg(p.elevated)
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .text_size(px(10.5))
+                                            .text_color(p.muted)
+                                            .child(icon("git-branch", 11., p.muted))
+                                            .child(SharedString::from(br)),
+                                    )
+                                })
+                                .when(live_tunnel.is_some(), |el| {
+                                    el.child(pill(
+                                        "LIVE TUNNEL",
+                                        p.success_soft,
+                                        p.success,
+                                        p.success,
+                                    ))
+                                }),
+                        ),
                 )
                 .child(
-                    // Stack Badge + Git Branch + Tunnel live badge
                     div()
                         .flex()
                         .items_center()
-                        .flex_wrap()
+                        .justify_between()
                         .gap(px(6.))
-                        .child(stack_badge(&site.framework, p.is_dark))
-                        .when_some(site.git_branch.clone(), |el, br| {
-                            el.child(pill(
-                                SharedString::from(format!("⎇ {br}")),
-                                p.elevated,
-                                p.muted,
-                                p.border,
-                            ))
-                        })
-                        .when(live_tunnel.is_some(), |el| {
-                            el.child(pill("● LIVE TUNNEL", p.success_soft, p.success, p.success))
-                        }),
-                )
-                .child(
-                    // Clean zero-overflow wrapped action bar
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(5.))
-                        .pt(px(4.))
+                        .pt(px(8.))
                         .border_t_1()
                         .border_color(p.border)
                         .child(
-                            btn_small(
-                                SharedString::from(format!("sg-tun-{}", site.name)),
-                                if live_tunnel.is_some() { "◉ Tunnel" } else { "Share" },
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap(px(5.))
+                                .child(
+                                    btn_small_icon(
+                                        SharedString::from(format!("sg-tun-{}", site.name)),
+                                        "radio",
+                                        if live_tunnel.is_some() { "Live" } else { "Share" },
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Tunnel {
+                                            site_name: s_name_t.clone(),
+                                            domain: s_dom_t.clone(),
+                                        });
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    icon_btn(
+                                        SharedString::from(format!("sg-vh-{}", site.name)),
+                                        "file-code",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Vhost);
+                                        this.load_apache_files_async(Some(s_name_vh.clone()));
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    icon_btn(
+                                        SharedString::from(format!("sg-qr-{}", site.name)),
+                                        "qr-code",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.active_modal = Some(ActiveModal::Qr {
+                                            site_name: s_name_qr.clone(),
+                                            domain: s_dom_qr.clone(),
+                                            url_http: s_http_qr.clone(),
+                                            url_https: s_https_qr.clone(),
+                                        });
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    icon_btn(
+                                        SharedString::from(format!("sg-dir-{}", site.name)),
+                                        "folder-open",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        if let Err(e) = open_in_explorer(&s_path_dir) {
+                                            this.push_toast(ToastKind::Error, e, cx);
+                                        }
+                                    })),
+                                )
+                                .child(
+                                    icon_btn(
+                                        SharedString::from(format!("sg-trm-{}", site.name)),
+                                        "terminal",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        if let Err(e) = services::open_terminal_with_env(
+                                            &prof,
+                                            Some(&s_path_term),
+                                        ) {
+                                            this.push_toast(ToastKind::Error, e, cx);
+                                        }
+                                    })),
+                                )
+                                .child(
+                                    icon_btn(
+                                        SharedString::from(format!("sg-cmp-{}", site.name)),
+                                        "wrench",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.compat_site = s_name_compat.clone();
+                                        this.debug_tab = DebugTab::Compat;
+                                        this.navigate(Page::Debug, cx);
+                                        if !this.compat_php.is_empty() {
+                                            let php = this.compat_php.clone();
+                                            this.scan_compat_async(s_name_compat.clone(), php, cx);
+                                        }
+                                    })),
+                                ),
+                        )
+                        .child(
+                            icon_btn_danger(
+                                SharedString::from(format!("sg-del-{}", site.name)),
+                                "trash-2",
                                 p,
                             )
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.active_modal = Some(ActiveModal::Tunnel {
-                                    site_name: s_name_t.clone(),
-                                    domain: s_dom_t.clone(),
-                                });
+                                this.active_modal =
+                                    Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
                                 cx.notify();
                             })),
-                        )
-                        .child(
-                            btn_small(SharedString::from(format!("sg-vh-{}", site.name)), "VHost", p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.active_modal = Some(ActiveModal::Vhost);
-                                    this.load_apache_files_async(Some(s_name_vh.clone()));
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            btn_small(SharedString::from(format!("sg-qr-{}", site.name)), "QR", p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.active_modal = Some(ActiveModal::Qr {
-                                        site_name: s_name_qr.clone(),
-                                        domain: s_dom_qr.clone(),
-                                        url_http: s_http_qr.clone(),
-                                        url_https: s_https_qr.clone(),
-                                    });
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            btn_small(SharedString::from(format!("sg-dir-{}", site.name)), "Folder", p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    if let Err(e) = open_in_explorer(&s_path_dir) {
-                                        this.push_toast(ToastKind::Error, e, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            btn_small(SharedString::from(format!("sg-trm-{}", site.name)), ">_", p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    let prof = this.core.active_profile();
-                                    if let Err(e) =
-                                        services::open_terminal_with_env(&prof, Some(&s_path_term))
-                                    {
-                                        this.push_toast(ToastKind::Error, e, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            btn_small(SharedString::from(format!("sg-cmp-{}", site.name)), "Lint", p)
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.compat_site = s_name_compat.clone();
-                                    this.debug_tab = DebugTab::Compat;
-                                    this.navigate(Page::Debug, cx);
-                                    if !this.compat_php.is_empty() {
-                                        let php = this.compat_php.clone();
-                                        this.scan_compat_async(s_name_compat.clone(), php, cx);
-                                    }
-                                })),
-                        )
-                        .child(
-                            btn_danger(SharedString::from(format!("sg-del-{}", site.name)), "✕", p)
-                                .px(px(7.))
-                                .py(px(4.))
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.active_modal =
-                                        Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
-                                    cx.notify();
-                                })),
                         ),
                 );
             if live_tunnel.is_some() {
@@ -537,14 +617,22 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .border_color(p.border)
                 .flex()
                 .items_center()
+                .gap(px(12.))
                 .text_size(px(11.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(p.muted)
                 .child(div().flex_1().min_w(px(180.)).child("SITE / DOMAIN"))
-                .child(div().w(px(125.)).child("STACK"))
-                .child(div().w(px(155.)).child("PHP VERSION"))
-                .child(div().w(px(76.)).child("SSL"))
-                .child(div().w(px(230.)).child("ACTIONS")),
+                .child(div().w(px(125.)).flex_shrink_0().child("STACK"))
+                .child(div().w(px(150.)).flex_shrink_0().child("PHP VERSION"))
+                .child(div().w(px(74.)).flex_shrink_0().child("SSL"))
+                .child(
+                    div()
+                        .w(px(210.))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .child("ACTIONS"),
+                ),
         );
 
         for site in filtered {
@@ -581,7 +669,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .border_color(p.border)
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(12.))
                     .hover(move |s| s.bg(p.elevated))
                     .child(
                         div()
@@ -606,6 +694,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .child(
                                         div()
                                             .id(SharedString::from(format!("sl-open-{}", site.name)))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
                                             .font_family("JetBrains Mono")
                                             .text_size(px(11.5))
                                             .text_color(p.accent)
@@ -613,40 +704,64 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             .on_click(cx.listener(move |_this, _ev, _w, _cx| {
                                                 open_url(&open_target);
                                             }))
-                                            .child(SharedString::from(format!("{} →", site.domain))),
+                                            .child(SharedString::from(site.domain.clone()))
+                                            .child(icon("external-link", 11., p.accent)),
                                     ),
                             ),
                     )
-                    .child(div().w(px(125.)).child(stack_badge(&site.framework, p.is_dark)))
-                    .child(
-                        div().w(px(155.)).child(
-                            btn_small(
-                                SharedString::from(format!("sl-php-{}", site.name)),
-                                SharedString::from(format!("{php_label} ▾")),
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.open_dropdown =
-                                    Some(TopDropdown::SitePhp(s_name_php.clone()));
-                                cx.notify();
-                            })),
-                        ),
-                    )
-                    .child(div().w(px(76.)).child(if site.ssl_enabled {
-                        pill("HTTPS", p.success_soft, p.success, p.success)
-                    } else {
-                        pill("HTTP", p.elevated, p.muted, p.border)
-                    }))
                     .child(
                         div()
-                            .w(px(230.))
+                            .w(px(125.))
+                            .flex_shrink_0()
                             .flex()
                             .items_center()
+                            .child(stack_badge(&site.framework, p.is_dark)),
+                    )
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(
+                                btn_small_icon(
+                                    SharedString::from(format!("sl-php-{}", site.name)),
+                                    "chevron-down",
+                                    SharedString::from(php_label),
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.open_dropdown =
+                                        Some(TopDropdown::SitePhp(s_name_php.clone()));
+                                    cx.notify();
+                                })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(74.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .child(if site.ssl_enabled {
+                                pill("HTTPS", p.success_soft, p.success, p.success)
+                            } else {
+                                pill("HTTP", p.elevated, p.muted, p.border)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .w(px(210.))
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_end()
                             .gap(px(5.))
                             .child(
-                                btn_small(
+                                btn_small_icon(
                                     SharedString::from(format!("sl-tun-{}", site.name)),
-                                    if live_tunnel.is_some() { "◉ Live" } else { "Share" },
+                                    "radio",
+                                    if live_tunnel.is_some() { "Live" } else { "Share" },
                                     p,
                                 )
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -658,41 +773,54 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 })),
                             )
                             .child(
-                                btn_small(SharedString::from(format!("sl-vh-{}", site.name)), "VH", p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.active_modal =
-                                            Some(ActiveModal::Vhost);
-                                        this.load_apache_files_async(Some(s_name_vh.clone()));
-                                        cx.notify();
-                                    })),
+                                icon_btn(
+                                    SharedString::from(format!("sl-vh-{}", site.name)),
+                                    "file-code",
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Vhost);
+                                    this.load_apache_files_async(Some(s_name_vh.clone()));
+                                    cx.notify();
+                                })),
                             )
                             .child(
-                                btn_small(SharedString::from(format!("sl-qr-{}", site.name)), "QR", p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.active_modal = Some(ActiveModal::Qr {
-                                            site_name: s_name_qr.clone(),
-                                            domain: s_dom_qr.clone(),
-                                            url_http: s_http_qr.clone(),
-                                            url_https: s_https_qr.clone(),
-                                        });
-                                        cx.notify();
-                                    })),
+                                icon_btn(
+                                    SharedString::from(format!("sl-qr-{}", site.name)),
+                                    "qr-code",
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Qr {
+                                        site_name: s_name_qr.clone(),
+                                        domain: s_dom_qr.clone(),
+                                        url_http: s_http_qr.clone(),
+                                        url_https: s_https_qr.clone(),
+                                    });
+                                    cx.notify();
+                                })),
                             )
                             .child(
-                                btn_small(SharedString::from(format!("sl-dir-{}", site.name)), "Dir", p)
-                                    .on_click(cx.listener(move |_this, _ev, _w, _cx| {
-                                        let _ = open_in_explorer(&s_path_dir);
-                                    })),
+                                icon_btn(
+                                    SharedString::from(format!("sl-dir-{}", site.name)),
+                                    "folder-open",
+                                    p,
+                                )
+                                .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                    let _ = open_in_explorer(&s_path_dir);
+                                })),
                             )
                             .child(
-                                btn_danger(SharedString::from(format!("sl-del-{}", site.name)), "✕", p)
-                                    .px(px(7.))
-                                    .py(px(4.))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.active_modal =
-                                            Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
-                                        cx.notify();
-                                    })),
+                                icon_btn_danger(
+                                    SharedString::from(format!("sl-del-{}", site.name)),
+                                    "trash-2",
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.active_modal =
+                                        Some(ActiveModal::ConfirmDeleteSite(s_name_del.clone()));
+                                    cx.notify();
+                                })),
                             ),
                     ),
             );

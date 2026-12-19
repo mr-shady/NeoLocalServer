@@ -57,6 +57,27 @@ impl CoreState {
             &cfg.active_profile().active_phpmyadmin,
         );
         discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+        // Ensure any installed PHP without php.ini and any phpMyAdmin (PHP 8.4 deprecation guard) are ready immediately.
+        let root_path = std::path::PathBuf::from(&cfg.active_profile().root_dir);
+        for php_rt in &disc.php {
+            let php_dir = Path::new(&php_rt.path);
+            if !php_dir.join("php.ini").is_file() {
+                let _ = runtime_installer::configure_php_ready(php_dir, &root_path);
+            }
+        }
+        let db_port = cfg
+            .active_profile()
+            .services
+            .get("mysql")
+            .map(|s| s.port)
+            .unwrap_or(3306);
+        for pma in &disc.phpmyadmin {
+            let _ = runtime_installer::configure_phpmyadmin_ready(
+                Path::new(&pma.path),
+                db_port,
+                false,
+            );
+        }
         let _ = cfg.save();
 
         let mut sys = System::new();
@@ -372,21 +393,10 @@ impl CoreState {
     }
 
     pub fn phpmyadmin_url(&self, db_name: Option<&str>) -> String {
-        let profile = self.active_profile();
-        let ap_on = profile.services.get("apache").map(|s| s.enabled).unwrap_or(false);
-        let port = if ap_on {
-            profile.services.get("apache").map(|s| s.port).unwrap_or(80)
-        } else {
-            profile.services.get("nginx").map(|s| s.port).unwrap_or(80)
-        };
-        let base = if port == 80 {
-            "http://localhost/phpmyadmin".to_string()
-        } else {
-            format!("http://localhost:{port}/phpmyadmin")
-        };
+        let base = format!("{}/phpmyadmin/", self.localhost_url().trim_end_matches('/'));
         match db_name {
             Some(db) if !db.is_empty() => {
-                format!("{base}/index.php?route=/database/structure&db={db}")
+                format!("{base}index.php?route=/database/structure&db={db}")
             }
             _ => base,
         }

@@ -152,12 +152,22 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
             .find(|p| p.is_active)
             .or_else(|| pma_disc.phpmyadmin.last())
         {
+            let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+            let _ = crate::runtime_installer::configure_phpmyadmin_ready(
+                Path::new(&active_pma.path),
+                db_port,
+                false,
+            );
             conf.push_str(&format!(
                 "\nAlias /phpmyadmin \"{p}\"\n\
                 <Directory \"{p}\">\n\
                     Options FollowSymLinks\n\
                     AllowOverride All\n\
                     Require all granted\n\
+                    <IfModule php_module>\n\
+                        php_flag display_errors Off\n\
+                        php_value error_reporting 6143\n\
+                    </IfModule>\n\
                 </Directory>\n",
                 p = to_unix_slashes(Path::new(&active_pma.path))
             ));
@@ -351,26 +361,34 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
             .find(|p| p.is_active)
             .or_else(|| pma_disc.phpmyadmin.last())
             .map(|pma| {
+                let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+                let _ = crate::runtime_installer::configure_phpmyadmin_ready(
+                    Path::new(&pma.path),
+                    db_port,
+                    false,
+                );
                 format!(
-                    "                location /phpmyadmin {{\n\
+                    "                location = /phpmyadmin {{ return 301 /phpmyadmin/; }}\n\
+                location ^~ /phpmyadmin/ {{\n\
                     alias \"{p}/\";\n\
                     index index.php;\n\
-                }}\n\
-                location ~ ^/phpmyadmin/(.+\\.php)$ {{\n\
-                    alias \"{p}/$1\";\n\
-                    fastcgi_pass php_upstream;\n\
-                    fastcgi_index index.php;\n\
-                    fastcgi_param SCRIPT_FILENAME \"{p}/$1\";\n\
-                    fastcgi_param QUERY_STRING $query_string;\n\
-                    fastcgi_param REQUEST_METHOD $request_method;\n\
-                    fastcgi_param CONTENT_TYPE $content_type;\n\
-                    fastcgi_param CONTENT_LENGTH $content_length;\n\
-                    fastcgi_param REQUEST_URI $request_uri;\n\
-                    fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
-                    fastcgi_param REMOTE_ADDR $remote_addr;\n\
-                    fastcgi_param SERVER_ADDR $server_addr;\n\
-                    fastcgi_param SERVER_PORT $server_port;\n\
-                    fastcgi_param SERVER_NAME $server_name;\n\
+                    location ~ ^/phpmyadmin/(.+\\.php)$ {{\n\
+                        fastcgi_pass php_upstream;\n\
+                        fastcgi_index index.php;\n\
+                        fastcgi_param SCRIPT_FILENAME \"{p}/$1\";\n\
+                        fastcgi_param PHP_VALUE \"display_errors=0\\nerror_reporting=6143\";\n\
+                        fastcgi_param HTTPS $https if_not_empty;\n\
+                        fastcgi_param QUERY_STRING $query_string;\n\
+                        fastcgi_param REQUEST_METHOD $request_method;\n\
+                        fastcgi_param CONTENT_TYPE $content_type;\n\
+                        fastcgi_param CONTENT_LENGTH $content_length;\n\
+                        fastcgi_param REQUEST_URI $request_uri;\n\
+                        fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
+                        fastcgi_param REMOTE_ADDR $remote_addr;\n\
+                        fastcgi_param SERVER_ADDR $server_addr;\n\
+                        fastcgi_param SERVER_PORT $server_port;\n\
+                        fastcgi_param SERVER_NAME $server_name;\n\
+                    }}\n\
                 }}\n",
                     p = to_unix_slashes(Path::new(&pma.path))
                 )
@@ -546,6 +564,21 @@ pub fn resolve_mysql_data_dir(profile: &Profile, mysql_rt: &RuntimeEntry) -> Pat
     candidate
 }
 
+pub fn external_process_matches_service(service_id: &str, proc_name: &str) -> bool {
+    let n = proc_name.to_ascii_lowercase();
+    match service_id {
+        "apache" => n.contains("httpd") || n.contains("apache"),
+        "nginx" => n.contains("nginx"),
+        "mysql" => n.contains("mysqld") || n.contains("mariadbd"),
+        "redis" => n.contains("redis"),
+        "memcached" => n.contains("memcached"),
+        "mailpit" => n.contains("mailpit"),
+        "postgresql" => n.contains("postgres"),
+        "mongodb" => n.contains("mongod"),
+        _ => true,
+    }
+}
+
 pub fn collect_statuses(
     profile: &Profile,
     running: &mut HashMap<String, RunningService>,
@@ -564,6 +597,14 @@ pub fn collect_statuses(
 
     let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
     let port_map = get_listening_port_map();
+    let mut ext_sys = sysinfo::System::new();
+    if !port_map.is_empty() {
+        ext_sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+    }
     let active_php = find_active_runtime(&disc.php, &profile.active_versions.php);
 
     SERVICE_ORDER
@@ -596,7 +637,17 @@ pub fn collect_statuses(
             let port = cfg.map(|c| c.port).unwrap_or(0);
             let managed = running.get(*id);
             let external_hit = if managed.is_none() && port > 0 {
-                port_map.get(&port).cloned()
+                port_map.get(&port).and_then(|(pid, addr)| {
+                    let pname = ext_sys
+                        .process(sysinfo::Pid::from_u32(*pid))
+                        .map(|p| p.name().to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    if !pname.is_empty() && external_process_matches_service(id, &pname) {
+                        Some((*pid, addr.clone()))
+                    } else {
+                        None
+                    }
+                })
             } else {
                 None
             };
@@ -665,6 +716,15 @@ pub fn start_service(
         "apache" => {
             let rt = find_active_runtime(&disc.apache, &profile.active_versions.apache)
                 .ok_or("Apache binary not found in bin/apache")?;
+            if let Some(php_rt) = active_php {
+                let php_dir = Path::new(&php_rt.path);
+                if !php_dir.join("php.ini").is_file() {
+                    let _ = crate::runtime_installer::configure_php_ready(
+                        php_dir,
+                        Path::new(&profile.root_dir),
+                    );
+                }
+            }
             if cfg.ssl_enabled {
                 let ssl_dir = profile.resolved_ssl_dir();
                 let (site_crt, site_key) = site_cert_paths(&ssl_dir);
@@ -702,11 +762,41 @@ pub fn start_service(
             let conf = generate_nginx_config(profile, rt)?;
             test_nginx_config(rt, &conf)?;
             if let Some(php_rt) = active_php {
-                let cgi = Path::new(&php_rt.path).join("php-cgi.exe");
+                let php_dir = Path::new(&php_rt.path);
+                if !php_dir.join("php.ini").is_file() {
+                    let _ = crate::runtime_installer::configure_php_ready(
+                        php_dir,
+                        Path::new(&profile.root_dir),
+                    );
+                }
+                let cgi = php_dir.join("php-cgi.exe");
                 if cgi.is_file() {
-                    aux_child = silent_cmd(&cgi)
-                        .args(["-b", "127.0.0.1:9000"])
+                    // Replace any orphaned php-cgi.exe holding :9000 so active PHP version & fresh php.ini always take effect.
+                    if let Some((old_pid, _)) = get_listening_port_map().get(&9000) {
+                        let mut s = sysinfo::System::new();
+                        s.refresh_processes_specifics(
+                            sysinfo::ProcessesToUpdate::All,
+                            true,
+                            sysinfo::ProcessRefreshKind::nothing(),
+                        );
+                        let is_php_cgi = s
+                            .process(sysinfo::Pid::from_u32(*old_pid))
+                            .map(|p| p.name().to_string_lossy().to_ascii_lowercase().contains("php-cgi"))
+                            .unwrap_or(false);
+                        if is_php_cgi {
+                            let _ = crate::monitor::kill_pid_safely(*old_pid);
+                            std::thread::sleep(std::time::Duration::from_millis(120));
+                        }
+                    }
+                    let ini_arg = php_dir.join("php.ini");
+                    let mut cmd = silent_cmd(&cgi);
+                    cmd.args(["-b", "127.0.0.1:9000"]);
+                    if ini_arg.is_file() {
+                        cmd.args(["-c", &ini_arg.to_string_lossy()]);
+                    }
+                    aux_child = cmd
                         .env("PHPRC", &php_rt.path)
+                        .current_dir(php_dir)
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
                         .spawn()
@@ -951,5 +1041,21 @@ pub fn open_terminal_with_env(profile: &Profile, working_dir: Option<&str>) -> R
     #[cfg(not(windows))]
     {
         Err("Terminal launcher is Windows-only.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_external_process_by_service_id() {
+        assert!(external_process_matches_service("apache", "httpd.exe"));
+        assert!(!external_process_matches_service("apache", "nginx.exe"));
+        assert!(external_process_matches_service("nginx", "nginx.exe"));
+        assert!(external_process_matches_service("mysql", "mariadbd.exe"));
+        assert!(external_process_matches_service("mysql", "mysqld.exe"));
+        assert!(!external_process_matches_service("mysql", "redis-server.exe"));
+        assert!(external_process_matches_service("redis", "redis-server.exe"));
     }
 }

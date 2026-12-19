@@ -1,5 +1,5 @@
 use crate::ui::app::NeoApp;
-use crate::ui::widgets::{btn_primary, btn_surface, card, pill, progress_bar};
+use crate::ui::widgets::{btn_primary_icon, btn_surface_icon, card, icon, pill, progress_bar};
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
@@ -32,16 +32,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     ),
             )
             .child(
-                btn_surface("mig-browse", "📁 Browse Custom Folder…", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
+                btn_surface_icon("mig-browse", "folder-open", "Browse Custom Folder…", p).on_click(
+                    cx.listener(|this, _ev, _w, cx| {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             let path = dir.to_string_lossy().into_owned();
                             this.migration_selected_path = path.clone();
                             this.inspect_migration_async(path);
                             cx.notify();
                         }
-                    },
-                )),
+                    }),
+                ),
             ),
     );
 
@@ -69,6 +69,13 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .cursor_pointer()
                     .border_color(if active { p.accent } else { p.border })
                     .bg(if active { p.accent_soft } else { p.card })
+                    .hover(move |s| {
+                        if active {
+                            s.bg(p.accent_soft_hover)
+                        } else {
+                            s.bg(p.hover)
+                        }
+                    })
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.migration_selected_path = path.clone();
                         this.inspect_migration_async(path.clone());
@@ -79,10 +86,17 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(SharedString::from(src.label.clone())),
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .child(icon("server", 14.5, p.accent))
+                            .child(
+                                div()
+                                    .text_size(px(13.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(SharedString::from(src.label.clone())),
+                            ),
                     )
                     .child(
                         div()
@@ -125,7 +139,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         )
                         .when(inv.db_engine_running, |el| {
                             el.child(pill(
-                                "⚠ Stop source DB before full copy",
+                                "Stop source DB before full copy",
                                 p.warning_soft,
                                 p.warning,
                                 p.warning,
@@ -225,28 +239,44 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     div()
                         .id("mig-mode-link")
                         .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
                         .p(px(13.))
                         .rounded(px(10.))
                         .cursor_pointer()
                         .bg(if is_link { p.accent_soft } else { p.elevated })
                         .border_1()
                         .border_color(if is_link { p.accent } else { p.border })
+                        .hover(move |s| {
+                            if is_link {
+                                s.bg(p.accent_soft_hover)
+                            } else {
+                                s.bg(p.hover)
+                            }
+                        })
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.migration_mode = "link".into();
                             cx.notify();
                         }))
                         .child(
                             div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child("⚡ Zero-Copy Link (Instant)"),
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .child(icon("zap", 15., p.accent))
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child("Zero-Copy Link (Instant)"),
+                                ),
                         )
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(p.muted)
-                                .mt(px(3.))
+                                .mt(px(4.))
                                 .child("Reads sites, runtimes & data directly from Laragon without duplicating a single byte."),
                         ),
                 )
@@ -254,28 +284,44 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     div()
                         .id("mig-mode-copy")
                         .flex_1()
+                        .min_w(px(0.))
+                        .overflow_hidden()
                         .p(px(13.))
                         .rounded(px(10.))
                         .cursor_pointer()
                         .bg(if !is_link { p.accent_soft } else { p.elevated })
                         .border_1()
                         .border_color(if !is_link { p.accent } else { p.border })
+                        .hover(move |s| {
+                            if !is_link {
+                                s.bg(p.accent_soft_hover)
+                            } else {
+                                s.bg(p.hover)
+                            }
+                        })
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.migration_mode = "copy".into();
                             cx.notify();
                         }))
                         .child(
                             div()
-                                .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child("📦 Safe Full Copy (Standalone)"),
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .child(icon("package", 15., p.accent))
+                                .child(
+                                    div()
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child("Safe Full Copy (Standalone)"),
+                                ),
                         )
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(p.muted)
-                                .mt(px(3.))
+                                .mt(px(4.))
                                 .child("Copies runtimes, projects & databases into C:\\NeoLocalServer while keeping source untouched."),
                         ),
                 ),
@@ -335,7 +381,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .border_1()
                         .border_color(if on { p.success } else { p.border })
                         .text_size(px(12.))
-                        .text_color(if on { p.success } else { p.text_secondary })
+                        .text_color(if on { p.success } else { p.text })
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             match key.as_str() {
                                 "runtimes" => this.migration_include_runtimes = !this.migration_include_runtimes,
@@ -346,11 +395,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             }
                             cx.notify();
                         }))
-                        .child(SharedString::from(if on {
-                            format!("✓ {lbl}")
-                        } else {
-                            lbl.to_string()
-                        }))
+                        .when(on, |el| el.child(icon("check", 13., p.success)))
+                        .child(lbl)
                 })),
         );
     }
@@ -375,23 +421,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
 
     cfg_card = cfg_card.child(
-        div()
-            .flex()
-            .justify_end()
-            .child(
-                btn_primary(
-                    "mig-exec-btn",
-                    if is_link {
-                        "⚡ Link Workspace Now"
-                    } else {
-                        "▶ Start Safe Full Copy"
-                    },
-                    p,
-                )
-                .on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.run_migration_async(cx);
-                })),
-            ),
+        div().flex().justify_end().child(
+            btn_primary_icon(
+                "mig-exec-btn",
+                if is_link { "zap" } else { "play" },
+                if is_link {
+                    "Link Workspace Now"
+                } else {
+                    "Start Safe Full Copy"
+                },
+                p,
+            )
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                this.run_migration_async(cx);
+            })),
+        ),
     );
     root = root.child(cfg_card);
 
@@ -406,13 +450,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .gap(px(5.))
                 .child(
                     div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(p.success)
-                        .child(SharedString::from(format!(
-                            "✓ Migration Complete — Active Profile: {}",
-                            sum.profile.name
-                        ))),
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .child(icon("circle-check", 15., p.success))
+                        .child(
+                            div()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.success)
+                                .child(SharedString::from(format!(
+                                    "Migration Complete — Active Profile: {}",
+                                    sum.profile.name
+                                ))),
+                        ),
                 )
                 .child(
                     div()

@@ -1,14 +1,16 @@
 use crate::core::bugs::{self, UpdateBugInput};
 use crate::core::debug;
 use crate::ui::app::{ActiveModal, DebugTab, NeoApp, ToastKind};
-use crate::ui::widgets::{btn_danger, btn_primary, btn_small, btn_surface, card, pill};
+use crate::ui::widgets::{
+    btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon_btn_danger,
+    pill,
+};
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
     let mut root = div().flex().flex_col().gap(px(16.));
 
-    // Header + Sub-tabs
     let tabs: &[(DebugTab, &str)] = &[
         (DebugTab::Logs, "Error Logs"),
         (DebugTab::Bugs, "Bug Tracker"),
@@ -47,9 +49,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .bg(if active { p.accent } else { p.card })
                             .border_1()
                             .border_color(if active { p.accent } else { p.border })
-                            .text_color(if active { p.accent_text } else { p.text_secondary })
+                            .text_color(if active { p.accent_text } else { p.text })
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .hover(move |s| if active { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.debug_tab = t_val;
                                 if t_val == DebugTab::Diagnostics && this.diagnostics.is_empty() {
@@ -79,7 +82,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .border_1()
                         .border_color(if active { p.accent } else { p.border })
                         .text_size(px(12.))
-                        .text_color(if active { p.accent } else { p.text_secondary })
+                        .text_color(if active { p.accent } else { p.text })
+                        .hover(move |s| {
+                            if active {
+                                s.bg(p.accent_soft_hover)
+                            } else {
+                                s.bg(p.hover)
+                            }
+                        })
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.selected_log_source = sid.clone();
                             this.reload_logs(cx);
@@ -106,27 +116,29 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(btn_surface("log-reload", "↻ Reload", p).on_click(cx.listener(
-                                |this, _ev, _w, cx| {
-                                    this.reload_logs(cx);
-                                },
-                            )))
-                            .child(btn_danger("log-clear", "Clear Log", p).on_click(cx.listener(
-                                move |this, _ev, _w, cx| {
-                                    let prof = this.core.active_profile();
-                                    match debug::clear_log_file(&prof, &cur_src) {
-                                        Ok(m) => {
-                                            this.push_toast(ToastKind::Info, m, cx);
-                                            this.reload_logs(cx);
+                            .child(
+                                btn_surface_icon("log-reload", "refresh-cw", "Reload", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.reload_logs(cx);
+                                    })),
+                            )
+                            .child(
+                                btn_danger_icon("log-clear", "trash-2", "Clear Log", p).on_click(
+                                    cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match debug::clear_log_file(&prof, &cur_src) {
+                                            Ok(m) => {
+                                                this.push_toast(ToastKind::Info, m, cx);
+                                                this.reload_logs(cx);
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                         }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                },
-                            ))),
+                                    }),
+                                ),
+                            ),
                     ),
             );
 
-            // Level filter bar
             root = root.child(
                 div()
                     .flex()
@@ -142,9 +154,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .rounded(px(6.))
                             .cursor_pointer()
                             .bg(if active { p.accent } else { p.elevated })
-                            .text_color(if active { p.accent_text } else { p.muted })
+                            .text_color(if active { p.accent_text } else { p.text_secondary })
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .hover(move |s| if active { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.log_level_filter = l_owned.clone();
                                 cx.notify();
@@ -212,9 +225,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             }),
                                     )
                                     .child(
-                                        btn_small(
+                                        btn_small_icon(
                                             SharedString::from(format!("log-bug-{}", entry.id)),
-                                            "+ Create Bug",
+                                            "bug",
+                                            "Create Bug",
                                             p,
                                         )
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -280,9 +294,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .rounded(px(7.))
                                     .cursor_pointer()
                                     .bg(if active { p.accent } else { p.elevated })
-                                    .text_color(if active { p.accent_text } else { p.muted })
+                                    .text_color(if active { p.accent_text } else { p.text_secondary })
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
+                                    .hover(move |s| if active { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.bug_status_filter = s_owned.clone();
                                         cx.notify();
@@ -296,20 +311,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .items_center()
                             .gap(px(8.))
                             .child(
-                                btn_surface("bug-export-md", "Copy Markdown Report", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
+                                btn_surface_icon("bug-export-md", "copy", "Copy Markdown Report", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
                                         let md = bugs::export_bugs_markdown(&this.bugs);
                                         this.copy_text(md, "Bugs Markdown report", cx);
-                                    }),
-                                ),
+                                    })),
                             )
                             .child(
-                                btn_primary("bug-new-btn", "+ New Bug Ticket", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
+                                btn_primary_icon("bug-new-btn", "plus", "New Bug Ticket", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
                                         this.active_modal = Some(ActiveModal::NewBug);
                                         cx.notify();
-                                    }),
-                                ),
+                                    })),
                             ),
                     ),
             );
@@ -326,7 +339,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .p(px(26.))
                         .text_size(px(12.5))
                         .text_color(p.muted)
-                        .child("No bug tickets yet. Create one manually or click + Create Bug on any Error Log entry."),
+                        .child("No bug tickets yet. Create one manually or click Create Bug on any Error Log entry."),
                 );
             } else {
                 let mut list = div().flex().flex_col().gap(px(9.));
@@ -361,7 +374,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         div()
                                             .flex()
                                             .items_center()
+                                            .flex_wrap()
                                             .gap(px(8.))
+                                            .flex_1()
+                                            .min_w(px(0.))
                                             .child(pill(
                                                 SharedString::from(b.severity.to_uppercase()),
                                                 sev_bg,
@@ -393,13 +409,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             .flex()
                                             .items_center()
                                             .gap(px(6.))
+                                            .flex_shrink_0()
                                             .child(
-                                                btn_small(
+                                                btn_small_icon(
                                                     SharedString::from(format!("bug-adv-{}", b.id)),
-                                                    SharedString::from(format!(
-                                                        "→ {}",
-                                                        next_status.replace('_', " ")
-                                                    )),
+                                                    "check",
+                                                    SharedString::from(next_status.replace('_', " ")),
                                                     p,
                                                 )
                                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -420,13 +435,11 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                                 })),
                                             )
                                             .child(
-                                                btn_danger(
+                                                icon_btn_danger(
                                                     SharedString::from(format!("bug-del-{}", b.id)),
-                                                    "✕",
+                                                    "trash-2",
                                                     p,
                                                 )
-                                                .py(px(3.5))
-                                                .px(px(7.))
                                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                                     let _ = bugs::delete_bug_in(
                                                         &bugs::bugs_file_path(),
@@ -453,16 +466,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         }
         DebugTab::Diagnostics => {
             root = root.child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .child(btn_primary("diag-run", "↻ Run Health Diagnostics", p).on_click(
-                        cx.listener(|this, _ev, _w, cx| {
+                div().flex().justify_end().child(
+                    btn_primary_icon("diag-run", "refresh-cw", "Run Health Diagnostics", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.busy_label = Some("Running diagnostics…".into());
                             this.run_diagnostics_async();
                             cx.notify();
-                        }),
-                    )),
+                        })),
+                ),
             );
             let mut list = div().flex().flex_col().gap(px(9.));
             for d in &app.diagnostics {
@@ -483,6 +494,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             div()
                                 .flex()
                                 .flex_col()
+                                .flex_1()
+                                .min_w(px(0.))
                                 .gap(px(2.))
                                 .child(
                                     div()
@@ -536,8 +549,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .rounded(px(7.))
                                     .cursor_pointer()
                                     .bg(if active { p.accent } else { p.elevated })
-                                    .text_color(if active { p.accent_text } else { p.text_secondary })
+                                    .text_color(if active { p.accent_text } else { p.text })
                                     .text_size(px(12.))
+                                    .hover(move |s| if active { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.compat_site = name.clone();
                                         cx.notify();
@@ -569,9 +583,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             .bg(if active { p.accent_soft } else { p.elevated })
                                             .border_1()
                                             .border_color(if active { p.accent } else { p.border })
-                                            .text_color(if active { p.accent } else { p.text_secondary })
+                                            .text_color(if active { p.accent } else { p.text })
                                             .font_family("JetBrains Mono")
                                             .text_size(px(11.5))
+                                            .hover(move |s| {
+                                                if active {
+                                                    s.bg(p.accent_soft_hover)
+                                                } else {
+                                                    s.bg(p.hover)
+                                                }
+                                            })
                                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                                 this.compat_php = fnm.clone();
                                                 cx.notify();
@@ -582,8 +603,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .child({
                                 let s_go = sel_site.clone();
                                 let p_go = sel_php.clone();
-                                btn_primary("cmp-run-btn", "▶ Run Compatibility Scan", p).on_click(
-                                    cx.listener(move |this, _ev, _w, cx| {
+                                btn_primary_icon("cmp-run-btn", "play", "Run Compatibility Scan", p)
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         if s_go.is_empty() || p_go.is_empty() {
                                             this.push_toast(
                                                 ToastKind::Error,
@@ -593,8 +614,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             return;
                                         }
                                         this.scan_compat_async(s_go.clone(), p_go.clone(), cx);
-                                    }),
-                                )
+                                    }))
                             }),
                     ),
             );

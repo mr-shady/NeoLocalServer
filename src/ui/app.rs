@@ -23,7 +23,7 @@ use crate::ui::modals;
 use crate::ui::pages;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
-use crate::ui::widgets::{brand_icon, btn_small, status_dot};
+use crate::ui::widgets::{brand_icon, btn_accent_soft, btn_small_icon, icon, status_dot};
 use gpui::{
     div, prelude::*, px, rgba, ClipboardItem, Context, Entity, FontWeight, MouseButton,
     SharedString, Window,
@@ -383,6 +383,7 @@ impl NeoApp {
         for item in &catalog {
             if item.recommended
                 && matches!(item.category.as_str(), "apache" | "php" | "mysql" | "phpmyadmin")
+                && !Self::catalog_item_installed_in(&discovery, item)
             {
                 selected_catalog_ids.insert(item.id.clone());
             }
@@ -586,6 +587,16 @@ impl NeoApp {
             &profile.active_versions,
             &profile.active_phpmyadmin,
         );
+        // Uncheck any catalog items that are now installed so Add Runtime never re-queues them.
+        let disc_ref = &self.discovery;
+        let catalog_ref = &self.catalog;
+        self.selected_catalog_ids.retain(|id| {
+            catalog_ref
+                .iter()
+                .find(|c| &c.id == id)
+                .map(|c| !Self::catalog_item_installed_in(disc_ref, c))
+                .unwrap_or(false)
+        });
         self.recs = discovery::get_system_recommendations(&profile);
         self.services = {
             let mut running = self.core.services.lock().unwrap();
@@ -1522,27 +1533,38 @@ impl NeoApp {
         }
     }
 
-    pub fn is_catalog_item_installed(&self, item: &CatalogItem) -> bool {
+    pub fn catalog_item_installed_in(discovery: &DiscoveryResult, item: &CatalogItem) -> bool {
         let list = match item.category.as_str() {
-            "apache" => &self.discovery.apache,
-            "nginx" => &self.discovery.nginx,
-            "php" => &self.discovery.php,
-            "mysql" => &self.discovery.mysql,
-            "redis" => &self.discovery.redis,
-            "memcached" => &self.discovery.memcached,
-            "mailpit" => &self.discovery.mailpit,
-            "postgresql" => &self.discovery.postgresql,
-            "mongodb" => &self.discovery.mongodb,
-            "nodejs" => &self.discovery.nodejs,
-            "python" => &self.discovery.python,
-            "phpmyadmin" => &self.discovery.phpmyadmin,
+            "apache" => &discovery.apache,
+            "nginx" => &discovery.nginx,
+            "php" => &discovery.php,
+            "mysql" => &discovery.mysql,
+            "redis" => &discovery.redis,
+            "memcached" => &discovery.memcached,
+            "mailpit" => &discovery.mailpit,
+            "postgresql" => &discovery.postgresql,
+            "mongodb" => &discovery.mongodb,
+            "nodejs" => &discovery.nodejs,
+            "python" => &discovery.python,
+            "phpmyadmin" => &discovery.phpmyadmin,
             _ => return false,
         };
         if item.category == "phpmyadmin" {
             return !list.is_empty();
         }
+        if item.category == "php" {
+            let item_is_nts = item.folder_name.to_ascii_lowercase().contains("-nts-");
+            return list.iter().any(|r| {
+                r.folder_name.eq_ignore_ascii_case(&item.folder_name)
+                    || (r.version == item.version && r.thread_safe == Some(!item_is_nts))
+            });
+        }
         list.iter()
             .any(|r| r.folder_name.eq_ignore_ascii_case(&item.folder_name) || r.version == item.version)
+    }
+
+    pub fn is_catalog_item_installed(&self, item: &CatalogItem) -> bool {
+        Self::catalog_item_installed_in(&self.discovery, item)
     }
 
     // --- Shell Layout Renderers ---
@@ -1564,10 +1586,10 @@ impl NeoApp {
         let root_dir = self.config.active_profile().root_dir.clone();
 
         let nav_items: &[(Page, &str, &str, Option<String>)] = &[
-            (Page::Dashboard, "⊞", "Dashboard", None),
+            (Page::Dashboard, "layout-dashboard", "Dashboard", None),
             (
                 Page::Sites,
-                "◎",
+                "globe",
                 "Sites",
                 if !self.sites.is_empty() {
                     Some(if active_tunnels > 0 {
@@ -1579,12 +1601,12 @@ impl NeoApp {
                     None
                 },
             ),
-            (Page::Runtimes, "◫", "Runtimes", None),
-            (Page::Databases, "⛁", "Databases", None),
-            (Page::Monitor, "∿", "Monitoring", None),
+            (Page::Runtimes, "layers", "Runtimes", None),
+            (Page::Databases, "database", "Databases", None),
+            (Page::Monitor, "activity", "Monitoring", None),
             (
                 Page::Debug,
-                "⚑",
+                "bug",
                 "Debug & Bugs",
                 if open_bugs > 0 {
                     Some(open_bugs.to_string())
@@ -1592,8 +1614,8 @@ impl NeoApp {
                     None
                 },
             ),
-            (Page::Migration, "⇄", "Migration", None),
-            (Page::Settings, "⚙", "Settings", None),
+            (Page::Migration, "arrow-left-right", "Migration", None),
+            (Page::Settings, "settings", "Settings", None),
         ];
 
         div()
@@ -1679,7 +1701,7 @@ impl NeoApp {
                                         if active {
                                             s.bg(p.accent_hover)
                                         } else {
-                                            s.bg(p.hover).text_color(p.text)
+                                            s.bg(p.hover)
                                         }
                                     })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -1690,12 +1712,11 @@ impl NeoApp {
                                             .flex()
                                             .items_center()
                                             .gap(px(10.))
-                                            .child(
-                                                div()
-                                                    .w(px(16.))
-                                                    .text_size(px(14.))
-                                                    .child(*glyph),
-                                            )
+                                            .child(icon(
+                                                glyph,
+                                                15.5,
+                                                if active { p.accent_text } else { p.muted },
+                                            ))
                                             .child(
                                                 div()
                                                     .text_size(px(13.))
@@ -1809,78 +1830,64 @@ impl NeoApp {
         // Show Updates button ONLY when a newer GitHub release is available
         if has_update {
             right = right.child(
-                div()
-                    .id("top-update-pill")
-                    .px(px(10.))
-                    .py(px(5.5))
-                    .rounded(px(8.))
-                    .bg(p.accent_soft)
-                    .border_1()
-                    .border_color(p.accent)
-                    .text_color(p.accent)
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.accent).text_color(p.accent_text))
-                    .on_click(cx.listener(|this, _ev, _w, cx| {
-                        this.active_modal = Some(ActiveModal::Updates);
-                        cx.notify();
-                    }))
-                    .child(SharedString::from(format!("↑ Update v{latest_ver}"))),
+                btn_accent_soft(
+                    "top-update-pill",
+                    "circle-arrow-up",
+                    SharedString::from(format!("Update v{latest_ver}")),
+                    p,
+                )
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.active_modal = Some(ActiveModal::Updates);
+                    cx.notify();
+                })),
             );
         }
 
-        // 1-click Localhost shortcut
+        // 1-click Localhost shortcut + clean full-word toolbar buttons with Lucide icons
         right = right
             .child(
-                div()
-                    .id("top-localhost")
-                    .px(px(10.5))
-                    .py(px(5.5))
-                    .rounded(px(8.))
-                    .bg(p.accent_soft)
-                    .border_1()
-                    .border_color(p.accent)
-                    .text_color(p.accent)
-                    .text_size(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(p.accent).text_color(p.accent_text))
-                    .on_click(cx.listener(|this, _ev, _w, _cx| {
+                btn_accent_soft("top-localhost", "external-link", "localhost", p).on_click(
+                    cx.listener(|this, _ev, _w, _cx| {
                         open_url(&this.core.localhost_url());
-                    }))
-                    .child("localhost →"),
+                    }),
+                ),
             )
             .child({
                 let ip_copy = lan_ip.clone();
-                btn_small("top-lan-ip", SharedString::from(lan_ip), p)
+                btn_small_icon("top-lan-ip", "copy", SharedString::from(lan_ip), p)
                     .font_family("JetBrains Mono")
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.copy_text(ip_copy.clone(), "LAN IP", cx);
                     }))
             })
             .child(
-                btn_small("top-hosts", "Hosts", p).on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.active_modal = Some(ActiveModal::Hosts);
-                    this.load_hosts_async();
-                    cx.notify();
-                })),
+                btn_small_icon("top-hosts", "file-text", "Hosts", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        this.active_modal = Some(ActiveModal::Hosts);
+                        this.load_hosts_async();
+                        cx.notify();
+                    },
+                )),
             )
             .child(
-                btn_small("top-term", ">_ Term", p).on_click(cx.listener(|this, _ev, _w, cx| {
-                    let prof = this.core.active_profile();
-                    if let Err(e) = services::open_terminal_with_env(&prof, None) {
-                        this.push_toast(ToastKind::Error, e, cx);
-                    }
-                })),
+                btn_small_icon("top-term", "terminal", "Terminal", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        let prof = this.core.active_profile();
+                        if let Err(e) = services::open_terminal_with_env(&prof, None) {
+                            this.push_toast(ToastKind::Error, e, cx);
+                        }
+                    },
+                )),
             )
             .child(
-                btn_small("top-www", "WWW", p).on_click(cx.listener(|this, _ev, _w, cx| {
-                    let prof = this.core.active_profile();
-                    if let Err(e) = open_in_explorer(&prof.document_root) {
-                        this.push_toast(ToastKind::Error, e, cx);
-                    }
-                })),
+                btn_small_icon("top-www", "folder-open", "WWW", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        let prof = this.core.active_profile();
+                        if let Err(e) = open_in_explorer(&prof.document_root) {
+                            this.push_toast(ToastKind::Error, e, cx);
+                        }
+                    },
+                )),
             );
 
         div()
@@ -1926,7 +1933,7 @@ impl NeoApp {
                                 cx.notify();
                             }))
                             .child(SharedString::from(profile.name.clone()))
-                            .child(div().text_color(p.muted).text_size(px(10.)).child("▾")),
+                            .child(icon("chevron-down", 13., p.muted)),
                     )
                     .child(
                         // PHP quick switcher trigger
@@ -1956,7 +1963,7 @@ impl NeoApp {
                             }))
                             .child(brand_icon("php", None, 20., p))
                             .child(SharedString::from(php_label))
-                            .child(div().text_color(p.muted).text_size(px(10.)).child("▾")),
+                            .child(icon("chevron-down", 13., p.muted)),
                     )
                     .when_some(self.busy_label.clone(), |el, msg| {
                         el.child(
@@ -2167,11 +2174,11 @@ impl NeoApp {
                                         cx.notify();
                                     }),
                                 )
-                                .child(SharedString::from(if active {
-                                    format!("✓  {label}")
-                                } else {
-                                    label
-                                }))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.))
+                                .when(active, |el| el.child(icon("check", 13., p.accent)))
+                                .child(SharedString::from(label))
                         })),
                 ),
         )
@@ -2207,14 +2214,14 @@ impl NeoApp {
     fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let (x, y) = self.context_menu?;
         let p = self.palette();
-        let actions: &[(&str, &str)] = &[
-            ("localhost", "Open localhost"),
-            ("pma", "Open phpMyAdmin"),
-            ("refresh", "Refresh Workspace"),
-            ("sync", "Sync Sites, Hosts & HTTPS"),
-            ("hosts", "Edit Windows Hosts"),
-            ("term", "Open Terminal (Active PATH)"),
-            ("www", "Open WWW Folder"),
+        let actions: &[(&str, &str, &str)] = &[
+            ("localhost", "globe", "Open localhost"),
+            ("pma", "database", "Open phpMyAdmin"),
+            ("refresh", "refresh-cw", "Refresh Workspace"),
+            ("sync", "shield-check", "Sync Sites, Hosts & HTTPS"),
+            ("hosts", "file-text", "Edit Windows Hosts"),
+            ("term", "terminal", "Open Terminal (Active PATH)"),
+            ("www", "folder-open", "Open WWW Folder"),
         ];
 
         Some(
@@ -2234,7 +2241,7 @@ impl NeoApp {
                         .absolute()
                         .left(px(x.clamp(8.0, 960.0)))
                         .top(px(y.clamp(8.0, 520.0)))
-                        .w(px(220.))
+                        .w(px(236.))
                         .p(px(5.))
                         .rounded(px(10.))
                         .bg(p.card)
@@ -2243,7 +2250,7 @@ impl NeoApp {
                         .flex()
                         .flex_col()
                         .gap(px(2.))
-                        .children(actions.iter().map(|(id, label)| {
+                        .children(actions.iter().map(|(id, ico, label)| {
                             let act = (*id).to_string();
                             div()
                                 .id(SharedString::from(format!("ctx-{id}")))
@@ -2253,6 +2260,9 @@ impl NeoApp {
                                 .text_size(px(12.5))
                                 .text_color(p.text)
                                 .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap(px(9.))
                                 .hover(move |s| s.bg(p.hover))
                                 .on_mouse_down(
                                     MouseButton::Left,
@@ -2279,6 +2289,7 @@ impl NeoApp {
                                         cx.notify();
                                     }),
                                 )
+                                .child(icon(ico, 14., p.text_secondary))
                                 .child(*label)
                         })),
                 ),
@@ -2294,40 +2305,41 @@ impl NeoApp {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .w(px(360.))
+            .w(px(400.))
             .children(self.toasts.iter().map(|t| {
-                let (border, fg, icon) = match t.kind {
-                    ToastKind::Success => (p.success, p.success, "✓"),
-                    ToastKind::Error => (p.danger, p.danger, "!"),
-                    ToastKind::Info => (p.accent, p.accent, "i"),
+                let (border, fg, ico) = match t.kind {
+                    ToastKind::Success => (p.success, p.success, "circle-check"),
+                    ToastKind::Error => (p.danger, p.danger, "triangle-alert"),
+                    ToastKind::Info => (p.accent, p.accent, "info"),
                 };
                 let tid = t.id;
                 div()
+                    .w_full()
                     .px(px(13.))
                     .py(px(10.))
                     .rounded(px(10.))
                     .bg(p.card)
                     .border_1()
                     .border_color(border)
+                    .overflow_hidden()
                     .flex()
                     .items_start()
                     .justify_between()
                     .gap(px(10.))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w(px(0.))
                             .flex()
                             .items_start()
-                            .gap(px(8.))
+                            .gap(px(9.))
+                            .child(div().pt(px(1.5)).flex_shrink_0().child(icon(ico, 15., fg)))
                             .child(
                                 div()
-                                    .text_color(fg)
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_size(px(12.5))
-                                    .child(icon),
-                            )
-                            .child(
-                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
                                     .text_size(px(12.))
+                                    .line_height(px(17.))
                                     .text_color(p.text)
                                     .child(SharedString::from(t.message.clone())),
                             ),
@@ -2335,15 +2347,16 @@ impl NeoApp {
                     .child(
                         div()
                             .id(SharedString::from(format!("toast-x-{tid}")))
-                            .text_size(px(12.))
-                            .text_color(p.muted)
+                            .p(px(3.))
+                            .rounded(px(5.))
+                            .flex_shrink_0()
                             .cursor_pointer()
-                            .hover(move |s| s.text_color(p.text))
+                            .hover(move |s| s.bg(p.hover))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.toasts.retain(|x| x.id != tid);
                                 cx.notify();
                             }))
-                            .child("✕"),
+                            .child(icon("x", 13., p.muted)),
                     )
             }))
     }

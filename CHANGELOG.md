@@ -2,6 +2,14 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.1] - 2026-12-20
+- **Cohesive Lucide Icon System**: Replaced all UI symbols across navigation, top bar, buttons, modals, context menu, and all 8 pages with 53 crisp vector **Lucide** icons rendered natively at exact device pixels via GPUI.
+- **Razor-Sharp Brand Logos & Aligned Service Cards**: Normalized all 15 official full-color brand SVGs to native 2× Retina textures (`72×72` with `ObjectFit::Contain`), cutting GPU atlas memory dramatically and aligning every Dashboard service card icon cleanly at the top row.
+- **Readable Hover States Everywhere**: Fixed GPUI button hover contrast across all 6 dark/light themes (`localhost`, `Kill`, `Delete`, `Start All`, `Updates`, and soft accent/danger pills) so text and icons always remain 100% legible on hover.
+- **Sticky Modal Footers**: All 12 modals (including **Add Runtime / Module**, **First-Run Setup Wizard**, **Hosts**, **VHost**, **New Site**, **Updates**, and **Tunnel**) now pin their action buttons & install progress bar at the bottom while the body scrolls cleanly above.
+- **Fixed phpMyAdmin on PHP 8.4+**: Automatically deploys `.user.ini`, Apache `<IfModule php_module>` directives, Nginx `fastcgi_param PHP_VALUE` (`display_errors=0`, `error_reporting=6143`), deduplicated PHP extensions, and automatic `php.ini` creation for every installed PHP runtime so `https://localhost/phpmyadmin/` loads cleanly out of the box.
+- **Monitoring Polish & Smart Port Ownership**: Aligned Per-Service and TCP Port Conflict tables, sorted real conflicts to the top, labeled legitimate active NeoLocalServer services (`Active: mysql`, etc.) separately from real conflicts (`Conflict: apache`), marked Windows OS processes (`System`, `svchost.exe`) as `Protected`, prevented external `nginx.exe` on port 80 from falsely flagging Apache as running, wrapped long toast messages inside a bounded 400px card, and renamed the topbar shortcut to full **`Terminal`**.
+
 ## [2.0.0] - 2026-12-20
 - **100% Pure Rust + GPUI Rewrite (Zero WebView2 / Zero Node.js)**: Rebuilt the entire desktop interface from scratch on Zed's hardware-accelerated **GPUI (`gpui 0.2.2`)** DirectX/Vulkan engine — eliminating Edge WebView2 child processes for ultra-low single-process memory footprint, instant cold startup, and silky 120fps studio responsiveness.
 - **Native Full-Color Official Brand SVGs**: All 14 authentic original brand logos (Apache, Nginx, PHP, MariaDB, MySQL, PostgreSQL, MongoDB, Redis, Memcached, Mailpit, phpMyAdmin, Node.js, Python, Cloudflare) plus the machined Server Prism logo render directly on GPU via `resvg` with crisp light/dark tile backing across all 6 themes.

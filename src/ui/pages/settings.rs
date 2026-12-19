@@ -3,7 +3,8 @@ use crate::core::{open_url, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
 use crate::ui::theme::THEMES;
 use crate::ui::widgets::{
-    brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill, toggle_switch,
+    brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
+    icon_btn, pill, toggle_switch,
 };
 use gpui::{div, prelude::*, px, rgba, Context, FontWeight, SharedString};
 
@@ -55,9 +56,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .bg(if active { p.accent } else { p.card })
                             .border_1()
                             .border_color(if active { p.accent } else { p.border })
-                            .text_color(if active { p.accent_text } else { p.text_secondary })
+                            .text_color(if active { p.accent_text } else { p.text })
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .hover(move |s| if active { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 this.settings_tab = tv;
                                 if tv == SettingsTab::SslHosts {
@@ -79,6 +81,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .gap(px(12.))
                     .py(px(8.))
                     .border_b_1()
                     .border_color(p.border)
@@ -86,6 +89,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_w(px(0.))
                             .child(
                                 div()
                                     .text_size(px(13.))
@@ -129,14 +134,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .child(div().text_size(px(11.5)).text_color(p.muted).child("Environment Root"))
                                     .child(app.set_root_input.clone()),
                             )
-                            .child(btn_surface("set-br-root", "Browse", p).on_click(cx.listener(
-                                |this, _ev, _w, cx| {
+                            .child(btn_surface_icon("set-br-root", "folder-open", "Browse", p).on_click(
+                                cx.listener(|this, _ev, _w, cx| {
                                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                                         let s = d.to_string_lossy().into_owned();
                                         this.set_root_input.update(cx, |i, cx| i.set_value(s, cx));
                                     }
-                                },
-                            ))),
+                                }),
+                            )),
                     )
                     .child(
                         div()
@@ -152,14 +157,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .child(div().text_size(px(11.5)).text_color(p.muted).child("Document Root (www/)"))
                                     .child(app.set_www_input.clone()),
                             )
-                            .child(btn_surface("set-br-www", "Browse", p).on_click(cx.listener(
-                                |this, _ev, _w, cx| {
+                            .child(btn_surface_icon("set-br-www", "folder-open", "Browse", p).on_click(
+                                cx.listener(|this, _ev, _w, cx| {
                                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                                         let s = d.to_string_lossy().into_owned();
                                         this.set_www_input.update(cx, |i, cx| i.set_value(s, cx));
                                     }
-                                },
-                            ))),
+                                }),
+                            )),
                     )
                     .child(
                         div()
@@ -175,14 +180,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .child(div().text_size(px(11.5)).text_color(p.muted).child("Database Data Dir (data/)"))
                                     .child(app.set_data_input.clone()),
                             )
-                            .child(btn_surface("set-br-data", "Browse", p).on_click(cx.listener(
-                                |this, _ev, _w, cx| {
+                            .child(btn_surface_icon("set-br-data", "folder-open", "Browse", p).on_click(
+                                cx.listener(|this, _ev, _w, cx| {
                                     if let Some(d) = rfd::FileDialog::new().pick_folder() {
                                         let s = d.to_string_lossy().into_owned();
                                         this.set_data_input.update(cx, |i, cx| i.set_value(s, cx));
                                     }
-                                },
-                            ))),
+                                }),
+                            )),
                     )
                     .child(
                         div()
@@ -263,7 +268,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .justify_between()
                             .pt(px(6.))
                             .child(
-                                btn_surface("set-regen-idx", "✦ Regenerate www/index.php", p)
+                                btn_surface_icon("set-regen-idx", "sparkles", "Regenerate www/index.php", p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
                                         let prof = this.core.active_profile();
                                         match config::write_default_index_php(&prof, true) {
@@ -277,8 +282,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     })),
                             )
                             .child(
-                                btn_primary("set-save-gen", "Save General Settings", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
+                                btn_primary_icon("set-save-gen", "save", "Save General Settings", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
                                         let mut c = this.core.get_config();
                                         let pr = c.active_profile_mut();
                                         pr.root_dir = this.set_root_input.read(cx).value().trim().to_string();
@@ -293,8 +298,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             }
                                             Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                         }
-                                    }),
-                                ),
+                                    })),
                             ),
                     ),
             );
@@ -312,6 +316,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .p(px(14.))
                         .cursor_pointer()
                         .border_color(if active { p.accent } else { p.border })
+                        .hover(move |s| s.border_color(p.border_strong))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             if let Ok(_) = this.core.set_theme(&tid) {
                                 this.refresh_all(cx);
@@ -321,7 +326,6 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .flex_col()
                         .gap(px(10.))
                         .child(
-                            // Visual Theme Preview Swatch
                             div()
                                 .h(px(62.))
                                 .w_full()
@@ -422,19 +426,22 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(10.))
-                                .child(btn_small(SharedString::from(format!("sp-dec-{sid}")), "-", p).on_click(
-                                    cx.listener(move |this, _ev, _w, cx| {
-                                        let mut c = this.core.get_config();
-                                        if let Some(e) = c.active_profile_mut().services.get_mut(&sid_dec) {
-                                            if e.port > 1 {
-                                                e.port -= 1;
+                                .gap(px(8.))
+                                .child(
+                                    icon_btn(SharedString::from(format!("sp-dec-{sid}")), "minus", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut c = this.core.get_config();
+                                            if let Some(e) =
+                                                c.active_profile_mut().services.get_mut(&sid_dec)
+                                            {
+                                                if e.port > 1 {
+                                                    e.port -= 1;
+                                                }
                                             }
-                                        }
-                                        let _ = this.core.save_config(c);
-                                        this.refresh_all(cx);
-                                    }),
-                                ))
+                                            let _ = this.core.save_config(c);
+                                            this.refresh_all(cx);
+                                        })),
+                                )
                                 .child(
                                     div()
                                         .font_family("JetBrains Mono")
@@ -443,18 +450,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         .w(px(58.))
                                         .child(SharedString::from(format!(":{}", scfg.port))),
                                 )
-                                .child(btn_small(SharedString::from(format!("sp-inc-{sid}")), "+", p).on_click(
-                                    cx.listener(move |this, _ev, _w, cx| {
-                                        let mut c = this.core.get_config();
-                                        if let Some(e) = c.active_profile_mut().services.get_mut(&sid_inc) {
-                                            if e.port < 65534 {
-                                                e.port += 1;
+                                .child(
+                                    icon_btn(SharedString::from(format!("sp-inc-{sid}")), "plus", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut c = this.core.get_config();
+                                            if let Some(e) =
+                                                c.active_profile_mut().services.get_mut(&sid_inc)
+                                            {
+                                                if e.port < 65534 {
+                                                    e.port += 1;
+                                                }
                                             }
-                                        }
-                                        let _ = this.core.save_config(c);
-                                        this.refresh_all(cx);
-                                    }),
-                                ))
+                                            let _ = this.core.save_config(c);
+                                            this.refresh_all(cx);
+                                        })),
+                                )
                                 .child(
                                     toggle_switch(SharedString::from(format!("sp-en-{sid}")), scfg.enabled, p)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -513,7 +523,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ),
                             )
                             .child(if app.ssl_status.ca_trusted {
-                                pill("✓ Trusted in Windows Root Store", p.success_soft, p.success, p.success)
+                                pill("Trusted in Windows Root Store", p.success_soft, p.success, p.success)
                             } else {
                                 pill("Not Trusted Yet", p.warning_soft, p.warning, p.warning)
                             }),
@@ -524,26 +534,34 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex_wrap()
                             .gap(px(8.))
                             .child(
-                                btn_primary("set-ssl-trust", "Trust Root CA & Reload Web", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
-                                        this.trust_root_ca_async(cx);
-                                    }),
-                                ),
+                                btn_primary_icon(
+                                    "set-ssl-trust",
+                                    "shield-check",
+                                    "Trust Root CA & Reload Web",
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.trust_root_ca_async(cx);
+                                })),
                             )
                             .child(
-                                btn_surface("set-ssl-sync", "↻ Sync Hosts, VHosts & SAN Cert", p)
+                                btn_surface_icon(
+                                    "set-ssl-sync",
+                                    "refresh-cw",
+                                    "Sync Hosts, VHosts & SAN Cert",
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.sync_sites_ssl_hosts_async(cx);
+                                })),
+                            )
+                            .child(
+                                btn_surface_icon("set-hosts-edit", "file-text", "Open Hosts Editor", p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
-                                        this.sync_sites_ssl_hosts_async(cx);
-                                    })),
-                            )
-                            .child(
-                                btn_surface("set-hosts-edit", "✎ Open Hosts Editor", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
                                         this.active_modal = Some(ActiveModal::Hosts);
                                         this.load_hosts_async();
                                         cx.notify();
-                                    }),
-                                ),
+                                    })),
                             ),
                     ),
             );
@@ -572,8 +590,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .flex()
                                     .gap(px(8.))
                                     .child(
-                                        btn_surface("set-ap-reset", "Reset Auto VHosts", p).on_click(
-                                            cx.listener(|this, _ev, _w, cx| {
+                                        btn_surface_icon("set-ap-reset", "rotate-ccw", "Reset Auto VHosts", p)
+                                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                                 let pr = this.core.active_profile();
                                                 match sites::reset_all_auto_vhosts(&pr) {
                                                     Ok(n) => this.push_toast(
@@ -583,18 +601,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                                     ),
                                                     Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                                 }
-                                            }),
-                                        ),
+                                            })),
                                     )
                                     .child(
-                                        btn_primary("set-ap-open", "Open VHost Editor", p).on_click(
-                                            cx.listener(|this, _ev, _w, cx| {
-                                                this.active_modal =
-                                                    Some(ActiveModal::Vhost);
+                                        btn_primary_icon("set-ap-open", "file-code", "Open VHost Editor", p)
+                                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                                this.active_modal = Some(ActiveModal::Vhost);
                                                 this.load_apache_files_async(None);
                                                 cx.notify();
-                                            }),
-                                        ),
+                                            })),
                                     ),
                             ),
                     )
@@ -627,10 +642,17 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     }))
                                     .child(
                                         div()
-                                            .font_family("JetBrains Mono")
-                                            .text_size(px(12.))
-                                            .text_color(p.text)
-                                            .child(SharedString::from(f.name.clone())),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.))
+                                            .child(icon("file-code", 14., p.accent))
+                                            .child(
+                                                div()
+                                                    .font_family("JetBrains Mono")
+                                                    .text_size(px(12.))
+                                                    .text_color(p.text)
+                                                    .child(SharedString::from(f.name.clone())),
+                                            ),
                                     )
                                     .child(pill(
                                         if f.is_auto { "Auto" } else { "Custom" },
@@ -656,12 +678,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .child("Workspace Profiles"),
                     )
                     .child(
-                        btn_primary("set-new-prof", "+ New Profile", p).on_click(cx.listener(
-                            |this, _ev, _w, cx| {
+                        btn_primary_icon("set-new-prof", "plus", "New Profile", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::NewProfile);
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             );
             for pr in &cfg.profiles {
@@ -705,8 +727,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .gap(px(6.))
                                 .when(!active, |el| {
                                     el.child(
-                                        btn_small(
+                                        btn_small_icon(
                                             SharedString::from(format!("pr-sw-{}", pr.id)),
+                                            "arrow-left-right",
                                             "Switch",
                                             p,
                                         )
@@ -721,8 +744,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 })
                                 .when(cfg.profiles.len() > 1, |el| {
                                     el.child(
-                                        btn_danger(
+                                        btn_danger_icon(
                                             SharedString::from(format!("pr-del-{}", pr.id)),
+                                            "trash-2",
                                             "Delete",
                                             p,
                                         )
@@ -795,17 +819,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ),
                             )
                             .child(
-                                btn_primary("about-check-upd", "↻ Check for Updates", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
-                                        this.active_modal = Some(ActiveModal::Updates);
-                                        this.check_updates_async(true);
-                                        cx.notify();
-                                    }),
-                                ),
+                                btn_primary_icon(
+                                    "about-check-upd",
+                                    "refresh-cw",
+                                    "Check for Updates",
+                                    p,
+                                )
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.active_modal = Some(ActiveModal::Updates);
+                                    this.check_updates_async(true);
+                                    cx.notify();
+                                })),
                             ),
                     )
                     .child(
-                        // Credit line linked to reza-nemati.ir
                         div()
                             .px(px(14.))
                             .py(px(10.))
@@ -824,22 +851,28 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .child(
                                         div()
                                             .id("about-author-link")
+                                            .px(px(6.))
+                                            .py(px(2.))
+                                            .rounded(px(5.))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(5.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(p.accent)
                                             .cursor_pointer()
-                                            .hover(move |s| s.text_color(p.accent_hover))
+                                            .hover(move |s| s.bg(p.accent_soft))
                                             .on_click(cx.listener(|_this, _ev, _w, _cx| {
                                                 open_url("https://reza-nemati.ir");
                                             }))
-                                            .child("Reza Nemati (reza-nemati.ir) →"),
+                                            .child("Reza Nemati (reza-nemati.ir)")
+                                            .child(icon("external-link", 12., p.accent)),
                                     ),
                             )
                             .child(
-                                btn_small("about-gh-link", "GitHub Repo →", p).on_click(
-                                    cx.listener(|_this, _ev, _w, _cx| {
+                                btn_small_icon("about-gh-link", "external-link", "GitHub Repo", p)
+                                    .on_click(cx.listener(|_this, _ev, _w, _cx| {
                                         open_url("https://github.com/mr-shady/NeoLocalServer");
-                                    }),
-                                ),
+                                    })),
                             ),
                     )
                     .child(

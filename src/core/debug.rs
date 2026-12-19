@@ -449,12 +449,12 @@ pub fn toggle_php_extension(php_dir: &Path, ext_name: &str, enabled: bool) -> Re
                     .trim_end_matches(".dll")
                     .to_string();
                 if norm == target {
-                    found = true;
-                    if enabled {
+                    if enabled && !found {
                         out.push(format!("extension={}", v.trim()));
                     } else {
                         out.push(format!(";extension={}", v.trim()));
                     }
+                    found = true;
                     continue;
                 }
             }

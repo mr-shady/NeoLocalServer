@@ -1,9 +1,21 @@
 use crate::core::monitor;
 use crate::ui::app::{NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_danger, btn_surface, card, pill, progress_bar, sparkline_canvas,
+    brand_icon, btn_danger_icon, btn_surface_icon, card, icon, pill, progress_bar,
+    sparkline_canvas,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+
+fn is_protected_system_proc(pid: u32, name: &str) -> bool {
+    if pid <= 4 {
+        return true;
+    }
+    let low = name.to_ascii_lowercase();
+    matches!(
+        low.as_str(),
+        "system" | "svchost.exe" | "lsass.exe" | "services.exe" | "wininit.exe" | "csrss.exe" | "smss.exe"
+    )
+}
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
@@ -44,16 +56,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .text_size(px(12.))
                             .text_color(p.muted)
-                            .child("Live 1.5s GPU-rendered telemetry, per-service resources, and TCP port inspector."),
+                            .child("Live 1.5s GPU telemetry, per-service resources, and TCP port conflict inspector."),
                     ),
             )
             .child(
-                btn_surface("mon-refresh-ports", "↻ Refresh Ports", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
+                btn_surface_icon("mon-refresh-ports", "refresh-cw", "Refresh Ports", p).on_click(
+                    cx.listener(|this, _ev, _w, cx| {
                         this.load_ports_async();
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             ),
     );
 
@@ -74,7 +86,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .justify_between()
-                            .child(div().text_size(px(12.)).text_color(p.muted).child("CPU Usage"))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .child(icon("cpu", 14.5, p.accent))
+                                    .child(div().text_size(px(12.)).text_color(p.muted).child("CPU Usage")),
+                            )
                             .child(
                                 div()
                                     .font_family("JetBrains Mono")
@@ -105,11 +124,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(12.))
-                                    .text_color(p.muted)
-                                    .child(SharedString::from(format!(
-                                        "Memory ({ram_used:.1} / {ram_total:.1} GB)"
-                                    ))),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .child(icon("memory-stick", 14.5, p.success))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .text_color(p.muted)
+                                            .child(SharedString::from(format!(
+                                                "Memory ({ram_used:.1} / {ram_total:.1} GB)"
+                                            ))),
+                                    ),
                             )
                             .child(
                                 div()
@@ -129,7 +155,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             )
             .child(
                 card(p)
-                    .w(px(280.))
+                    .w(px(285.))
+                    .flex_shrink_0()
                     .p(px(16.))
                     .flex()
                     .flex_col()
@@ -139,7 +166,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(5.))
+                            .gap(px(6.))
                             .child(
                                 div()
                                     .flex()
@@ -147,14 +174,23 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(12.))
-                                            .text_color(p.muted)
-                                            .child(SharedString::from(format!("Disk ({disk_label})"))),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(icon("hard-drive", 13.5, p.warning))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.))
+                                                    .text_color(p.muted)
+                                                    .child(SharedString::from(format!(
+                                                        "Disk ({disk_label})"
+                                                    ))),
+                                            ),
                                     )
                                     .child(
                                         div()
                                             .font_family("JetBrains Mono")
-                                            .text_size(px(12.))
+                                            .text_size(px(11.5))
                                             .text_color(p.text)
                                             .child(SharedString::from(format!(
                                                 "{disk_used:.0} / {disk_total:.0} GB"
@@ -216,7 +252,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             ),
     );
 
-    // Per-Service Resource Table
+    // Per-Service Resource Table (consistent gap(14) & clean column widths!)
     let mut svc_table = card(p).overflow_hidden().flex().flex_col().child(
         div()
             .px(px(16.))
@@ -226,15 +262,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .border_color(p.border)
             .flex()
             .items_center()
+            .gap(px(14.))
             .text_size(px(11.))
             .font_weight(FontWeight::BOLD)
             .text_color(p.muted)
-            .child(div().flex_1().child("SERVICE"))
-            .child(div().w(px(90.)).child("PID"))
-            .child(div().w(px(90.)).child("PORT"))
-            .child(div().w(px(100.)).child("CPU"))
-            .child(div().w(px(110.)).child("MEMORY"))
-            .child(div().w(px(100.)).child("UPTIME")),
+            .child(div().flex_1().min_w(px(180.)).child("SERVICE"))
+            .child(div().w(px(80.)).flex_shrink_0().child("PID"))
+            .child(div().w(px(80.)).flex_shrink_0().child("PORT"))
+            .child(div().w(px(84.)).flex_shrink_0().child("CPU"))
+            .child(div().w(px(96.)).flex_shrink_0().child("MEMORY"))
+            .child(div().w(px(100.)).flex_shrink_0().child("UPTIME")),
     );
 
     for svc in &app.services {
@@ -260,18 +297,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         svc_table = svc_table.child(
             div()
                 .px(px(16.))
-                .py(px(9.))
+                .py(px(9.5))
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
                 .items_center()
+                .gap(px(14.))
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(180.))
                         .flex()
                         .items_center()
                         .gap(px(9.))
-                        .child(brand_icon(&svc.id, svc.engine.as_deref(), 24., p))
+                        .child(brand_icon(&svc.id, svc.engine.as_deref(), 26., p))
                         .child(
                             div()
                                 .text_size(px(12.5))
@@ -285,7 +324,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 )
                 .child(
                     div()
-                        .w(px(90.))
+                        .w(px(80.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.muted)
@@ -293,7 +333,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 )
                 .child(
                     div()
-                        .w(px(90.))
+                        .w(px(80.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.text_secondary)
@@ -301,7 +342,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 )
                 .child(
                     div()
-                        .w(px(100.))
+                        .w(px(84.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.text)
@@ -309,7 +351,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 )
                 .child(
                     div()
-                        .w(px(110.))
+                        .w(px(96.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.text)
@@ -318,6 +361,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .child(
                     div()
                         .w(px(100.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.muted)
@@ -327,7 +371,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
     root = root.child(svc_table);
 
-    // TCP Port Conflict Inspector
+    // TCP Port Conflict Inspector: conflicts sorted FIRST, crisp spacing, shrink-to-fit badges, Protected OS indicator!
+    let mut sorted_ports = app.active_ports.clone();
+    sorted_ports.sort_by(|a, b| {
+        b.conflict_service
+            .is_some()
+            .cmp(&a.conflict_service.is_some())
+            .then_with(|| b.owner_service.is_some().cmp(&a.owner_service.is_some()))
+            .then_with(|| a.port.cmp(&b.port))
+    });
+
     let mut ports_card = card(p).overflow_hidden().flex().flex_col().child(
         div()
             .px(px(16.))
@@ -337,29 +390,40 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .border_color(p.border)
             .flex()
             .items_center()
+            .gap(px(14.))
             .text_size(px(11.))
             .font_weight(FontWeight::BOLD)
             .text_color(p.muted)
-            .child(div().w(px(85.)).child("PORT"))
-            .child(div().flex_1().child("PROCESS"))
-            .child(div().w(px(90.)).child("PID"))
-            .child(div().w(px(150.)).child("CONFLICT"))
-            .child(div().w(px(90.)).child("ACTION")),
+            .child(div().w(px(80.)).flex_shrink_0().child("PORT"))
+            .child(div().flex_1().min_w(px(160.)).child("PROCESS"))
+            .child(div().w(px(84.)).flex_shrink_0().child("PID"))
+            .child(div().w(px(176.)).flex_shrink_0().child("STATUS / CONFLICT"))
+            .child(
+                div()
+                    .w(px(106.))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child("ACTION"),
+            ),
     );
 
-    for ap in app.active_ports.iter().take(40) {
+    for ap in sorted_ports.iter().take(40) {
         let pid = ap.pid;
+        let protected = is_protected_system_proc(pid, &ap.process_name);
         ports_card = ports_card.child(
             div()
                 .px(px(16.))
-                .py(px(8.))
+                .py(px(8.5))
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
                 .items_center()
+                .gap(px(14.))
                 .child(
                     div()
-                        .w(px(85.))
+                        .w(px(80.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -369,34 +433,74 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .child(
                     div()
                         .flex_1()
+                        .min_w(px(160.))
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.text)
+                        .overflow_hidden()
+                        .whitespace_nowrap()
                         .child(SharedString::from(ap.process_name.clone())),
                 )
                 .child(
                     div()
-                        .w(px(90.))
+                        .w(px(84.))
+                        .flex_shrink_0()
                         .font_family("JetBrains Mono")
                         .text_size(px(12.))
                         .text_color(p.muted)
                         .child(SharedString::from(pid.to_string())),
                 )
-                .child(div().w(px(150.)).child(if let Some(ref c) = ap.conflict_service {
-                    pill(
-                        SharedString::from(format!("Conflict: {c}")),
-                        p.danger_soft,
-                        p.danger,
-                        p.danger,
-                    )
-                } else {
-                    pill("OK", p.elevated, p.muted, p.border)
-                }))
                 .child(
-                    div().w(px(90.)).child(
-                        btn_danger(SharedString::from(format!("kill-pid-{pid}-{}", ap.port)), "Kill", p)
-                            .py(px(3.5))
-                            .px(px(8.))
+                    // Flex container keeps badge shrink-to-fit instead of stretching into Action column!
+                    div()
+                        .w(px(176.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .child(if let Some(ref c) = ap.conflict_service {
+                            pill(
+                                SharedString::from(format!("Conflict: {c}")),
+                                p.danger_soft,
+                                p.danger,
+                                p.danger,
+                            )
+                        } else if let Some(ref o) = ap.owner_service {
+                            pill(
+                                SharedString::from(format!("Active: {o}")),
+                                p.success_soft,
+                                p.success,
+                                p.success,
+                            )
+                        } else {
+                            pill("OK", p.elevated, p.muted, p.border)
+                        }),
+                )
+                .child(
+                    div()
+                        .w(px(106.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .child(if protected {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(icon("shield-check", 12.5, p.muted))
+                                .child("Protected")
+                                .into_any_element()
+                        } else {
+                            btn_danger_icon(
+                                SharedString::from(format!("kill-pid-{pid}-{}", ap.port)),
+                                "x",
+                                "Kill",
+                                p,
+                            )
+                            .py(px(4.))
+                            .px(px(9.))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
                                 match monitor::kill_pid_safely(pid) {
                                     Ok(msg) => {
@@ -405,8 +509,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     }
                                     Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                 }
-                            })),
-                    ),
+                            }))
+                            .into_any_element()
+                        }),
                 ),
         );
     }

@@ -1,6 +1,9 @@
 use crate::core::{database, open_url};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
-use crate::ui::widgets::{brand_icon, btn_danger, btn_primary, btn_small, btn_surface, card, pill};
+use crate::ui::widgets::{
+    brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
+    pill,
+};
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
@@ -14,7 +17,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
     let mut root = div().flex().flex_col().gap(px(16.));
 
-    // Header with Official MariaDB/MySQL Brand Icon + phpMyAdmin next to Refresh
+    // Header
     root = root.child(
         div()
             .flex()
@@ -26,7 +29,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(px(12.))
-                    .child(brand_icon("mysql", Some(engine), 40., p))
+                    .child(brand_icon("mysql", Some(engine), 42., p))
                     .child(
                         div()
                             .flex()
@@ -78,11 +81,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .gap(px(8.))
                     .when(!running, |el| {
                         el.child(
-                            btn_primary("db-start-mysql", "▶ Start Database", p).on_click(
-                                cx.listener(|this, _ev, _w, cx| {
+                            btn_primary_icon("db-start-mysql", "play", "Start Database", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
                                     this.toggle_service_async("mysql".into(), cx);
-                                }),
-                            ),
+                                })),
                         )
                     })
                     .child(
@@ -108,16 +110,17 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(p.text)
-                                    .child("Open phpMyAdmin →"),
-                            ),
+                                    .child("Open phpMyAdmin"),
+                            )
+                            .child(icon("external-link", 12.5, p.muted)),
                     )
                     .child(
-                        btn_surface("db-refresh", "↻ Refresh", p).on_click(cx.listener(
-                            |this, _ev, _w, cx| {
+                        btn_surface_icon("db-refresh", "refresh-cw", "Refresh", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.load_databases_async();
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     ),
             ),
     );
@@ -131,8 +134,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .gap(px(10.))
             .child(div().flex_1().child(app.new_db_input.clone()))
             .child(
-                btn_primary("db-create-btn", "+ Create Database", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
+                btn_primary_icon("db-create-btn", "plus", "Create Database", p).on_click(
+                    cx.listener(|this, _ev, _w, cx| {
                         let name = this.new_db_input.read(cx).value().trim().to_string();
                         if name.is_empty() {
                             return;
@@ -146,12 +149,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             }
                             Err(e) => this.push_toast(ToastKind::Error, e, cx),
                         }
-                    },
-                )),
+                    }),
+                ),
             ),
     );
 
-    // Database List (Live or Offline directories)
+    // Database List
     if let Some(ref ov) = app.db_overview {
         let dbs = if ov.running {
             &ov.live_databases
@@ -218,11 +221,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .hover(move |s| s.bg(p.elevated))
                         .child(
                             div()
-                                .font_family("JetBrains Mono")
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
-                                .child(SharedString::from(db.clone())),
+                                .flex()
+                                .items_center()
+                                .gap(px(9.))
+                                .child(icon("database", 14.5, p.accent))
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(13.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(db.clone())),
+                                ),
                         )
                         .child(
                             div()
@@ -230,9 +240,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .items_center()
                                 .gap(px(6.))
                                 .child(
-                                    btn_small(
+                                    btn_small_icon(
                                         SharedString::from(format!("db-pma-{db}")),
-                                        "phpMyAdmin →",
+                                        "external-link",
+                                        "phpMyAdmin",
                                         p,
                                     )
                                     .on_click(cx.listener(move |this, _ev, _w, _cx| {
@@ -240,8 +251,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     })),
                                 )
                                 .child(
-                                    btn_small(
+                                    btn_small_icon(
                                         SharedString::from(format!("db-sql-{db}")),
+                                        "terminal",
                                         "SQL Client",
                                         p,
                                     )
@@ -254,8 +266,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     })),
                                 )
                                 .child(
-                                    btn_small(
+                                    btn_small_icon(
                                         SharedString::from(format!("db-bak-{db}")),
+                                        "download",
                                         "Snapshot .sql",
                                         p,
                                     )
@@ -274,20 +287,40 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         }
                                     })),
                                 )
-                                .child(
-                                    btn_danger(
-                                        SharedString::from(format!("db-del-{db}")),
-                                        "Delete",
-                                        p,
-                                    )
-                                    .py(px(4.5))
-                                    .px(px(8.5))
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        this.active_modal =
-                                            Some(ActiveModal::ConfirmDeleteDb(db_del.clone()));
-                                        cx.notify();
-                                    })),
-                                ),
+                                .child({
+                                    let is_sys_db = matches!(
+                                        db.to_ascii_lowercase().as_str(),
+                                        "information_schema" | "mysql" | "performance_schema" | "sys"
+                                    );
+                                    if is_sys_db {
+                                        div()
+                                            .px(px(8.5))
+                                            .py(px(4.5))
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.5))
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .child(icon("shield-check", 12.5, p.muted))
+                                            .child("System DB")
+                                            .into_any_element()
+                                    } else {
+                                        btn_danger_icon(
+                                            SharedString::from(format!("db-del-{db}")),
+                                            "trash-2",
+                                            "Delete",
+                                            p,
+                                        )
+                                        .py(px(4.5))
+                                        .px(px(8.5))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.active_modal =
+                                                Some(ActiveModal::ConfirmDeleteDb(db_del.clone()));
+                                            cx.notify();
+                                        }))
+                                        .into_any_element()
+                                    }
+                                }),
                         ),
                 );
             }
@@ -355,8 +388,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             ),
                     )
                     .child(
-                        btn_small(
+                        btn_small_icon(
                             SharedString::from(format!("db-res-{}", b.file_name)),
+                            "rotate-ccw",
                             "Restore",
                             p,
                         )

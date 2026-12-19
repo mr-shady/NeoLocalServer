@@ -13,6 +13,8 @@ pub struct ActivePort {
     pub process_name: String,
     pub state: String,
     pub conflict_service: Option<String>,
+    #[serde(default)]
+    pub owner_service: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,16 +99,25 @@ pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> 
         true,
         sysinfo::ProcessRefreshKind::nothing(),
     );
-    let mut configured: HashMap<u16, String> = HashMap::new();
+    let mut configured: HashMap<u16, Vec<(String, String)>> = HashMap::new();
     for (svc_id, cfg) in &profile.services {
-        configured.insert(cfg.port, svc_id.clone());
+        configured
+            .entry(cfg.port)
+            .or_default()
+            .push((svc_id.clone(), svc_id.clone()));
         if let Some(sp) = cfg.ssl_port {
             if cfg.ssl_enabled {
-                configured.insert(sp, format!("{svc_id} (SSL)"));
+                configured
+                    .entry(sp)
+                    .or_default()
+                    .push((svc_id.clone(), format!("{svc_id} (SSL)")));
             }
         }
         if let Some(up) = cfg.ui_port {
-            configured.insert(up, format!("{svc_id} (UI)"));
+            configured
+                .entry(up)
+                .or_default()
+                .push((svc_id.clone(), format!("{svc_id} (UI)")));
         }
     }
 
@@ -120,6 +131,28 @@ pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> 
                     .process(Pid::from_u32(pid))
                     .map(|p| p.name().to_string_lossy().into_owned())
                     .unwrap_or_else(|| "Unknown".into());
+                let (owner_service, conflict_service) = if let Some(svcs) = configured.get(&port) {
+                    if let Some((_, label)) = svcs.iter().find(|(id, _)| {
+                        crate::services::external_process_matches_service(id, &pname)
+                    }) {
+                        (Some(label.clone()), None)
+                    } else {
+                        let label = svcs
+                            .iter()
+                            .find(|(id, _)| {
+                                profile
+                                    .services
+                                    .get(id)
+                                    .map(|c| c.enabled)
+                                    .unwrap_or(false)
+                            })
+                            .or_else(|| svcs.first())
+                            .map(|(_, l)| l.clone());
+                        (None, label)
+                    }
+                } else {
+                    (None, None)
+                };
                 result.push(ActivePort {
                     protocol: "TCP".into(),
                     local_address: addr,
@@ -127,7 +160,8 @@ pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> 
                     pid,
                     process_name: pname,
                     state,
-                    conflict_service: configured.get(&port).cloned(),
+                    conflict_service,
+                    owner_service,
                 });
             }
         }

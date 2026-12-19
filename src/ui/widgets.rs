@@ -1,13 +1,23 @@
 use crate::ui::assets::brand_asset_path;
 use crate::ui::theme::{site_avatar_colors, stack_badge_colors, Palette};
 use gpui::{
-    canvas, div, fill, img, prelude::*, px, rgba, Bounds, Div, FontWeight, Hsla, PathBuilder,
-    Point, SharedString, Stateful,
+    canvas, div, fill, img, prelude::*, px, rgba, svg, Bounds, Div, FontWeight, Hsla, ObjectFit,
+    PathBuilder, Point, SharedString, Stateful, Svg,
 };
 use qrcode::{Color as QrColor, QrCode};
 
-/// Renders an authentic, full-color official brand SVG via GPUI's native resvg pipeline
-/// inside a crisp rounded tile with theme-calibrated backing so every logo pops clearly.
+/// Crisp monochrome Lucide vector icon rendered at exact target device pixels via GPUI's native SVG pipeline.
+pub fn icon(name: &str, size_px: f32, color: Hsla) -> Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .w(px(size_px))
+        .h(px(size_px))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+/// Renders an authentic, full-color official brand SVG (normalized to 36x36 -> 72x72 2x HiDPI in GPUI)
+/// inside a crisp rounded tile with theme-calibrated backing so every brand logo is razor-sharp.
 pub fn brand_icon(id: &str, engine: Option<&str>, size_px: f32, p: Palette) -> Div {
     let path = brand_asset_path(id, engine);
     let is_mariadb = path == "brands/mariadb.svg";
@@ -17,7 +27,6 @@ pub fn brand_icon(id: &str, engine: Option<&str>, size_px: f32, p: Palette) -> D
     let tile_bg: Hsla = if is_logo {
         rgba(0x00000000).into()
     } else if is_mariadb {
-        // Official MariaDB mark has dark navy strokes — crisp light surface ensures legibility
         rgba(0xf8fafcff).into()
     } else if is_mailpit {
         rgba(0x0f172aff).into()
@@ -27,7 +36,8 @@ pub fn brand_icon(id: &str, engine: Option<&str>, size_px: f32, p: Palette) -> D
         rgba(0x0f172a09).into()
     };
 
-    let pad = if is_logo { 0.0 } else { (size_px * 0.14).clamp(3.0, 6.0) };
+    let pad = if is_logo { 0.0 } else { (size_px * 0.13).clamp(3.0, 5.5) };
+    let inner = (size_px - pad * 2.0).max(12.0);
 
     let mut tile = div()
         .w(px(size_px))
@@ -50,8 +60,9 @@ pub fn brand_icon(id: &str, engine: Option<&str>, size_px: f32, p: Palette) -> D
 
     tile.child(
         img(SharedString::from(path))
-            .w(px(size_px - pad * 2.0))
-            .h(px(size_px - pad * 2.0)),
+            .w(px(inner))
+            .h(px(inner))
+            .object_fit(ObjectFit::Contain),
     )
 }
 
@@ -63,7 +74,13 @@ pub fn card(p: Palette) -> Div {
         .rounded(px(12.))
 }
 
-pub fn btn_primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+/// Primary solid button with crisp Lucide icon: keeps high-contrast accent_text on both default & hover states.
+pub fn btn_primary_icon(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(13.))
@@ -77,12 +94,18 @@ pub fn btn_primary(id: impl Into<gpui::ElementId>, label: impl Into<SharedString
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(6.))
+        .gap(px(6.5))
+        .whitespace_nowrap()
         .hover(move |s| s.bg(p.accent_hover))
+        .child(icon(ico, 14., p.accent_text))
         .child(label.into())
 }
 
-pub fn btn_surface(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+pub fn btn_surface(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(11.))
@@ -99,32 +122,103 @@ pub fn btn_surface(id: impl Into<gpui::ElementId>, label: impl Into<SharedString
         .items_center()
         .justify_center()
         .gap(px(6.))
+        .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
         .child(label.into())
 }
 
-pub fn btn_danger(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+pub fn btn_surface_icon(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(11.))
         .py(px(6.5))
         .rounded(px(8.))
-        .bg(p.danger_soft)
+        .bg(p.elevated)
         .border_1()
-        .border_color(p.danger)
-        .text_color(p.danger)
+        .border_color(p.border)
+        .text_color(p.text)
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(5.))
-        .hover(move |s| s.bg(p.danger).text_color(rgba(0xffffffff)))
+        .gap(px(6.))
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .child(icon(ico, 13.5, p.text_secondary))
         .child(label.into())
 }
 
-pub fn btn_small(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, p: Palette) -> Stateful<Div> {
+/// Soft accent button: hover deepens the translucent accent tint (NEVER fills solid p.accent behind p.accent text!).
+pub fn btn_accent_soft(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(10.5))
+        .py(px(5.5))
+        .rounded(px(8.))
+        .bg(p.accent_soft)
+        .border_1()
+        .border_color(p.accent)
+        .text_color(p.accent)
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(6.))
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(p.accent_soft_hover))
+        .child(icon(ico, 13.5, p.accent))
+        .child(label.into())
+}
+
+/// Danger button with icon: hover deepens the translucent danger tint so danger text stays 100% legible in GPUI.
+pub fn btn_danger_icon(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(8.))
+        .bg(p.danger_soft)
+        .border_1()
+        .border_color(p.danger)
+        .text_color(p.danger)
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(5.))
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(p.danger_soft_hover))
+        .child(icon(ico, 13.5, p.danger))
+        .child(label.into())
+}
+
+pub fn btn_small_icon(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    label: impl Into<SharedString>,
+    p: Palette,
+) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(8.5))
@@ -133,16 +227,60 @@ pub fn btn_small(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>,
         .bg(p.elevated)
         .border_1()
         .border_color(p.border)
-        .text_color(p.text_secondary)
+        .text_color(p.text)
         .text_size(px(11.5))
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(4.))
-        .hover(move |s| s.bg(p.hover).text_color(p.text).border_color(p.border_strong))
+        .gap(px(5.))
+        .whitespace_nowrap()
+        .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .child(icon(ico, 13., p.text_secondary))
         .child(label.into())
+}
+
+pub fn icon_btn(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(27.))
+        .h(px(26.))
+        .rounded(px(6.5))
+        .bg(p.elevated)
+        .border_1()
+        .border_color(p.border)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .child(icon(ico, 13.5, p.text_secondary))
+}
+
+pub fn icon_btn_danger(
+    id: impl Into<gpui::ElementId>,
+    ico: &str,
+    p: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .w(px(27.))
+        .h(px(26.))
+        .rounded(px(6.5))
+        .bg(p.danger_soft)
+        .border_1()
+        .border_color(p.danger)
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .hover(move |s| s.bg(p.danger_soft_hover))
+        .child(icon(ico, 13.5, p.danger))
 }
 
 pub fn toggle_switch(id: impl Into<gpui::ElementId>, checked: bool, p: Palette) -> Stateful<Div> {
@@ -159,6 +297,7 @@ pub fn toggle_switch(id: impl Into<gpui::ElementId>, checked: bool, p: Palette) 
         .flex()
         .items_center()
         .justify_start()
+        .flex_shrink_0()
         .child(
             div()
                 .w(px(15.))
@@ -190,6 +329,7 @@ pub fn pill(label: impl Into<SharedString>, bg: Hsla, fg: Hsla, border: Hsla) ->
         .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
         .whitespace_nowrap()
+        .flex_shrink_0()
         .child(label.into())
 }
 
@@ -211,6 +351,7 @@ pub fn stack_badge(framework: &str, is_dark: bool) -> Div {
         .items_center()
         .gap(px(5.))
         .whitespace_nowrap()
+        .flex_shrink_0()
         .child(status_dot(c.dot, 5.5))
         .child(
             div()
@@ -262,7 +403,6 @@ pub fn progress_bar(percent: u8, color: Hsla, p: Palette) -> Div {
         )
 }
 
-/// Hardware-accelerated GPUI canvas Sparkline chart for Monitoring CPU/RAM telemetry.
 pub fn sparkline_canvas(
     samples: Vec<f32>,
     stroke_color: Hsla,
@@ -295,7 +435,6 @@ pub fn sparkline_canvas(
                 })
                 .collect();
 
-            // Soft area fill beneath line
             let mut area = PathBuilder::fill();
             area.move_to(Point::new(px(origin_x), px(origin_y + h)));
             for pt in &pts {
@@ -307,7 +446,6 @@ pub fn sparkline_canvas(
                 window.paint_path(path, fill_color);
             }
 
-            // Crisp vector stroke
             let mut line = PathBuilder::stroke(px(2.0));
             line.move_to(pts[0]);
             for pt in &pts[1..] {
@@ -322,7 +460,6 @@ pub fn sparkline_canvas(
     .h(px(height_px))
 }
 
-/// Hardware-accelerated pixel-exact scannable QR code rendered directly on GPU.
 pub fn qr_canvas(payload: String, size_px: f32) -> impl IntoElement {
     let matrix: Option<(usize, Vec<bool>)> = QrCode::new(payload.as_bytes()).ok().map(|code| {
         let w = code.width();

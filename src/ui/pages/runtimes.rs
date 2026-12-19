@@ -2,7 +2,8 @@ use crate::core::config::ServicePortConfig;
 use crate::core::{debug, open_in_explorer, open_url, runtime_installer};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_primary, btn_small, btn_surface, card, pill, toggle_switch,
+    brand_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon, icon_btn, pill,
+    toggle_switch,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 use std::path::Path;
@@ -61,15 +62,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .items_center()
                     .gap(px(8.))
                     .child(
-                        btn_surface("rt-wizard-btn", "✦ Setup Wizard", p).on_click(cx.listener(
-                            |this, _ev, _w, cx| {
+                        btn_surface_icon("rt-wizard-btn", "sparkles", "Setup Wizard", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::StackWizard);
                                 cx.notify();
-                            },
-                        )),
+                            }),
+                        ),
                     )
                     .child(
-                        btn_primary("rt-add-btn", "+ Add Runtime / Module", p).on_click(
+                        btn_primary_icon("rt-add-btn", "plus", "Add Runtime / Module", p).on_click(
                             cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::AddRuntime);
                                 cx.notify();
@@ -112,12 +113,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap(px(7.))
-                .hover(move |s| s.border_color(p.border_strong))
+                .hover(move |s| {
+                    if active {
+                        s.bg(p.accent_soft_hover)
+                    } else {
+                        s.bg(p.hover).border_color(p.border_strong)
+                    }
+                })
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                     this.runtime_category = cid_owned.clone();
                     cx.notify();
                 }))
-                .child(brand_icon(cid, None, 20., p))
+                .child(brand_icon(cid, None, 22., p))
                 .child(
                     div()
                         .text_size(px(12.))
@@ -140,7 +147,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
     root = root.child(tabs);
 
-    // Smart System Advisor for active category
+    // Smart System Advisor
     if let Some(guide) = app.recs.guidance.iter().find(|g| g.category == cat) {
         let url = guide.official_url.clone();
         root = root.child(
@@ -154,18 +161,23 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .gap(px(12.))
-                        .child(brand_icon(cat, None, 34., p))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(brand_icon(cat, None, 36., p))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(3.))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
+                                        .flex_wrap()
                                         .gap(px(8.))
                                         .child(
                                             div()
@@ -196,9 +208,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         ),
                 )
                 .child(
-                    btn_surface(
+                    btn_surface_icon(
                         "rt-official-link",
-                        SharedString::from(format!("Official: {} →", guide.official_label)),
+                        "external-link",
+                        SharedString::from(format!("Official: {}", guide.official_label)),
                         p,
                     )
                     .on_click(cx.listener(move |_this, _ev, _w, _cx| {
@@ -208,7 +221,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         );
     }
 
-    // Service Configuration Card for daemon categories (Apache, Nginx, MySQL/MariaDB, PostgreSQL, MongoDB, Redis, Memcached, Mailpit)
+    // Service Configuration Card for daemon categories
     let is_daemon = matches!(
         cat,
         "apache" | "nginx" | "mysql" | "postgresql" | "mongodb" | "redis" | "memcached" | "mailpit"
@@ -260,6 +273,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
+                        .flex_1()
+                        .min_w(px(0.))
                         .child(
                             div()
                                 .flex()
@@ -293,13 +308,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .flex()
                         .items_center()
                         .gap(px(12.))
+                        .flex_shrink_0()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(6.))
+                                .gap(px(5.))
                                 .child(div().text_size(px(12.)).text_color(p.muted).child("Port"))
-                                .child(btn_small("rt-port-dec", "-", p).on_click(cx.listener(
+                                .child(icon_btn("rt-port-dec", "minus", p).on_click(cx.listener(
                                     move |this, _ev, _w, cx| {
                                         let mut cfg = this.core.get_config();
                                         let entry = cfg
@@ -333,7 +349,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         .text_color(p.text)
                                         .child(SharedString::from(svc_cfg.port.to_string())),
                                 )
-                                .child(btn_small("rt-port-inc", "+", p).on_click(cx.listener(
+                                .child(icon_btn("rt-port-inc", "plus", p).on_click(cx.listener(
                                     move |this, _ev, _w, cx| {
                                         let mut cfg = this.core.get_config();
                                         let entry = cfg
@@ -360,12 +376,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(p.muted)
-                                        .child("Auto-Start"),
-                                )
+                                .child(div().text_size(px(12.)).text_color(p.muted).child("Auto-Start"))
                                 .child(
                                     toggle_switch("rt-svc-enable", svc_cfg.enabled, p).on_click(
                                         cx.listener(move |this, _ev, _w, cx| {
@@ -389,8 +400,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 ),
                         )
                         .child(
-                            btn_primary(
+                            btn_primary_icon(
                                 "rt-svc-run",
+                                if is_running { "square" } else { "play" },
                                 if is_running { "Stop" } else { "Start" },
                                 p,
                             )
@@ -434,7 +446,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     div()
                                         .text_size(px(12.))
                                         .text_color(p.muted)
-                                        .child("Auto-mounted on Apache & Nginx with passwordless local root login."),
+                                        .child("Auto-mounted on Apache & Nginx with PHP 8.4 deprecation guard & local root login."),
                                 ),
                         ),
                 )
@@ -460,27 +472,25 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             )),
                         )
                         .child(
-                            btn_surface("pma-regen", "Regenerate config.inc.php", p).on_click(
-                                cx.listener(|this, _ev, _w, cx| {
+                            btn_surface_icon("pma-regen", "rotate-ccw", "Regenerate Config", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
                                     match this.core.configure_phpmyadmin_now() {
                                         Ok(m) => this.push_toast(ToastKind::Success, m, cx),
                                         Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                     }
-                                }),
-                            ),
+                                })),
                         )
                         .child(
-                            btn_primary("pma-open", "Open phpMyAdmin →", p).on_click(cx.listener(
-                                |this, _ev, _w, _cx| {
+                            btn_primary_icon("pma-open", "external-link", "Open phpMyAdmin", p)
+                                .on_click(cx.listener(|this, _ev, _w, _cx| {
                                     open_url(&this.core.phpmyadmin_url(None));
-                                },
-                            )),
+                                })),
                         ),
                 ),
         );
     }
 
-    // Installed versions grid for selected category
+    // Installed versions grid
     let entries = match cat {
         "apache" => &app.discovery.apache,
         "php" => &app.discovery.php,
@@ -514,12 +524,11 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .child(SharedString::from(format!("No {cat} versions installed yet"))),
                 )
                 .child(
-                    btn_primary("rt-empty-add", "+ Download or Install Local ZIP", p).on_click(
-                        cx.listener(|this, _ev, _w, cx| {
+                    btn_primary_icon("rt-empty-add", "download", "Download or Install Local ZIP", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.active_modal = Some(ActiveModal::AddRuntime);
                             cx.notify();
-                        }),
-                    ),
+                        })),
                 ),
         );
     } else {
@@ -539,25 +548,28 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .border_color(if is_active { p.accent } else { p.border })
                 .flex()
                 .flex_col()
+                .justify_between()
                 .gap(px(10.))
                 .child(
                     div()
                         .flex()
-                        .items_center()
+                        .items_start()
                         .justify_between()
                         .gap(px(8.))
                         .child(
                             div()
                                 .flex()
-                                .items_center()
+                                .items_start()
                                 .gap(px(10.))
+                                .flex_1()
                                 .min_w(px(0.))
-                                .child(brand_icon(cat, entry.engine.as_deref(), 34., p))
+                                .child(brand_icon(cat, entry.engine.as_deref(), 36., p))
                                 .child(
                                     div()
                                         .flex()
                                         .flex_col()
                                         .min_w(px(0.))
+                                        .gap(px(3.))
                                         .child(
                                             div()
                                                 .text_size(px(13.))
@@ -571,6 +583,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             div()
                                                 .flex()
                                                 .items_center()
+                                                .flex_wrap()
                                                 .gap(px(5.))
                                                 .child(
                                                     div()
@@ -615,8 +628,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             let f_act = fname.clone();
                             let c_act = cat_act.clone();
                             el.child(
-                                btn_primary(
+                                btn_primary_icon(
                                     SharedString::from(format!("rt-use-{fname}")),
+                                    "check",
                                     "Set Active",
                                     p,
                                 )
@@ -644,8 +658,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         })
                         .when(cat == "php", |el| {
                             el.child(
-                                btn_small(
+                                btn_small_icon(
                                     SharedString::from(format!("rt-phprec-{fname}")),
+                                    "sparkles",
                                     "Apply Recommended",
                                     p,
                                 )
@@ -670,8 +685,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             )
                         })
                         .child(
-                            btn_small(
+                            btn_small_icon(
                                 SharedString::from(format!("rt-dir-{fname}")),
+                                "folder-open",
                                 "Open Folder",
                                 p,
                             )
@@ -685,7 +701,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         root = root.child(grid);
     }
 
-    // PHP INI & Extensions Editor Panel (when PHP tab is active and PHP is installed)
+    // PHP INI & Extensions Editor Panel
     if cat == "php" && !app.discovery.php.is_empty() {
         let ext_q = app
             .ext_search_input
@@ -712,6 +728,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .gap(px(8.))
+                            .child(icon("sliders-horizontal", 15., p.accent))
                             .child(
                                 div()
                                     .text_size(px(14.))
@@ -729,9 +746,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .rounded(px(6.))
                                     .cursor_pointer()
                                     .bg(if sel { p.accent } else { p.elevated })
-                                    .text_color(if sel { p.accent_text } else { p.text_secondary })
+                                    .text_color(if sel { p.accent_text } else { p.text })
                                     .text_size(px(11.5))
                                     .font_family("JetBrains Mono")
+                                    .hover(move |s| if sel { s.bg(p.accent_hover) } else { s.bg(p.hover) })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.selected_php_dir = rpath.clone();
                                         this.reload_php_ini(cx);
@@ -747,36 +765,39 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .gap(px(8.))
                             .child({
                                 let pdir = php_dir_cur.clone();
-                                btn_surface("php-apply-rec", "✦ Apply Recommended Defaults", p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        let prof = this.core.active_profile();
-                                        match runtime_installer::configure_php_ready(
-                                            Path::new(&pdir),
-                                            Path::new(&prof.root_dir),
-                                        ) {
-                                            Ok(_) => {
-                                                this.reload_php_ini(cx);
-                                                this.push_toast(
-                                                    ToastKind::Success,
-                                                    "Applied recommended PHP directives & extensions.",
-                                                    cx,
-                                                );
-                                            }
-                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                btn_surface_icon(
+                                    "php-apply-rec",
+                                    "sparkles",
+                                    "Apply Recommended Defaults",
+                                    p,
+                                )
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    let prof = this.core.active_profile();
+                                    match runtime_installer::configure_php_ready(
+                                        Path::new(&pdir),
+                                        Path::new(&prof.root_dir),
+                                    ) {
+                                        Ok(_) => {
+                                            this.reload_php_ini(cx);
+                                            this.push_toast(
+                                                ToastKind::Success,
+                                                "Applied recommended PHP directives & extensions.",
+                                                cx,
+                                            );
                                         }
-                                    }))
+                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                    }
+                                }))
                             })
                             .child(
-                                btn_primary("php-save-ini", "Save Directives", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
+                                btn_primary_icon("php-save-ini", "save", "Save Directives", p)
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
                                         this.save_php_ini_settings(cx);
-                                    }),
-                                ),
+                                    })),
                             ),
                     ),
             )
             .child(
-                // 4 core directive inputs
                 div()
                     .flex()
                     .gap(px(10.))
@@ -872,9 +893,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .bg(if enabled { p.success_soft } else { p.elevated })
                                 .border_1()
                                 .border_color(if enabled { p.success } else { p.border })
-                                .text_color(if enabled { p.success } else { p.text_secondary })
+                                .text_color(if enabled { p.success } else { p.text })
                                 .font_family("JetBrains Mono")
                                 .text_size(px(11.5))
+                                .flex()
+                                .items_center()
+                                .gap(px(5.))
                                 .hover(move |s| s.border_color(p.border_strong))
                                 .on_click(cx.listener(move |this, _ev, _w, cx| {
                                     match debug::toggle_php_extension(
@@ -889,11 +913,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                     }
                                 }))
-                                .child(SharedString::from(if enabled {
-                                    format!("✓ {}", ext.name)
-                                } else {
-                                    ext.name.clone()
-                                }))
+                                .when(enabled, |el| el.child(icon("check", 12., p.success)))
+                                .child(SharedString::from(ext.name.clone()))
                         })),
                 );
         }
