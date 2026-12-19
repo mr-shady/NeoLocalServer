@@ -93,3 +93,101 @@ export function siteAvatarStyle(name: string) {
   }
   return AVATAR_PALETTES[hash % AVATAR_PALETTES.length];
 }
+
+export interface StackBadgeStyle {
+  bg: string;
+  fg: string;
+  border: string;
+  dot: string;
+}
+
+const STACK_STYLES: Record<string, StackBadgeStyle> = {
+  wordpress: {
+    bg: "rgba(14, 165, 233, 0.14)",
+    fg: "#38bdf8",
+    border: "rgba(14, 165, 233, 0.34)",
+    dot: "#0ea5e9",
+  },
+  laravel: {
+    bg: "rgba(244, 63, 94, 0.14)",
+    fg: "#fb7185",
+    border: "rgba(244, 63, 94, 0.34)",
+    dot: "#f43f5e",
+  },
+  dle: {
+    bg: "rgba(139, 92, 246, 0.15)",
+    fg: "#a78bfa",
+    border: "rgba(139, 92, 246, 0.36)",
+    dot: "#8b5cf6",
+  },
+  symfony: {
+    bg: "rgba(6, 182, 212, 0.14)",
+    fg: "#22d3ee",
+    border: "rgba(6, 182, 212, 0.34)",
+    dot: "#06b6d4",
+  },
+  codeigniter: {
+    bg: "rgba(249, 115, 22, 0.14)",
+    fg: "#fb923c",
+    border: "rgba(249, 115, 22, 0.34)",
+    dot: "#f97316",
+  },
+  drupal: {
+    bg: "rgba(59, 130, 246, 0.15)",
+    fg: "#60a5fa",
+    border: "rgba(59, 130, 246, 0.35)",
+    dot: "#3b82f6",
+  },
+  joomla: {
+    bg: "rgba(236, 72, 153, 0.14)",
+    fg: "#f472b6",
+    border: "rgba(236, 72, 153, 0.34)",
+    dot: "#ec4899",
+  },
+  magento: {
+    bg: "rgba(234, 88, 12, 0.15)",
+    fg: "#fb923c",
+    border: "rgba(234, 88, 12, 0.35)",
+    dot: "#ea580c",
+  },
+  node: {
+    bg: "rgba(16, 185, 129, 0.14)",
+    fg: "#34d399",
+    border: "rgba(16, 185, 129, 0.34)",
+    dot: "#10b981",
+  },
+  "node.js": {
+    bg: "rgba(16, 185, 129, 0.14)",
+    fg: "#34d399",
+    border: "rgba(16, 185, 129, 0.34)",
+    dot: "#10b981",
+  },
+  vite: {
+    bg: "rgba(168, 85, 247, 0.14)",
+    fg: "#c084fc",
+    border: "rgba(168, 85, 247, 0.34)",
+    dot: "#a855f7",
+  },
+  php: {
+    bg: "rgba(99, 102, 241, 0.15)",
+    fg: "#818cf8",
+    border: "rgba(99, 102, 241, 0.35)",
+    dot: "#6366f1",
+  },
+  static: {
+    bg: "rgba(245, 158, 11, 0.14)",
+    fg: "#fbbf24",
+    border: "rgba(245, 158, 11, 0.34)",
+    dot: "#f59e0b",
+  },
+};
+
+export function stackBadgeStyle(framework: string): StackBadgeStyle {
+  const key = framework.trim().toLowerCase();
+  if (STACK_STYLES[key]) return STACK_STYLES[key];
+  for (const [k, v] of Object.entries(STACK_STYLES)) {
+    if (key.includes(k)) return v;
+  }
+  const av = siteAvatarStyle(key || "site");
+  return { bg: av.bg, fg: av.fg, border: av.border, dot: av.fg };
+}

@@ -1,6 +1,6 @@
 [package]
 name = "neo-local-server"
-version = "1.2.0"
+version = "1.2.1"
 description = "Fast, low-memory local development server manager for Windows"
 authors = ["NeoLocalServer"]
 edition = "2021"

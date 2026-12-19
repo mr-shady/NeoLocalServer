@@ -26,7 +26,7 @@ import { api } from "../api";
 import { QrModal } from "../components/QrModal";
 import { TunnelModal } from "../components/TunnelModal";
 import { BrandIcon } from "../components/BrandIcons";
-import { siteAvatarStyle } from "../themes";
+import { siteAvatarStyle, stackBadgeStyle } from "../themes";
 import type { DiscoveryResult, ServiceStatus, SiteInfo, TunnelStatus } from "../types";
 
 interface SitesPageProps {
@@ -281,19 +281,20 @@ export function SitesPage({
         </div>
       </div>
 
-      {/* GRID VIEW */}
+      {/* GRID VIEW — roomy 3-col layout on desktop (4-col on 2xl) with zero icon overflow */}
       {view === "grid" ? (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {filtered.map((site) => {
             const av = siteAvatarStyle(site.name);
+            const sb = stackBadgeStyle(site.framework);
             const letter = site.name.charAt(0).toUpperCase();
             const liveTunnel = tunnelFor(site.name);
             return (
               <div
                 key={site.name}
-                className="card-interactive group flex flex-col justify-between rounded-2xl p-3.5"
+                className="card-interactive group flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl p-3.5"
               >
-                <div className="flex items-start gap-3">
+                <div className="flex min-w-0 items-start gap-3">
                   <button
                     onClick={() => openUrl(site.ssl_enabled ? site.url_https : site.url_http)}
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border text-base font-bold transition group-hover:scale-105"
@@ -307,23 +308,49 @@ export function SitesPage({
                     {letter}
                   </button>
                   <div className="min-w-0 flex-1">
-                    <button
-                      onClick={() => openUrl(site.ssl_enabled ? site.url_https : site.url_http)}
-                      className="block w-full truncate text-left text-sm font-semibold hover:text-[var(--accent)]"
-                    >
-                      {site.name}
-                    </button>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        onClick={() => openUrl(site.ssl_enabled ? site.url_https : site.url_http)}
+                        className="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:text-[var(--accent)]"
+                      >
+                        {site.name}
+                      </button>
+                      <button
+                        onClick={() => handleUpdateSite(site, { ssl: !site.ssl_enabled })}
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                          site.ssl_enabled
+                            ? "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
+                            : "bg-zinc-500/15 opacity-65 hover:opacity-100"
+                        }`}
+                        title={site.ssl_enabled ? "Switch to HTTP" : "Enable HTTPS"}
+                      >
+                        {site.ssl_enabled ? (
+                          <ShieldCheck className="h-3 w-3" />
+                        ) : (
+                          <ShieldOff className="h-3 w-3" />
+                        )}
+                        {site.ssl_enabled ? "HTTPS" : "HTTP"}
+                      </button>
+                    </div>
                     <button
                       onClick={() => openUrl(site.ssl_enabled ? site.url_https : site.url_http)}
                       className="block w-full truncate text-left font-mono text-[11px] opacity-65 hover:text-[var(--accent)] hover:opacity-100"
                     >
                       {site.domain}
                     </button>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px]">
                       <span
-                        className="rounded px-1.5 py-0.5 font-medium"
-                        style={{ backgroundColor: "var(--bg-elevated)" }}
+                        className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-semibold"
+                        style={{
+                          backgroundColor: sb.bg,
+                          color: sb.fg,
+                          borderColor: sb.border,
+                        }}
                       >
+                        <span
+                          className="h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: sb.dot }}
+                        />
                         {site.framework}
                       </span>
                       {site.git_branch && (
@@ -346,22 +373,10 @@ export function SitesPage({
                 </div>
 
                 <div
-                  className="mt-3 flex items-center justify-between border-t pt-2.5"
+                  className="mt-3 flex flex-wrap items-center justify-between gap-1 border-t pt-2"
                   style={{ borderColor: "var(--border-subtle)" }}
                 >
-                  <button
-                    onClick={() => handleUpdateSite(site, { ssl: !site.ssl_enabled })}
-                    className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
-                      site.ssl_enabled
-                        ? "bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25"
-                        : "bg-zinc-500/15 opacity-65 hover:opacity-100"
-                    }`}
-                  >
-                    {site.ssl_enabled ? <ShieldCheck className="h-3 w-3" /> : <ShieldOff className="h-3 w-3" />}
-                    {site.ssl_enabled ? "HTTPS" : "HTTP"}
-                  </button>
-
-                  <div className="flex items-center gap-0.5">
+                  <div className="flex flex-wrap items-center gap-0.5">
                     <button
                       onClick={() => setTunnelSite(site)}
                       className={`icon-btn ${liveTunnel ? "text-emerald-400 opacity-100" : ""}`}
@@ -408,14 +423,14 @@ export function SitesPage({
                     >
                       <Stethoscope className="h-3.5 w-3.5" />
                     </button>
-                    <button
-                      onClick={() => setConfirmDelete(site)}
-                      className="rounded-lg p-1.5 opacity-55 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
-                      title="Delete"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
                   </div>
+                  <button
+                    onClick={() => setConfirmDelete(site)}
+                    className="rounded-lg p-1.5 opacity-55 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
+                    title="Delete Site"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
               </div>
             );
@@ -452,6 +467,7 @@ export function SitesPage({
               <tbody className="divide-y" style={{ borderColor: "var(--border-subtle)" }}>
                 {filtered.map((site) => {
                   const av = siteAvatarStyle(site.name);
+                  const sb = stackBadgeStyle(site.framework);
                   const liveTunnel = tunnelFor(site.name);
                   return (
                     <tr
@@ -488,7 +504,22 @@ export function SitesPage({
                           </div>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5">{site.framework}</td>
+                      <td className="px-3 py-2.5">
+                        <span
+                          className="inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: sb.bg,
+                            color: sb.fg,
+                            borderColor: sb.border,
+                          }}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full"
+                            style={{ backgroundColor: sb.dot }}
+                          />
+                          {site.framework}
+                        </span>
+                      </td>
                       <td className="px-3 py-2.5">
                         <select
                           value={site.php_version ?? ""}

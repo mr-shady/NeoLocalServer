@@ -137,8 +137,7 @@ export function DashboardPage({
     setTrustingSsl(true);
     try {
       const m = await api.trustRootCa();
-      await api.regenerateSslCerts().catch(() => {});
-      onToast("success", `${m} Reload your web server to activate trusted HTTPS.`);
+      onToast("success", m);
       onRefreshWorkspace();
     } catch (e) {
       onToast("error", String(e));

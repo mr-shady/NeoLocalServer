@@ -2,6 +2,12 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [1.2.1] - 2026-12-20
+- **Bulletproof Local HTTPS (Firefox + Chrome + Edge)**: All profiles now share one unified Root CA (`neo-ca-v2.crt`) with a unique Common Name to eliminate `SEC_ERROR_BAD_SIGNATURE` collisions across profiles and cached browser roots, strictly compliant ECDSA `DigitalSignature` KeyUsage (RFC 5480), leaf-only wire PEM (RFC 8446), and automatic web server reload after trusting the Root CA.
+- **Original Official Brand Icons**: Replaced hand-drawn service/runtime SVGs with authentic original brand artwork from **Devicon** and **Simple Icons**.
+- **Crisp Studio Typography**: Bundled **Inter Variable** + **JetBrains Mono Variable** directly into the app for sharp, effortless readability on Windows.
+- **Color-Coded Site Stack Badges & Grid View Overflow Fix**: Every detected framework (`WordPress`, `Laravel`, `DLE`, `Symfony`, `Drupal`, `Node`, `PHP`, `Static`, etc.) now displays a distinct color-coded badge, and Sites Grid View cards cleanly hold all action buttons without overflowing.
+
 ## [1.2.0] - 2026-12-20
 - **Default Stack = Apache + MariaDB + PHP**: Apache 2.4.66 (Win64 VS17) added directly to the Online Runtime Catalog & Setup Wizard, enabled alongside MariaDB and PHP by default (optional services like Memcached stay off until installed).
 - **Fixed Local HTTPS (`SEC_ERROR_BAD_SIGNATURE`)**: Leaf SAN certificates are now signed using the exact on-disk Root CA certificate (`rcgen` `x509-parser`), Windows Root Store trust checks verify the live CA SHA-1 thumbprint, and re-trusting automatically removes stale duplicate CAs.

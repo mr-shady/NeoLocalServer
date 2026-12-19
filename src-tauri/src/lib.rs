@@ -731,9 +731,25 @@ fn get_ssl_status(state: State<'_, AppState>) -> SslStatus {
 }
 
 #[tauri::command]
-fn trust_root_ca(state: State<'_, AppState>) -> Result<String, String> {
+fn trust_root_ca(state: State<'_, AppState>, app: tauri::AppHandle) -> Result<String, String> {
     let profile = active_profile(&state);
-    ssl::trust_root_ca(&profile.resolved_ssl_dir())
+    let msg = ssl::trust_root_ca(&profile.resolved_ssl_dir())?;
+    // Immediately re-sign site certs with the shared CA and reload active web server so HTTPS works right away.
+    let site_list = sites::scan_sites(&profile);
+    let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+    let _ = ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+    let _ = sites::regenerate_vhosts(&profile, &site_list);
+    {
+        let mut running = state.services.lock().unwrap();
+        let statuses = services::collect_statuses(&profile, &mut running);
+        for ws in ["apache", "nginx"] {
+            if statuses.iter().any(|s| s.id == ws && s.running) {
+                let _ = services::reload_service(ws, &profile, &mut running);
+            }
+        }
+    }
+    tray::refresh_tray(&app);
+    Ok(msg)
 }
 
 #[tauri::command]

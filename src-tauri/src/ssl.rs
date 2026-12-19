@@ -1,4 +1,4 @@
-use crate::util::{atomic_write, silent_cmd};
+use crate::util::{atomic_write, neo_data_dir, silent_cmd};
 use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     KeyPair, KeyUsagePurpose, SanType,
@@ -9,7 +9,8 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
-pub const ROOT_CA_CN: &str = "NeoLocalServer Local Root CA";
+pub const LEGACY_ROOT_CA_CN: &str = "NeoLocalServer Local Root CA";
+pub const ROOT_CA_CN_PREFIX: &str = "NeoLocalServer Root CA";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SslStatus {
@@ -22,8 +23,16 @@ pub struct SslStatus {
     pub site_key_path: String,
 }
 
-pub fn ca_paths(ssl_dir: &Path) -> (PathBuf, PathBuf) {
-    (ssl_dir.join("neo-ca.crt"), ssl_dir.join("neo-ca.key"))
+/// Shared Root CA directory used by ALL profiles so switching profiles (e.g. standalone <-> Laragon linked)
+/// never creates colliding CAs with the same Subject DN.
+pub fn shared_ca_dir() -> PathBuf {
+    neo_data_dir().join("ssl")
+}
+
+/// Returns `(ca_cert_path, ca_key_path)` inside `ca_dir` using `neo-ca-v2` filenames (clean break from
+/// legacy colliding `NeoLocalServer Local Root CA` entries).
+pub fn ca_paths(ca_dir: &Path) -> (PathBuf, PathBuf) {
+    (ca_dir.join("neo-ca-v2.crt"), ca_dir.join("neo-ca-v2.key"))
 }
 
 pub fn site_cert_paths(ssl_dir: &Path) -> (PathBuf, PathBuf) {
@@ -33,7 +42,9 @@ pub fn site_cert_paths(ssl_dir: &Path) -> (PathBuf, PathBuf) {
 fn build_ca_params() -> CertificateParams {
     let mut params = CertificateParams::default();
     let mut dn = DistinguishedName::new();
-    dn.push(DnType::CommonName, ROOT_CA_CN);
+    let tag = &uuid::Uuid::new_v4().simple().to_string()[..8].to_ascii_uppercase();
+    // Unique CN prevents stale in-memory browser caches (especially Firefox) from colliding on Issuer DN.
+    dn.push(DnType::CommonName, format!("{ROOT_CA_CN_PREFIX} #{tag}"));
     dn.push(DnType::OrganizationName, "NeoLocalServer");
     params.distinguished_name = dn;
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -49,14 +60,15 @@ fn build_ca_params() -> CertificateParams {
     params
 }
 
-/// Ensures a 10-year NeoLocalServer Root CA exists in `ssl_dir`.
-pub fn ensure_root_ca(ssl_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
-    fs::create_dir_all(ssl_dir)
-        .map_err(|e| format!("Failed to create SSL dir {}: {e}", ssl_dir.display()))?;
-    let (crt_path, key_path) = ca_paths(ssl_dir);
+/// Ensures a single 10-year Root CA exists in `ca_dir`.
+pub fn ensure_root_ca_in(ca_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
+    fs::create_dir_all(ca_dir)
+        .map_err(|e| format!("Failed to create SSL CA dir {}: {e}", ca_dir.display()))?;
+    let (crt_path, key_path) = ca_paths(ca_dir);
     if crt_path.is_file() && key_path.is_file() {
-        // Verify the existing CA PEM & key can actually be parsed before reusing them.
-        if let (Ok(crt_pem), Ok(key_pem)) = (fs::read_to_string(&crt_path), fs::read_to_string(&key_path)) {
+        if let (Ok(crt_pem), Ok(key_pem)) =
+            (fs::read_to_string(&crt_path), fs::read_to_string(&key_path))
+        {
             if KeyPair::from_pem(&key_pem).is_ok()
                 && CertificateParams::from_ca_cert_pem(&crt_pem).is_ok()
             {
@@ -77,14 +89,16 @@ pub fn ensure_root_ca(ssl_dir: &Path) -> Result<(PathBuf, PathBuf), String> {
     Ok((crt_path, key_path))
 }
 
-/// Generates a SAN leaf certificate signed by the exact on-disk Root CA (preserving serial, DN,
-/// and AuthorityKeyIdentifier so Chrome/Edge/Firefox validate signatures cleanly without
-/// `SEC_ERROR_BAD_SIGNATURE`).
-pub fn generate_site_bundle_cert(
+/// Generates an RFC 5480 / RFC 8446 / Mozilla NSS compliant ECDSA P-256 SAN leaf certificate
+/// signed by the shared Root CA in `ca_dir` and written into `ssl_dir`.
+pub fn generate_site_bundle_cert_with_ca(
+    ca_dir: &Path,
     ssl_dir: &Path,
     domains: &[String],
 ) -> Result<(PathBuf, PathBuf), String> {
-    let (ca_crt_path, ca_key_path) = ensure_root_ca(ssl_dir)?;
+    fs::create_dir_all(ssl_dir)
+        .map_err(|e| format!("Failed to create SSL dir {}: {e}", ssl_dir.display()))?;
+    let (ca_crt_path, ca_key_path) = ensure_root_ca_in(ca_dir)?;
     let ca_crt_pem = fs::read_to_string(&ca_crt_path)
         .map_err(|e| format!("Failed to read CA cert: {e}"))?;
     let ca_key_pem = fs::read_to_string(&ca_key_path)
@@ -96,7 +110,7 @@ pub fn generate_site_bundle_cert(
         .map_err(|e| format!("Failed to parse on-disk CA cert PEM: {e}"))?;
     let ca_cert = ca_params
         .self_signed(&ca_key)
-        .map_err(|e| format!("Failed to reconstruct CA signer from on-disk CA cert: {e}"))?;
+        .map_err(|e| format!("Failed to reconstruct CA signer: {e}"))?;
 
     let mut dns_set: BTreeSet<String> = BTreeSet::new();
     dns_set.insert("localhost".into());
@@ -126,10 +140,8 @@ pub fn generate_site_bundle_cert(
     params.subject_alt_names = sans;
     params.is_ca = IsCa::NoCa;
     params.use_authority_key_identifier_extension = true;
-    params.key_usages = vec![
-        KeyUsagePurpose::DigitalSignature,
-        KeyUsagePurpose::KeyEncipherment,
-    ];
+    // RFC 5480: ECDSA server certificates MUST only assert DigitalSignature (never KeyEncipherment).
+    params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     let now = chrono::Utc::now();
     let yr: i32 = now.format("%Y").to_string().parse().unwrap_or(2026);
@@ -143,11 +155,17 @@ pub fn generate_site_bundle_cert(
         .map_err(|e| format!("Failed to sign site certificate: {e}"))?;
 
     let (site_crt_path, site_key_path) = site_cert_paths(ssl_dir);
-    // Write fullchain (leaf + CA) so both Apache SSLCertificateFile and Nginx ssl_certificate serve the chain.
-    let fullchain = format!("{}\n{}", leaf_cert.pem().trim(), ca_crt_pem.trim());
-    atomic_write(&site_crt_path, fullchain.as_bytes())?;
+    // RFC 8446 §4.4.2: send leaf certificate only (do NOT bundle the self-signed Root CA on the wire).
+    atomic_write(&site_crt_path, leaf_cert.pem().as_bytes())?;
     atomic_write(&site_key_path, leaf_key.serialize_pem().as_bytes())?;
     Ok((site_crt_path, site_key_path))
+}
+
+pub fn generate_site_bundle_cert(
+    ssl_dir: &Path,
+    domains: &[String],
+) -> Result<(PathBuf, PathBuf), String> {
+    generate_site_bundle_cert_with_ca(&shared_ca_dir(), ssl_dir, domains)
 }
 
 #[cfg(windows)]
@@ -169,55 +187,53 @@ fn extract_sha1_hashes(text: &str) -> Vec<String> {
     hashes
 }
 
-/// Verifies that the exact current on-disk `neo-ca.crt` thumbprint is trusted in Windows CurrentUser Root store.
-/// Prevents false-positive trust status when an older Root CA from a previous install remains in the store.
-pub fn check_ca_trust_status(ssl_dir: &Path) -> bool {
+#[cfg(windows)]
+fn cert_file_sha1(crt_path: &Path) -> Option<String> {
+    let out = silent_cmd("certutil")
+        .args(["-dump", &crt_path.to_string_lossy()])
+        .output()
+        .ok()?;
+    extract_sha1_hashes(&String::from_utf8_lossy(&out.stdout))
+        .into_iter()
+        .next()
+}
+
+/// Verifies that the exact SHA-1 thumbprint of the shared `neo-ca-v2.crt` is installed in Windows CurrentUser\Root.
+pub fn check_ca_trust_status(_ssl_dir: &Path) -> bool {
     #[cfg(windows)]
     {
-        let (ca_crt, _) = ca_paths(ssl_dir);
+        let (ca_crt, _) = ca_paths(&shared_ca_dir());
         if !ca_crt.is_file() {
             return false;
         }
+        let Some(local_hash) = cert_file_sha1(&ca_crt) else {
+            return false;
+        };
         let Ok(store_out) = silent_cmd("certutil")
-            .args(["-user", "-verifystore", "Root", ROOT_CA_CN])
+            .args(["-user", "-verifystore", "Root", &local_hash])
             .output()
         else {
             return false;
         };
-        if !store_out.status.success() {
-            return false;
-        }
-        let store_hashes = extract_sha1_hashes(&String::from_utf8_lossy(&store_out.stdout));
-        if store_hashes.is_empty() {
-            return false;
-        }
-        if let Ok(file_out) = silent_cmd("certutil")
-            .args(["-dump", &ca_crt.to_string_lossy()])
-            .output()
-        {
-            let file_hashes = extract_sha1_hashes(&String::from_utf8_lossy(&file_out.stdout));
-            if let Some(local_hash) = file_hashes.first() {
-                return store_hashes.iter().any(|h| h == local_hash);
-            }
-        }
-        return true;
+        return store_out.status.success();
     }
     #[cfg(not(windows))]
     {
-        let _ = ssl_dir;
         false
     }
 }
 
-/// Removes any stale `NeoLocalServer Local Root CA` entries and installs the current on-disk Root CA
-/// into Windows CurrentUser Trusted Root store (no admin prompt).
-pub fn trust_root_ca(ssl_dir: &Path) -> Result<String, String> {
-    let (ca_crt_path, _) = ensure_root_ca(ssl_dir)?;
+/// Removes any legacy/stale NeoLocalServer CAs from CurrentUser\Root and installs the shared Root CA.
+pub fn trust_root_ca(_ssl_dir: &Path) -> Result<String, String> {
+    let (ca_crt_path, _) = ensure_root_ca_in(&shared_ca_dir())?;
     #[cfg(windows)]
     {
-        // Purge stale/duplicate Root CAs with the same CN from prior installs so browsers never match an old key.
+        // Clean legacy colliding CAs so Windows & Firefox never hold two NeoLocalServer CAs.
         let _ = silent_cmd("certutil")
-            .args(["-user", "-delstore", "Root", ROOT_CA_CN])
+            .args(["-user", "-delstore", "Root", LEGACY_ROOT_CA_CN])
+            .output();
+        let _ = silent_cmd("certutil")
+            .args(["-user", "-delstore", "Root", ROOT_CA_CN_PREFIX])
             .output();
 
         let out = silent_cmd("certutil")
@@ -237,7 +253,7 @@ pub fn trust_root_ca(ssl_dir: &Path) -> Result<String, String> {
             );
             return Err(format!("certutil failed: {}", msg.trim()));
         }
-        Ok("Root CA refreshed and installed in CurrentUser Trusted Root store.".into())
+        Ok("Shared Root CA installed in Windows Trusted Root store. Restart Firefox once if it was already open.".into())
     }
     #[cfg(not(windows))]
     {
@@ -247,7 +263,7 @@ pub fn trust_root_ca(ssl_dir: &Path) -> Result<String, String> {
 }
 
 pub fn get_ssl_status(ssl_dir: &Path) -> SslStatus {
-    let (ca_crt, _) = ca_paths(ssl_dir);
+    let (ca_crt, _) = ca_paths(&shared_ca_dir());
     let (site_crt, site_key) = site_cert_paths(ssl_dir);
     SslStatus {
         ssl_dir: ssl_dir.to_string_lossy().into_owned(),
@@ -267,23 +283,34 @@ mod tests {
     #[test]
     fn generates_ca_and_san_cert_with_matching_issuer_chain() {
         let dir = std::env::temp_dir().join(format!("nls_ssl_test_{}", uuid::Uuid::new_v4()));
-        let (ca_crt, ca_key) = ensure_root_ca(&dir).unwrap();
+        let ca_dir = dir.join("ca");
+        let site_dir = dir.join("site");
+        let (ca_crt, ca_key) = ensure_root_ca_in(&ca_dir).unwrap();
         let ca_pem_before = fs::read_to_string(&ca_crt).unwrap();
-        let (site_crt, site_key) =
-            generate_site_bundle_cert(&dir, &["demo.test".into(), "app.test".into()]).unwrap();
+        let (site_crt, site_key) = generate_site_bundle_cert_with_ca(
+            &ca_dir,
+            &site_dir,
+            &["demo.test".into(), "app.test".into()],
+        )
+        .unwrap();
 
         let ca_pem_after = fs::read_to_string(&ca_crt).unwrap();
         assert_eq!(ca_pem_before, ca_pem_after);
         assert!(ca_pem_after.contains("BEGIN CERTIFICATE"));
         assert!(fs::read_to_string(ca_key).unwrap().contains("PRIVATE KEY"));
 
-        let chain = fs::read_to_string(&site_crt).unwrap();
-        assert_eq!(chain.matches("BEGIN CERTIFICATE").count(), 2);
-        assert!(chain.contains(ca_pem_after.trim()));
+        // Wire cert must contain ONLY the leaf certificate (not self-signed root)
+        let leaf_pem = fs::read_to_string(&site_crt).unwrap();
+        assert_eq!(leaf_pem.matches("BEGIN CERTIFICATE").count(), 1);
         assert!(fs::read_to_string(site_key).unwrap().contains("PRIVATE KEY"));
 
-        // Regenerate again and verify CA stays stable and leaf parses cleanly with rcgen's x509-parser
-        generate_site_bundle_cert(&dir, &["demo.test".into(), "newsite.test".into()]).unwrap();
+        // Regenerate again and verify CA stays stable and parses cleanly
+        generate_site_bundle_cert_with_ca(
+            &ca_dir,
+            &site_dir,
+            &["demo.test".into(), "newsite.test".into()],
+        )
+        .unwrap();
         assert!(CertificateParams::from_ca_cert_pem(&ca_pem_after).is_ok());
 
         let _ = fs::remove_dir_all(&dir);
