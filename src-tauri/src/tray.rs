@@ -9,6 +9,7 @@ use tauri::{AppHandle, Manager, Wry};
 pub const TRAY_ID: &str = "main-tray";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum TrayHealth {
     AllRunning,
     Partial,

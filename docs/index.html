@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NeoLocalServer — Precision Local Server for Windows</title>
-  <meta name="description" content="A fast, low-memory local development server manager for Windows built with Rust and Tauri 2. Default MariaDB, multi-PHP, .test HTTPS, dynamic tray beacon, auto-updater, and zero-copy Laragon migration." />
+  <title>NeoLocalServer v1.2.0 — Precision Local Server for Windows</title>
+  <meta name="description" content="A fast, low-memory local development server manager for Windows built with Rust and Tauri 2. Apache, MariaDB, multi-PHP, Smart Runtime Advisor, .test HTTPS, built-in localhost dashboard, phpMyAdmin, Cloudflare Quick Tunnels, and zero-copy Laragon/WAMP/XAMPP migration." />
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -27,7 +27,8 @@
       </a>
 
       <div class="nav-links">
-        <a href="#stack" data-i18n="navStack">Architecture</a>
+        <a href="#stack" data-i18n="navStack">Stack</a>
+        <a href="#features" data-i18n="navFeatures">Features</a>
         <a href="#compare" data-i18n="navCompare">Compare</a>
         <a href="#changelog" data-i18n="navReleases">Releases</a>
       </div>
@@ -43,7 +44,7 @@
           <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
         </button>
 
-        <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn-island btn-primary btn-sm">
+        <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noopener noreferrer" class="btn-island btn-primary btn-sm">
           <span data-i18n="ctaDownload">Download</span>
           <span class="btn-circle" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M8 7h9v9"/></svg>
@@ -57,19 +58,19 @@
     <!-- Asymmetric Editorial Split Hero with Multi-Plane 3D Parallax Stage -->
     <section class="hero container">
       <div class="hero-copy">
-        <span class="eyebrow" data-i18n="heroEyebrow">v1.1.0 • RUST &amp; TAURI 2 • WINDOWS X64</span>
+        <span class="eyebrow" data-i18n="heroEyebrow">v1.2.0 • RUST &amp; TAURI 2 • WINDOWS X64</span>
         <h1 data-i18n="heroTitle">Local servers,<br />machined for speed.</h1>
         <p class="hero-sub" data-i18n="heroSub">
-          Native Windows workstation for multi-PHP, MariaDB, trusted HTTPS, live telemetry, and instant Laragon migration at 38 MB RAM.
+          Native Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration at ~38 MB RAM.
         </p>
         <div class="hero-actions">
-          <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noreferrer" class="btn-island btn-primary">
-            <span data-i18n="ctaDownload">Download</span>
+          <a href="https://github.com/mr-shady/NeoLocalServer/releases" target="_blank" rel="noopener noreferrer" class="btn-island btn-primary">
+            <span data-i18n="ctaDownloadHero">Download v1.2.0</span>
             <span class="btn-circle" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14m0 0-5-5m5 5 5-5"/></svg>
             </span>
           </a>
-          <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer" class="btn-island btn-secondary">
+          <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noopener noreferrer" class="btn-island btn-secondary">
             <span data-i18n="ctaSource">View Source</span>
             <span class="btn-circle" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M8 7h9v9"/></svg>
@@ -79,26 +80,83 @@
       </div>
 
       <!-- Multi-Plane 3D Parallax Hardware Stage -->
-      <div class="parallax-stage" id="parallax-stage" aria-label="Interactive NeoLocalServer preview">
+      <div class="parallax-stage" id="parallax-stage" aria-label="Interactive NeoLocalServer v1.2.0 preview">
         <div class="p-plane plane-back" data-depth="0.03">
           <div class="bezel-shell">
-            <div class="bezel-core mock-window">
+            <div class="bezel-core mock-window" dir="ltr">
               <div class="mw-bar">
                 <div class="mw-dots"><i></i><i></i><i></i></div>
-                <span class="mono">C:\NeoLocalServer</span>
-                <span class="mw-status" id="hero-tray-pill"><i class="status-dot emerald"></i><span>v1.1.0</span></span>
+                <span class="mono mw-path">C:\NeoLocalServer</span>
+                <div class="mw-bar-right">
+                  <span class="mw-localhost-pill mono">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+                    <span data-i18n="heroLocalhost">localhost ↗</span>
+                  </span>
+                  <span class="mw-status" id="hero-tray-pill"><i class="status-dot emerald"></i><span class="mono">v1.2.0</span></span>
+                </div>
               </div>
               <div class="mw-body">
                 <div class="mw-kpis">
-                  <div class="mw-kpi"><small>PHP</small><strong class="mono">8.4.5 NTS</strong></div>
-                  <div class="mw-kpi"><small>Database</small><strong class="mono">MariaDB 12</strong></div>
-                  <div class="mw-kpi"><small>Sites</small><strong class="mono">34 .test</strong></div>
+                  <div class="mw-kpi">
+                    <small data-i18n="heroKpiPhp">Active PHP</small>
+                    <strong class="mono">8.4.5 NTS</strong>
+                  </div>
+                  <div class="mw-kpi">
+                    <small data-i18n="heroKpiDb">Database</small>
+                    <strong class="mono">MariaDB 12</strong>
+                  </div>
+                  <div class="mw-kpi">
+                    <small data-i18n="heroKpiSites">Local Sites</small>
+                    <strong class="mono">34 .test</strong>
+                  </div>
                 </div>
+
                 <div class="mw-rows">
-                  <div class="mw-row"><span class="row-name"><i class="status-dot emerald"></i>Apache 2.4</span><span class="mono">:80 / :443</span><span class="row-tag">mod_fcgid</span></div>
-                  <div class="mw-row"><span class="row-name"><i class="status-dot emerald"></i>MariaDB 12.0</span><span class="mono">:3306</span><span class="row-tag">Default</span></div>
-                  <div class="mw-row"><span class="row-name"><i class="status-dot amber"></i>Mailpit 1.34</span><span class="mono">:1025 / :8025</span><span class="row-tag">SMTP UI</span></div>
+                  <div class="mw-row">
+                    <span class="row-name">
+                      <span class="svc-ico ico-apache" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none"><path d="M18.8 3.2C14.3 4.8 9.9 8.7 7.4 13.7L5 20.5l1.6.5 2-5.4c1.7.4 3.6-.1 5.1-1.3 2.5-2 4.6-6.2 5.1-11.1z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M16.5 5.8C13 8.8 9.8 12.6 7.4 17.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                      </span>
+                      <i class="status-dot emerald"></i>Apache 2.4
+                    </span>
+                    <span class="mono mw-port">:80 / :443</span>
+                    <span class="row-tag mono">mod_fcgid</span>
+                  </div>
+
+                  <div class="mw-row">
+                    <span class="row-name">
+                      <span class="svc-ico ico-mariadb" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none"><path d="M3 16.5c2.2-1.8 4.4-5.8 7.5-7.2 2.4-1.1 5.3-.5 7.2 1.2 1.3 1.1 2.2 2.7 3.3 3.7-2.6.9-5.3 1-7.8 2.3-2.9 1.5-6.6 1.6-10.2 0z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="15.5" cy="11.2" r="1" fill="currentColor"/></svg>
+                      </span>
+                      <i class="status-dot emerald"></i>MariaDB 12.0
+                    </span>
+                    <span class="mono mw-port">:3306</span>
+                    <span class="row-tag" data-i18n="tagDefault">Default</span>
+                  </div>
+
+                  <div class="mw-row row-tunnel">
+                    <span class="row-name">
+                      <span class="svc-ico ico-cf" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none"><path d="M7 17.5h10.5a3.5 3.5 0 0 0 .5-6.96A5.5 5.5 0 0 0 7.3 9.2 4 4 0 0 0 7 17.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+                      </span>
+                      <i class="status-dot cobalt"></i>Cloudflare Tunnel
+                    </span>
+                    <span class="mono mw-port">*.trycloudflare.com</span>
+                    <span class="row-tag tunnel-tag" data-i18n="heroTunnelLive">Live Tunnel</span>
+                  </div>
+
+                  <div class="mw-row">
+                    <span class="row-name">
+                      <span class="svc-ico ico-php" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="12" rx="9.5" ry="5.5" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 14v-4h1.6a1.1 1.1 0 0 1 0 2.2H7.5M12 10v4m0-2h1.6v2m2.2 0v-4h1.6a1.1 1.1 0 0 1 0 2.2h-1.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </span>
+                      <i class="status-dot emerald"></i>PHP-CGI Pool
+                    </span>
+                    <span class="mono mw-port">8.4 / 8.3 / 8.2</span>
+                    <span class="row-tag mono">OPcache</span>
+                  </div>
                 </div>
+
                 <div class="mw-sites">
                   <div class="mw-chip"><b class="av c1">A</b><span>api.test</span></div>
                   <div class="mw-chip"><b class="av c2">L</b><span>laravel.test</span></div>
@@ -114,7 +172,7 @@
           <div class="bezel-shell tight">
             <div class="bezel-core float-card">
               <div class="fc-label" data-i18n="floatRam">Memory Footprint</div>
-              <div class="fc-val mono">37.8 <span>MB</span></div>
+              <div class="fc-val mono" dir="ltr">37.8 <span>MB</span></div>
               <div class="mini-bar"><i style="width:22%"></i></div>
             </div>
           </div>
@@ -124,7 +182,7 @@
         <div class="p-plane plane-ssl" data-depth="0.11" data-scroll-y="0.1">
           <div class="bezel-shell tight">
             <div class="bezel-core float-card">
-              <div class="fc-row">
+              <div class="fc-row" dir="ltr">
                 <svg viewBox="0 0 24 24" class="fc-ico" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
                 <span class="mono">https://app.test</span>
               </div>
@@ -150,36 +208,583 @@
     <section class="container metrics reveal">
       <div class="bezel-shell">
         <div class="bezel-core metrics-grid">
-          <div><strong class="mono">6.8 MB</strong><span data-i18n="mBinary">Release Binary</span></div>
-          <div><strong class="mono">~38 MB</strong><span data-i18n="mRam">Working Set RAM</span></div>
-          <div><strong class="mono">C:\</strong><span data-i18n="mRoot">Default Install Root</span></div>
-          <div><strong class="mono">v1.1.0</strong><span data-i18n="mUpdater">GitHub Auto-Update</span></div>
+          <div><strong class="mono" dir="ltr">6.8 MB</strong><span data-i18n="mBinary">Release Binary</span></div>
+          <div><strong class="mono" dir="ltr">~38 MB</strong><span data-i18n="mRam">Working Set RAM</span></div>
+          <div><strong class="mono" dir="ltr">C:\NeoLocalServer</strong><span data-i18n="mRoot">Default Install Root</span></div>
+          <div><strong class="mono" dir="ltr">v1.2.0</strong><span data-i18n="mUpdater">In-Place Auto-Update</span></div>
         </div>
       </div>
     </section>
 
-    <!-- Asymmetric 5-Cell Bento Grid (Zero Empty Cells) -->
+    <!-- Section 1: Official Stack & Smart Runtimes Wall -->
     <section id="stack" class="container section">
       <div class="section-head reveal">
-        <h2 data-i18n="bentoTitle">Engineered for daily craft</h2>
-        <p data-i18n="bentoSub">Every component works as one cohesive native workstation without touching your existing setup.</p>
+        <span class="sec-kicker" data-i18n="stackKicker">OFFICIAL STACK &amp; RUNTIME CATALOG</span>
+        <h2 data-i18n="stackTitle">Every runtime, one machined catalog.</h2>
+        <p data-i18n="stackSub">
+          Install, switch, and batch-configure official Windows runtimes with automatic system detection, TS/NTS guidance, and zero manual INI hunting.
+        </p>
       </div>
 
-      <div class="bento-grid">
-        <!-- Cell 1 (Large): Interactive Stack + Live Tray Beacon Simulator -->
+      <!-- 14 Official Brand Tiles (7x2 on desktop) -->
+      <div class="bezel-shell reveal">
+        <div class="bezel-core stack-wall">
+          <div class="stack-tile">
+            <span class="brand-glyph ico-php">
+              <svg viewBox="0 0 24 24" fill="none"><ellipse cx="12" cy="12" rx="10" ry="5.8" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6"/><path d="M6.8 14.2v-4.4h1.9a1.2 1.2 0 0 1 0 2.4H6.8M11.6 9.8v4.4m0-2.1h1.9v2.1m2.5 0v-4.4h1.9a1.2 1.2 0 0 1 0 2.4H16" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>PHP</strong>
+            <small class="mono">TS / NTS</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-apache">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M19 3C14.2 4.7 9.7 8.8 7.1 14L4.7 21l1.7.5 2.1-5.6c1.8.4 3.7-.1 5.3-1.4 2.6-2.1 4.7-6.4 5.2-11.5z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M16.5 5.8C12.9 8.9 9.7 12.8 7.2 17.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </span>
+            <strong>Apache 2.4</strong>
+            <small class="mono">mod_fcgid</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-nginx">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.5 20.2 7.25v9.5L12 21.5l-8.2-4.75v-9.5L12 2.5z" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8.8 15.8V8.2l6.4 7.6V8.2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Nginx</strong>
+            <small class="mono">FastCGI</small>
+          </div>
+
+          <div class="stack-tile featured-tile">
+            <span class="brand-glyph ico-mariadb">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M3 16.5c2.2-1.8 4.4-5.8 7.5-7.2 2.4-1.1 5.3-.5 7.2 1.2 1.3 1.1 2.2 2.7 3.3 3.7-2.6.9-5.3 1-7.8 2.3-2.9 1.5-6.6 1.6-10.2 0z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="15.4" cy="11.2" r="1.1" fill="currentColor"/></svg>
+            </span>
+            <strong>MariaDB</strong>
+            <small class="mono tile-badge" data-i18n="tagDefault">Default</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-mysql">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M5 17.5c.8-4.5 3.6-9.5 8-11 2.4-.8 4.6-.1 5.7 1.3-1.6.3-2.6 1.2-3 2.5 1.8.8 3.2 2.2 3.8 4.2-2.2-1.2-4.2-1.4-6.4-.5-2.6 1-4.8 3.1-8.1 3.5z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="13.5" cy="9.5" r="1" fill="currentColor"/></svg>
+            </span>
+            <strong>MySQL</strong>
+            <small class="mono">8.4 LTS</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-postgres">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M6.5 11.5c0-4 2.4-6.5 5.8-6.5 3.2 0 5.7 2.2 5.7 6 0 2.7-1.1 4.5-2.5 5.4v2.6c0 1.2-1 2-2.1 2-.9 0-1.6-.6-1.8-1.5l-.6-3.2c-2.6-.3-4.5-2.1-4.5-4.8z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="10.4" cy="9.8" r="1" fill="currentColor"/></svg>
+            </span>
+            <strong>PostgreSQL</strong>
+            <small class="mono">:5432</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-mongo">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 3c3.8 3.4 5.6 6.8 5.6 10.1 0 3.2-2.1 5.6-5.6 6.9-3.5-1.3-5.6-3.7-5.6-6.9C6.4 9.8 8.2 6.4 12 3z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 8.5V21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </span>
+            <strong>MongoDB</strong>
+            <small class="mono">:27017</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-redis">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 4.5 20 8l-8 3.5L4 8l8-3.5z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M4 12l8 3.5 8-3.5M4 16l8 3.5 8-3.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Redis</strong>
+            <small class="mono">:6379</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-memcached">
+              <svg viewBox="0 0 24 24" fill="none"><rect x="4" y="5" width="16" height="14" rx="3" fill="currentColor" fill-opacity=".16" stroke="currentColor" stroke-width="1.6"/><path d="M13 7.8 9.2 12.6h3.2L11 16.5l4-5h-3.1L13 7.8z" fill="currentColor"/></svg>
+            </span>
+            <strong>Memcached</strong>
+            <small class="mono">:11211</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-mailpit">
+              <svg viewBox="0 0 24 24" fill="none"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6"/><path d="m4.5 7 7.5 5.5L19.5 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Mailpit</strong>
+            <small class="mono">:8025 UI</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-pma">
+              <svg viewBox="0 0 24 24" fill="none"><ellipse cx="10.5" cy="7" rx="5.5" ry="2.5" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.5"/><path d="M5 7v10c0 1.4 2.5 2.5 5.5 2.5 1.1 0 2.1-.15 3-.42M16 7v4.5M5 12c0 1.4 2.5 2.5 5.5 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M14.5 19.5 19.5 12v7.5h-5z" fill="#f59e0b" fill-opacity=".35" stroke="#f59e0b" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>phpMyAdmin</strong>
+            <small class="mono">/phpmyadmin</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-node">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 2.8 19.8 7.3v9.4L12 21.2l-7.8-4.5V7.3L12 2.8z" fill="currentColor" fill-opacity=".18" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 14.5v-5l5 5v-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Node.js</strong>
+            <small class="mono">LTS / npm</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-python">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M12 4c-3.2 0-3.5 1.4-3.5 3v1.5h5v1H7.2C5.4 9.5 4 10.6 4 12.8s1.2 3.2 3 3.2h1.5v-1.8c0-1.7 1.4-3 3.2-3h3.6c1.5 0 2.7-1.1 2.7-2.7V6.7C18 5 16.3 4 12 4z" fill="#3b82f6" fill-opacity=".28" stroke="#60a5fa" stroke-width="1.4" stroke-linejoin="round"/><path d="M12 20c3.2 0 3.5-1.4 3.5-3v-1.5h-5v-1h6.3c1.8 0 3.2-1.1 3.2-3.3S18.8 8 17 8h-1.5v1.8c0 1.7-1.4 3-3.2 3H8.7c-1.5 0-2.7 1.1-2.7 2.7v1.8C6 19 7.7 20 12 20z" fill="#f59e0b" fill-opacity=".24" stroke="#fbbf24" stroke-width="1.4" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Python</strong>
+            <small class="mono">3.x / pip</small>
+          </div>
+
+          <div class="stack-tile">
+            <span class="brand-glyph ico-cf">
+              <svg viewBox="0 0 24 24" fill="none"><path d="M6.8 17.8h10.7a3.5 3.5 0 0 0 .5-6.96A5.6 5.6 0 0 0 7.2 9.4 4.1 4.1 0 0 0 6.8 17.8z" fill="currentColor" fill-opacity=".2" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M9.5 14.2h5m-1.8-1.8 1.8 1.8-1.8 1.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </span>
+            <strong>Cloudflare</strong>
+            <small class="mono">Quick Tunnel</small>
+          </div>
+        </div>
+      </div>
+
+      <!-- Smart Runtime Advisor + 1-Click Recommended PHP Config -->
+      <div class="split-2 mt-20">
+        <!-- Smart Runtime Advisor Visual Card -->
+        <div class="bezel-shell reveal">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="advisorPill">Smart Runtime Advisor</span>
+                <h3 data-i18n="advisorTitle">Auto-detects x64, VC++, and TS vs NTS</h3>
+                <p data-i18n="advisorSub">Probes your Windows architecture and active web handler to recommend the exact binary build — then installs multiple runtimes in one batch queue.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel" dir="ltr">
+              <div class="probe-chips">
+                <span class="probe-chip ok"><i class="status-dot emerald"></i>Windows x64</span>
+                <span class="probe-chip ok"><i class="status-dot emerald"></i>VC++ 2015–2022</span>
+                <span class="probe-chip info">VS17 Runtime</span>
+              </div>
+
+              <div class="seg-bar" role="group" aria-label="Web server handler mode">
+                <button type="button" class="seg-btn active" data-advisor-mode="fcgid">Apache mod_fcgid / Nginx</button>
+                <button type="button" class="seg-btn" data-advisor-mode="modphp">Apache mod_php</button>
+              </div>
+
+              <div class="advisor-rec" id="advisor-rec">
+                <div class="rec-left">
+                  <span class="rec-badge mono" id="advisor-build">NTS x64</span>
+                  <div>
+                    <strong class="mono" id="advisor-pkg">PHP 8.4.5 VS17 x64 Non-Thread-Safe</strong>
+                    <small id="advisor-reason" data-i18n="advisorReasonNts">Fastest for FastCGI / mod_fcgid pools with zero thread-locking overhead.</small>
+                  </div>
+                </div>
+                <span class="rec-ok" data-i18n="advisorMatch">Best Match</span>
+              </div>
+
+              <div class="batch-list">
+                <div class="batch-row">
+                  <span class="mono">PHP 8.4.5 NTS</span>
+                  <span class="batch-status done" data-i18n="batchReady">Ready</span>
+                </div>
+                <div class="batch-row">
+                  <span class="mono">MariaDB 12.0</span>
+                  <div class="batch-prog"><i style="width:78%"></i></div>
+                  <span class="batch-status dl mono">78%</span>
+                </div>
+                <div class="batch-row">
+                  <span class="mono">phpMyAdmin 5.2</span>
+                  <span class="batch-status queue" data-i18n="batchQueued">Queued</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 1-Click Recommended PHP Config Visual Card -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="phpCfgPill">1-Click PHP Config</span>
+                <h3 data-i18n="phpCfgTitle">Recommended php.ini in one click</h3>
+                <p data-i18n="phpCfgSub">Auto-tunes memory, uploads, OPcache, timezone, and essential Laravel/WordPress extensions without editing raw INI lines by hand.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel" dir="ltr">
+              <div class="panel-top-row">
+                <span class="mono panel-file">php-8.4.5-nts/php.ini</span>
+                <button type="button" class="mini-action-btn active" id="php-preset-btn" data-i18n="phpPresetApplied">Recommended Applied ✓</button>
+              </div>
+
+              <div class="ini-grid" id="php-ini-grid">
+                <div class="ini-cell"><small>memory_limit</small><strong class="mono" data-rec="512M" data-def="128M">512M</strong></div>
+                <div class="ini-cell"><small>upload_max_filesize</small><strong class="mono" data-rec="128M" data-def="2M">128M</strong></div>
+                <div class="ini-cell"><small>max_execution_time</small><strong class="mono" data-rec="120s" data-def="30s">120s</strong></div>
+                <div class="ini-cell"><small>opcache.enable</small><strong class="mono accent-val" data-rec="1 (JIT)" data-def="0 (Off)">1 (JIT)</strong></div>
+              </div>
+
+              <div class="ext-strip">
+                <span class="ext-chip on">pdo_mysql</span>
+                <span class="ext-chip on">mbstring</span>
+                <span class="ext-chip on">curl</span>
+                <span class="ext-chip on">intl</span>
+                <span class="ext-chip on">zip</span>
+                <span class="ext-chip on">gd</span>
+                <span class="ext-chip on">openssl</span>
+                <span class="ext-chip on">fileinfo</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Section 2: Rich Feature Deep-Dive Showcase -->
+    <section id="features" class="container section">
+      <div class="section-head reveal">
+        <span class="sec-kicker" data-i18n="featKicker">DEEP-DIVE WORKSTATION</span>
+        <h2 data-i18n="featTitle">Engineered for real daily workflows.</h2>
+        <p data-i18n="featSub">
+          From trusted local HTTPS and a searchable localhost portal to instant Cloudflare tunnels, phpMyAdmin integration, and live error diagnostics.
+        </p>
+      </div>
+
+      <!-- Row 1: Built-in Localhost Dashboard + Zero-Config HTTPS & .test -->
+      <div class="split-2">
+        <!-- Built-in Localhost Dashboard (www/index.php) Interactive Preview -->
+        <div class="bezel-shell reveal">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="lhPill">Built-in www/index.php</span>
+                <h3 data-i18n="lhTitle">Modern Localhost Dashboard</h3>
+                <p data-i18n="lhSub">Every workspace ships with a crisp localhost portal featuring instant live search, runtime stat pills, Grid/List switching, and color-coded project avatars.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel browser-mock" dir="ltr">
+              <div class="bm-bar">
+                <div class="mw-dots"><i></i><i></i><i></i></div>
+                <span class="bm-url mono">http://localhost</span>
+                <div class="bm-view-toggle" role="group" aria-label="Project layout view">
+                  <button type="button" class="vt-btn active" data-lh-view="grid" aria-label="Grid view">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+                  </button>
+                  <button type="button" class="vt-btn" data-lh-view="list" aria-label="List view">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="bm-stats mono">
+                <span>PHP 8.4</span>
+                <span>Apache/2.4</span>
+                <span>512M</span>
+                <span>64-bit</span>
+              </div>
+
+              <div class="bm-search-wrap">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <input id="lh-search" type="text" placeholder="Filter projects (try laravel, api, wp)..." data-i18n-placeholder="lhSearchPh" autocomplete="off" />
+              </div>
+
+              <div class="bm-projects grid-mode" id="lh-projects">
+                <div class="bm-proj" data-name="api.test rest">
+                  <b class="av c1">A</b>
+                  <div class="bm-proj-meta"><strong class="mono">api.test</strong><small>REST API • HTTPS</small></div>
+                  <span class="bm-go">↗</span>
+                </div>
+                <div class="bm-proj" data-name="laravel-app.test laravel">
+                  <b class="av c2">L</b>
+                  <div class="bm-proj-meta"><strong class="mono">laravel-app.test</strong><small>Laravel 12 • HTTPS</small></div>
+                  <span class="bm-go">↗</span>
+                </div>
+                <div class="bm-proj" data-name="wp-studio.test wordpress">
+                  <b class="av c3">W</b>
+                  <div class="bm-proj-meta"><strong class="mono">wp-studio.test</strong><small>WordPress • HTTPS</small></div>
+                  <span class="bm-go">↗</span>
+                </div>
+                <div class="bm-proj" data-name="neo-shop.test ecommerce">
+                  <b class="av c4">N</b>
+                  <div class="bm-proj-meta"><strong class="mono">neo-shop.test</strong><small>Commerce • HTTPS</small></div>
+                  <span class="bm-go">↗</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Zero-Config HTTPS & .test Domains + VHost Editor -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="sslPill">Zero-Config HTTPS &amp; .test</span>
+                <h3 data-i18n="sslTitle">Auto Hosts Watcher &amp; VHost Editor</h3>
+                <p data-i18n="sslSub">Drop a folder in <code>www/</code> and NeoLocalServer signs a trusted SAN certificate, syncs Windows <code>hosts</code>, and validates Apache VHosts with <code>httpd -t</code>.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel" dir="ltr">
+              <div class="ssl-cert-card">
+                <div class="ssl-lock">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                </div>
+                <div class="ssl-meta">
+                  <strong class="mono">NeoLocalServer Local Root CA</strong>
+                  <small class="mono">SAN: localhost, 127.0.0.1, *.test • TLS 1.3</small>
+                </div>
+                <span class="ssl-valid" data-i18n="sslTrusted">Trusted</span>
+              </div>
+
+              <div class="watcher-line mono">
+                <i class="status-dot emerald"></i>
+                <span>www/neo-shop</span>
+                <span class="w-arrow">→</span>
+                <span class="w-domain">https://neo-shop.test</span>
+              </div>
+
+              <pre class="code-box mono"><span class="c-muted"># sites-enabled/neo-shop.test.conf</span>
+<span class="c-key">&lt;VirtualHost</span> *:443<span class="c-key">&gt;</span>
+  ServerName   neo-shop.test
+  DocumentRoot "C:/NeoLocalServer/www/neo-shop/public"
+  SSLEngine    on
+<span class="c-key">&lt;/VirtualHost&gt;</span></pre>
+
+              <div class="code-line mono">
+                <span>httpd -t</span>
+                <span class="ok-pill">✓ Syntax OK</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Database Manager & phpMyAdmin + Instant Cloudflare Quick Tunnel -->
+      <div class="split-2 mt-20">
+        <!-- Database Manager & phpMyAdmin Integration -->
+        <div class="bezel-shell reveal">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="dbPill">Databases &amp; phpMyAdmin</span>
+                <h3 data-i18n="dbTitle">Manage MariaDB &amp; MySQL effortlessly</h3>
+                <p data-i18n="dbSub">Inspect live schemas, launch phpMyAdmin or HeidiSQL / SQL CLI in one click, capture instant <code>.sql</code> snapshots, and create or drop databases safely.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel" dir="ltr">
+              <div class="db-toolbar">
+                <span class="db-action primary mono">phpMyAdmin ↗</span>
+                <span class="db-action mono">HeidiSQL / CLI</span>
+                <span class="db-action mono" data-i18n="dbBtnSnap">Snapshot .sql</span>
+                <span class="db-action accent mono" data-i18n="dbBtnNew">+ Create DB</span>
+              </div>
+
+              <div class="db-rows">
+                <div class="db-row">
+                  <div class="db-name">
+                    <i class="status-dot emerald"></i>
+                    <strong class="mono">neo_shop_local</strong>
+                  </div>
+                  <span class="mono db-info">24 tables • 18.4 MB</span>
+                  <span class="db-mini-act mono">.sql</span>
+                </div>
+                <div class="db-row">
+                  <div class="db-name">
+                    <i class="status-dot emerald"></i>
+                    <strong class="mono">laravel_api_v2</strong>
+                  </div>
+                  <span class="mono db-info">16 tables • 9.2 MB</span>
+                  <span class="db-mini-act mono">.sql</span>
+                </div>
+                <div class="db-row">
+                  <div class="db-name">
+                    <i class="status-dot emerald"></i>
+                    <strong class="mono">wp_studio_db</strong>
+                  </div>
+                  <span class="mono db-info">12 tables • 14.1 MB</span>
+                  <span class="db-mini-act mono">.sql</span>
+                </div>
+              </div>
+
+              <div class="db-foot mono">
+                <span>MariaDB 12.0 :3306 • root@127.0.0.1</span>
+                <span class="ok-txt">/phpmyadmin Ready</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Instant Public Internet Sharing (Cloudflare Quick Tunnel) -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core feat-card">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="tunPill">Cloudflare Quick Tunnel</span>
+                <h3 data-i18n="tunTitle">Share localhost on the public internet</h3>
+                <p data-i18n="tunSub">Expose any local <code>.test</code> site to a temporary HTTPS <code>trycloudflare.com</code> URL with an instant scannable QR code — zero Cloudflare account required.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel tunnel-panel" dir="ltr">
+              <div class="tunnel-left">
+                <div class="tunnel-route mono">
+                  <span class="tr-local">https://neo-shop.test</span>
+                  <span class="tr-arrow">↓ cloudflared</span>
+                </div>
+
+                <div class="tunnel-url-box">
+                  <i class="status-dot cobalt"></i>
+                  <span class="mono" id="tunnel-url-text">https://amber-prism-4821.trycloudflare.com</span>
+                </div>
+
+                <div class="tunnel-actions">
+                  <button type="button" class="mini-action-btn active" id="copy-tunnel-btn" data-i18n="tunCopy">Copy Public URL</button>
+                  <span class="zero-acct-pill" data-i18n="tunZeroAcct">Zero Account Needed</span>
+                </div>
+              </div>
+
+              <div class="tunnel-qr" aria-label="Sample tunnel QR preview">
+                <!-- Clean deterministic SVG QR graphic -->
+                <svg viewBox="0 0 84 84" class="qr-svg" role="img" aria-label="QR Code">
+                  <rect width="84" height="84" rx="8" fill="#ffffff"/>
+                  <g fill="#0b0f19">
+                    <path d="M8 8h20v20H8zm4 4v12h12V12zm4 4h4v4h-4z"/>
+                    <path d="M56 8h20v20H56zm4 4v12h12V12zm4 4h4v4h-4z"/>
+                    <path d="M8 56h20v20H8zm4 4v12h12V60zm4 4h4v4h-4z"/>
+                    <rect x="34" y="8" width="4" height="4"/><rect x="42" y="8" width="8" height="4"/>
+                    <rect x="34" y="16" width="8" height="4"/><rect x="46" y="16" width="4" height="8"/>
+                    <rect x="34" y="24" width="4" height="8"/><rect x="42" y="28" width="8" height="4"/>
+                    <rect x="8" y="34" width="8" height="4"/><rect x="20" y="34" width="8" height="4"/>
+                    <rect x="12" y="42" width="12" height="4"/><rect x="28" y="38" width="4" height="12"/>
+                    <rect x="36" y="36" width="12" height="12" fill="#2563eb"/><rect x="40" y="40" width="4" height="4" fill="#ffffff"/>
+                    <rect x="52" y="34" width="8" height="4"/><rect x="64" y="34" width="12" height="4"/>
+                    <rect x="56" y="42" width="4" height="10"/><rect x="64" y="42" width="8" height="4"/>
+                    <rect x="72" y="46" width="4" height="8"/>
+                    <rect x="34" y="54" width="8" height="4"/><rect x="46" y="54" width="6" height="8"/>
+                    <rect x="34" y="62" width="4" height="14"/><rect x="42" y="66" width="10" height="4"/>
+                    <rect x="56" y="58" width="8" height="8"/><rect x="68" y="58" width="8" height="4"/>
+                    <rect x="64" y="68" width="12" height="8"/><rect x="52" y="72" width="8" height="4"/>
+                  </g>
+                </svg>
+                <small data-i18n="tunScan">Scan on Mobile</small>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 3: One-Click Migration Wizard + Live Monitoring, Debug & Bug Tracker -->
+      <div class="split-2 mt-20">
+        <!-- One-Click Migration Wizard -->
+        <div class="bezel-shell reveal">
+          <div class="bezel-core feat-card tinted">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag" data-i18n="migPill">Migration Wizard</span>
+                <h3 data-i18n="migTitle">Migrate from Laragon, WAMP, or XAMPP</h3>
+                <p data-i18n="migSub">Link existing projects in-place with Zero-Copy mode or perform a Full Safe Copy with automatic MariaDB/MySQL <code>datadir</code> rewriting — without touching your source folder.</p>
+              </div>
+            </div>
+
+            <div class="ui-panel" dir="ltr">
+              <div class="mig-controls">
+                <div class="seg-bar compact" role="group" aria-label="Migration source">
+                  <button type="button" class="seg-btn active" data-mig-src="laragon">Laragon</button>
+                  <button type="button" class="seg-btn" data-mig-src="wamp">WAMP</button>
+                  <button type="button" class="seg-btn" data-mig-src="xampp">XAMPP</button>
+                </div>
+                <div class="seg-bar compact" role="group" aria-label="Migration mode">
+                  <button type="button" class="seg-btn active" data-mig-mode="link" data-i18n="migModeLink">Zero-Copy</button>
+                  <button type="button" class="seg-btn" data-mig-mode="copy" data-i18n="migModeCopy">Full Copy</button>
+                </div>
+              </div>
+
+              <div class="pipeline mono">
+                <span id="mig-src-path">C:\laragon</span>
+                <i class="pipe-line"></i>
+                <span class="pipe-target">C:\NeoLocalServer</span>
+              </div>
+
+              <div class="mig-inventory">
+                <div class="mig-stat"><strong class="mono" id="mig-sites">34</strong><span data-i18n="migStatSites">Sites</span></div>
+                <div class="mig-stat"><strong class="mono" id="mig-phps">3</strong><span data-i18n="migStatPhp">PHP Builds</span></div>
+                <div class="mig-stat"><strong class="mono" id="mig-dbs">8</strong><span data-i18n="migStatDb">Databases</span></div>
+              </div>
+
+              <div class="mig-note" id="mig-note" data-i18n="migNoteLink">
+                Non-destructive in-place link — source directory remains 100% untouched.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Monitoring, Debug & Built-in Bug Tracker -->
+        <div class="bezel-shell reveal delay-1">
+          <div class="bezel-core feat-card dark-console">
+            <div class="fc-head">
+              <div>
+                <span class="pill-tag console-pill" data-i18n="dbgPill">Monitor, Debug &amp; Bug Tracker</span>
+                <h3 data-i18n="dbgTitle">Live telemetry, port killer &amp; stack traces</h3>
+                <p data-i18n="dbgSub">Watch real-time CPU/RAM sparklines, resolve port conflicts with Safe Kill, inspect structured PHP stack traces, and capture errors directly into per-site bug tickets.</p>
+              </div>
+            </div>
+
+            <div class="console-grid" dir="ltr">
+              <div class="spark-cards">
+                <div class="spark-card">
+                  <div class="spark-head"><span>CPU</span><strong class="mono">4.2%</strong></div>
+                  <svg viewBox="0 0 120 30" class="spark-svg" preserveAspectRatio="none">
+                    <path d="M0 24 L15 21 L30 23 L45 15 L60 18 L75 12 L90 16 L105 11 L120 14" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M0 24 L15 21 L30 23 L45 15 L60 18 L75 12 L90 16 L105 11 L120 14 L120 30 L0 30 Z" fill="rgba(59,130,246,0.16)"/>
+                  </svg>
+                </div>
+                <div class="spark-card">
+                  <div class="spark-head"><span>RAM</span><strong class="mono">37.8 MB</strong></div>
+                  <svg viewBox="0 0 120 30" class="spark-svg" preserveAspectRatio="none">
+                    <path d="M0 22 L18 22 L36 20 L54 19 L72 20 L90 18 L108 18 L120 17" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                    <path d="M0 22 L18 22 L36 20 L54 19 L72 20 L90 18 L108 18 L120 17 L120 30 L0 30 Z" fill="rgba(16,185,129,0.14)"/>
+                  </svg>
+                </div>
+              </div>
+
+              <div class="port-strip mono">
+                <span>:3306 • mysqld.exe (PID 4120)</span>
+                <span class="kill-pill" data-i18n="dbgSafeKill">Port Inspector</span>
+              </div>
+
+              <pre class="mini-trace mono"><span class="t-err">FATAL</span> Call to undefined method Cart::applyTax()
+  ↳ app/Http/OrderController.php:42
+  ↳ #0 routes/checkout.php(19)</pre>
+
+              <div class="bug-ticket-row">
+                <span class="bug-id mono">#14</span>
+                <span class="bug-title">neo-shop.test — Checkout 500</span>
+                <span class="bug-status" data-i18n="dbgTicketOpen">Bug Tracker • Open</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 4: Interactive System Tray Health Beacon (Span 2) + Seamless In-Place Updates (Span 1) -->
+      <div class="bento-grid mt-20">
+        <!-- Cell 1 (Span 2): Interactive Live System Tray Health Beacon -->
         <div class="bezel-shell span-2 reveal">
           <div class="bezel-core bento-card sim-card">
             <div class="bc-head">
               <div>
-                <h3 data-i18n="simTitle">Live Tray Status Beacon</h3>
-                <p data-i18n="simSub">Toggle services below to see how the taskbar tray icon changes color in real time.</p>
+                <span class="pill-tag" data-i18n="trayPill">Dynamic System Tray</span>
+                <h3 data-i18n="simTitle">Live color-coded Tray Health Beacon</h3>
+                <p data-i18n="simSub">Toggle services below to see the taskbar tray icon (and the floating hero beacon) update live across Emerald, Amber, and Slate states.</p>
               </div>
               <div class="tray-sim-badge" id="sim-badge">
                 <span class="tray-beacon emerald" id="sim-dot"></span>
                 <span id="sim-status" data-i18n="simAll">All Running</span>
               </div>
             </div>
-            <div class="sim-switches">
+
+            <div class="sim-switches" dir="ltr">
               <button type="button" class="sim-btn on" data-sim-svc="apache">
                 <span class="sim-meta"><b>Apache 2.4</b><small class="mono">:80 / :443</small></span>
                 <i class="sw"></i>
@@ -192,56 +797,41 @@
                 <span class="sim-meta"><b>Mailpit 1.34</b><small class="mono">:1025 / :8025</small></span>
                 <i class="sw"></i>
               </button>
-              <button type="button" class="sim-btn on" data-sim-svc="memcached">
-                <span class="sim-meta"><b>Memcached</b><small class="mono">:11211</small></span>
+              <button type="button" class="sim-btn on" data-sim-svc="tunnel">
+                <span class="sim-meta"><b>Cloudflare Tunnel</b><small class="mono">trycloudflare.com</small></span>
                 <i class="sw"></i>
               </button>
             </div>
-          </div>
-        </div>
 
-        <!-- Cell 2: Zero-Copy Migration -->
-        <div class="bezel-shell reveal delay-1">
-          <div class="bezel-core bento-card tinted">
-            <h3 data-i18n="migTitle">Zero-Copy Migration</h3>
-            <p data-i18n="migSub">Import from Laragon, WAMP, or XAMPP — link in place or copy safely with automatic MariaDB datadir rewriting.</p>
-            <div class="pipeline mono">
-              <span>C:\laragon</span>
-              <i class="pipe-line"></i>
-              <span class="pipe-target">C:\NeoLocalServer</span>
+            <div class="tray-menu-strip">
+              <span data-i18n="trayMenu1">Start / Stop All</span>
+              <span data-i18n="trayMenu2">Sites Submenu ▸</span>
+              <span data-i18n="trayMenu3">Services Submenu ▸</span>
+              <span data-i18n="trayMenu4">Check for Updates</span>
             </div>
           </div>
         </div>
 
-        <!-- Cell 3: Auto-Watch & Editors -->
-        <div class="bezel-shell reveal">
-          <div class="bezel-core bento-card">
-            <h3 data-i18n="watchTitle">Auto-Watch &amp; Config Editors</h3>
-            <p data-i18n="watchSub">Detects new folders in <code>www/</code> automatically. Includes 1-click Windows <code>hosts</code> editor and Apache <code>sites-enabled</code> editor with <code>httpd -t</code> validation.</p>
-            <div class="code-line mono">httpd -t  →  Syntax OK</div>
-          </div>
-        </div>
-
-        <!-- Cell 4: Debug & Bug Tracker -->
+        <!-- Cell 2 (Span 1): Seamless In-Place NSIS Updates & Auto-Updater -->
         <div class="bezel-shell reveal delay-1">
-          <div class="bezel-core bento-card dark-console">
-            <h3 data-i18n="dbgTitle">Debug Center &amp; Bug Tracker</h3>
-            <p data-i18n="dbgSub">Structured PHP/Apache/MySQL log parser, Xdebug controls, <code>php -l</code> upgrade checks, and 1-click log-to-ticket capture.</p>
-            <pre class="mini-trace mono"><span class="t-err">FATAL</span> Call to undefined function()
-  ↳ app/Http/Order.php:42
-  ↳ #0 checkout.php(19)</pre>
-          </div>
-        </div>
-
-        <!-- Cell 5: Auto-Updater & Releases -->
-        <div class="bezel-shell reveal delay-2">
           <div class="bezel-core bento-card">
-            <h3 data-i18n="updTitle">GitHub Auto-Updater</h3>
-            <p data-i18n="updSub">Checks GitHub Releases automatically, downloads and launches the NSIS upgrade, and displays What's New after restart.</p>
-            <div class="ver-row mono">
-              <span class="ver-old">v1.0.0</span>
-              <span>→</span>
-              <span class="ver-new">v1.1.0</span>
+            <div>
+              <span class="pill-tag" data-i18n="updPill">Seamless NSIS Upgrades</span>
+              <h3 data-i18n="updTitle">In-Place Updates &amp; Auto-Updater</h3>
+              <p data-i18n="updSub">Installs to <code>C:\NeoLocalServer</code> and upgrades binaries in-place from GitHub Releases without uninstalling or touching your workspace data.</p>
+            </div>
+
+            <div class="preserve-grid mono" dir="ltr">
+              <div class="pres-item"><b>www/</b><span data-i18n="presKept">Preserved</span></div>
+              <div class="pres-item"><b>bin/</b><span data-i18n="presKept">Preserved</span></div>
+              <div class="pres-item"><b>data/</b><span data-i18n="presKept">Preserved</span></div>
+            </div>
+
+            <div class="ver-row mono" dir="ltr">
+              <span class="ver-old">v1.1.1</span>
+              <span class="ver-arrow">→</span>
+              <span class="ver-new">v1.2.0</span>
+              <span class="ver-badge" data-i18n="updChangelog">In-App Changelog</span>
             </div>
           </div>
         </div>
@@ -251,7 +841,9 @@
     <!-- Comparison Matrix -->
     <section id="compare" class="container section">
       <div class="section-head reveal">
+        <span class="sec-kicker" data-i18n="cmpKicker">BENCHMARK COMPARISON</span>
         <h2 data-i18n="cmpTitle">Built beyond legacy stacks</h2>
+        <p data-i18n="cmpSub">Native Rust performance combined with modern developer tools that older local servers require plugins or manual scripts to replicate.</p>
       </div>
       <div class="bezel-shell reveal">
         <div class="bezel-core table-wrap">
@@ -266,29 +858,118 @@
               </tr>
             </thead>
             <tbody>
-              <tr><td data-i18n="c1">Rust + Tauri 2 native engine</td><td class="hl">Yes</td><td>No</td><td>No</td><td>Yes</td></tr>
-              <tr><td data-i18n="c2">Zero-copy Laragon link mode</td><td class="hl">Yes</td><td>—</td><td>No</td><td>No</td></tr>
-              <tr><td data-i18n="c3">Color-coded dynamic tray beacon</td><td class="hl">Yes</td><td>No</td><td>No</td><td>Partial</td></tr>
-              <tr><td data-i18n="c4">Inline hosts &amp; Apache VHost editor</td><td class="hl">Yes</td><td>Partial</td><td>Manual</td><td>Partial</td></tr>
-              <tr><td data-i18n="c5">Per-site Bug Tracker &amp; log capture</td><td class="hl">Yes</td><td>No</td><td>No</td><td>No</td></tr>
-              <tr><td data-i18n="c6">GitHub Auto-Updater + Changelog</td><td class="hl">Yes</td><td>Manual</td><td>No</td><td>Yes</td></tr>
+              <tr>
+                <td data-i18n="c1">Rust + Tauri 2 native engine (~38 MB RAM)</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valYes">Yes</td>
+              </tr>
+              <tr>
+                <td data-i18n="c2">Smart Runtime Advisor (x64/VC++/TS vs NTS) &amp; Batch Queue</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valPartial">Partial</td>
+              </tr>
+              <tr>
+                <td data-i18n="c3">Built-in searchable localhost dashboard (www/index.php)</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valNo">No</td>
+              </tr>
+              <tr>
+                <td data-i18n="c4">Zero-config .test HTTPS + inline hosts &amp; VHost editor</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valManual">Manual</td>
+                <td data-i18n="valPartial">Partial</td>
+              </tr>
+              <tr>
+                <td data-i18n="c5">Database Manager + 1-click phpMyAdmin &amp; .sql snapshots</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valPartial">Partial</td>
+              </tr>
+              <tr>
+                <td data-i18n="c6">Instant Cloudflare Quick Tunnel + QR code (zero account)</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valPartial">Partial</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valNo">No</td>
+              </tr>
+              <tr>
+                <td data-i18n="c7">Zero-copy Laragon / WAMP / XAMPP Migration Wizard</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td>—</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valNo">No</td>
+              </tr>
+              <tr>
+                <td data-i18n="c8">Live CPU/RAM monitor, port killer &amp; per-site Bug Tracker</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valPartial">Partial</td>
+              </tr>
+              <tr>
+                <td data-i18n="c9">Seamless in-place NSIS updates &amp; dynamic Tray Beacon</td>
+                <td class="hl" data-i18n="valYes">Yes</td>
+                <td data-i18n="valManual">Manual</td>
+                <td data-i18n="valNo">No</td>
+                <td data-i18n="valPartial">Partial</td>
+              </tr>
             </tbody>
           </table>
         </div>
       </div>
     </section>
 
-    <!-- Release History / Changelog -->
+    <!-- Release History / Changelog (Balanced 2x2 Grid) -->
     <section id="changelog" class="container section">
       <div class="section-head reveal">
+        <span class="sec-kicker" data-i18n="relKicker">VERSION HISTORY</span>
         <h2 data-i18n="relTitle">Release timeline</h2>
       </div>
       <div class="timeline reveal">
         <div class="bezel-shell">
+          <div class="bezel-core tl-item tl-featured">
+            <div class="tl-head">
+              <strong class="mono">v1.2.0</strong>
+              <span class="tl-tag" data-i18n="tlLatest">Latest</span>
+              <span class="mono tl-date">2026-12-19</span>
+            </div>
+            <ul data-i18n-list="rel120">
+              <li>Instant public sharing via <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + live QR code, zero account needed.</li>
+              <li>Modernized built-in <code>www/index.php</code> localhost dashboard with live search, Grid/List toggle, runtime stat pills, and colored initial avatars.</li>
+              <li>Official vector brand icons across services, 1-click localhost launcher, and 1-click Recommended PHP Config preset.</li>
+              <li>Seamless NSIS in-place upgrades preserving <code>www/</code>, <code>bin/</code>, and <code>data/</code> without uninstalling.</li>
+              <li>Expanded Database Manager with 1-click phpMyAdmin, HeidiSQL/CLI launch, and <code>.sql</code> snapshots.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v1.1.1</strong>
+              <span class="mono tl-date">2026-12-19</span>
+            </div>
+            <ul data-i18n-list="rel111">
+              <li>First-Run Stack Setup Wizard with Online Recommended Stack and instant offline import from <code>C:\laragon</code>.</li>
+              <li>Multi-Select Batch Runtime Installer with live progress (<code>Queued → Downloading → Ready</code>).</li>
+              <li>Ready-to-use auto-configuration for <code>php.ini</code>, <code>my.ini</code>, <code>config.inc.php</code>, and Apache/Nginx aliases.</li>
+              <li>First-class <strong>phpMyAdmin</strong> tab in Runtimes with 1-click alias toggle and version switching.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell">
           <div class="bezel-core tl-item">
             <div class="tl-head">
               <strong class="mono">v1.1.0</strong>
-              <span class="tl-tag" data-i18n="tlLatest">Latest</span>
               <span class="mono tl-date">2026-12-19</span>
             </div>
             <ul data-i18n-list="rel110">
@@ -296,11 +977,11 @@
               <li>Default Windows Setup install directory set to <code>C:\NeoLocalServer</code>.</li>
               <li>Color-coded dynamic System Tray icon and full pro right-click menu.</li>
               <li>Built-in GitHub Auto-Updater with automatic What's New release notes.</li>
-              <li>Cobalt &amp; Titanium theme overhaul replacing green defaults.</li>
-              <li>Motion-choreographed bilingual (EN / فارسی) parallax website.</li>
+              <li>Obsidian Cobalt &amp; Graphite Amber theme overhaul.</li>
             </ul>
           </div>
         </div>
+
         <div class="bezel-shell">
           <div class="bezel-core tl-item">
             <div class="tl-head">
@@ -309,8 +990,8 @@
             </div>
             <ul data-i18n-list="rel100">
               <li>Initial Rust + Tauri 2 release (~38 MB RAM footprint).</li>
-              <li>Apache, Nginx, MariaDB (default), Redis, Memcached, Mailpit management.</li>
-              <li>Laragon / WAMP / XAMPP Migration Wizard, Root CA HTTPS, QR preview, and Bug Tracker.</li>
+              <li>Apache, Nginx, MariaDB (default), MySQL, PostgreSQL, MongoDB, Redis, Memcached, and Mailpit management.</li>
+              <li>Laragon / WAMP / XAMPP Migration Wizard, Root CA HTTPS, QR preview, and per-site Bug Tracker.</li>
             </ul>
           </div>
         </div>
@@ -319,12 +1000,20 @@
   </main>
 
   <footer class="container footer">
-    <div class="brand">
-      <img src="./icon.svg" alt="" class="brand-mark sm" />
-      <span>NeoLocalServer</span>
+    <div class="footer-left">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-mark sm" />
+        <span>NeoLocalServer</span>
+      </div>
+      <span class="footer-sep" aria-hidden="true">•</span>
+      <span class="footer-mit" data-i18n="footerNote">Open source under MIT</span>
     </div>
-    <p data-i18n="footerNote">Open source under MIT • Crafted with Rust, Tauri 2, and precision motion.</p>
-    <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noreferrer" class="footer-link">github.com/mr-shady/NeoLocalServer</a>
+
+    <div class="footer-center">
+      <span class="footer-credit" data-i18n="footerCredit">Developed by <a href="https://reza-nemati.ir" target="_blank" rel="noopener noreferrer">Reza Nemati</a></span>
+    </div>
+
+    <a href="https://github.com/mr-shady/NeoLocalServer" target="_blank" rel="noopener noreferrer" class="footer-link" dir="ltr">github.com/mr-shady/NeoLocalServer</a>
   </footer>
 
   <script src="./app.js"></script>

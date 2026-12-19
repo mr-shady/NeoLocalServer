@@ -60,6 +60,7 @@ export interface AppConfig {
   auto_check_updates?: boolean;
   last_seen_version?: string | null;
   setup_wizard_completed?: boolean;
+  config_version?: number;
 }
 
 export interface RuntimeEntry {
@@ -303,7 +304,7 @@ export interface CatalogItem {
 export interface InstallProgress {
   item_id?: string;
   task: string;
-  stage?: "downloading" | "extracting" | "configuring" | "done" | "error";
+  stage?: "downloading" | "extracting" | "configuring" | "done" | "error" | "cancelled";
   percent: number;
   message: string;
 }
@@ -420,6 +421,27 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateProgress {
+  percent: number;
+  message: string;
+}
+
+export interface ActiveTunnelInfo {
+  site_name: string;
+  domain: string;
+  local_url: string;
+  public_url: string;
+  provider: string;
+  pid: number;
+  started_at: string;
+}
+
+export interface TunnelStatus {
+  cloudflared_installed: boolean;
+  cloudflared_path?: string | null;
+  active_tunnels: ActiveTunnelInfo[];
+}
+
+export interface TunnelProgress {
   percent: number;
   message: string;
 }

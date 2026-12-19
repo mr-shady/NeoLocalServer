@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tauri::Emitter;
 use walkdir::WalkDir;
 
@@ -38,15 +40,15 @@ pub struct InstallProgress {
 pub fn get_runtime_catalog() -> Vec<CatalogItem> {
     vec![
         CatalogItem {
-            id: "php-8.4-nts".into(),
-            category: "php".into(),
-            label: "PHP 8.4.5 (NTS x64 VS17)".into(),
-            version: "8.4.5".into(),
-            folder_name: "php-8.4.5-nts-Win32-vs17-x64".into(),
-            url: "https://windows.php.net/downloads/releases/archives/php-8.4.5-nts-Win32-vs17-x64.zip".into(),
-            note: "Latest PHP — best for Nginx FastCGI & Apache mod_fcgid".into(),
+            id: "apache-2.4".into(),
+            category: "apache".into(),
+            label: "Apache 2.4.66 (Win64 VS17)".into(),
+            version: "2.4.66".into(),
+            folder_name: "httpd-2.4.66-251206-win64-VS17".into(),
+            url: "https://www.apachelounge.com/download/VS17/binaries/httpd-2.4.66-251206-win64-VS17.zip".into(),
+            note: "Default web server — HTTPS, .htaccess, auto Virtual Hosts & mod_php".into(),
             recommended: true,
-            size_hint: "~31 MB".into(),
+            size_hint: "~12 MB".into(),
         },
         CatalogItem {
             id: "php-8.4-ts".into(),
@@ -55,8 +57,8 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             version: "8.4.5".into(),
             folder_name: "php-8.4.5-Win32-vs17-x64".into(),
             url: "https://windows.php.net/downloads/releases/archives/php-8.4.5-Win32-vs17-x64.zip".into(),
-            note: "Latest PHP — required for Apache mod_php".into(),
-            recommended: false,
+            note: "Latest PHP — pairs natively with Apache mod_php".into(),
+            recommended: true,
             size_hint: "~31 MB".into(),
         },
         CatalogItem {
@@ -66,9 +68,20 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             version: "8.3.16".into(),
             folder_name: "php-8.3.16-Win32-vs16-x64".into(),
             url: "https://windows.php.net/downloads/releases/archives/php-8.3.16-Win32-vs16-x64.zip".into(),
-            note: "LTS favorite for WordPress & Laravel".into(),
+            note: "LTS favorite for WordPress & Laravel with Apache".into(),
             recommended: true,
             size_hint: "~30 MB".into(),
+        },
+        CatalogItem {
+            id: "php-8.4-nts".into(),
+            category: "php".into(),
+            label: "PHP 8.4.5 (NTS x64 VS17)".into(),
+            version: "8.4.5".into(),
+            folder_name: "php-8.4.5-nts-Win32-vs17-x64".into(),
+            url: "https://windows.php.net/downloads/releases/archives/php-8.4.5-nts-Win32-vs17-x64.zip".into(),
+            note: "Latest PHP NTS — for Nginx FastCGI & Apache mod_fcgid".into(),
+            recommended: false,
+            size_hint: "~31 MB".into(),
         },
         CatalogItem {
             id: "php-8.3-nts".into(),
@@ -93,14 +106,25 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             size_hint: "~88 MB".into(),
         },
         CatalogItem {
+            id: "phpmyadmin-5.2".into(),
+            category: "phpmyadmin".into(),
+            label: "phpMyAdmin 5.2.2 (All Languages)".into(),
+            version: "5.2.2".into(),
+            folder_name: "phpmyadmin".into(),
+            url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.zip".into(),
+            note: "Web database manager auto-configured at /phpmyadmin".into(),
+            recommended: true,
+            size_hint: "~14 MB".into(),
+        },
+        CatalogItem {
             id: "nginx-1.27".into(),
             category: "nginx".into(),
             label: "Nginx 1.27.4 (Windows)".into(),
             version: "1.27.4".into(),
             folder_name: "nginx-1.27.4".into(),
             url: "https://nginx.org/download/nginx-1.27.4.zip".into(),
-            note: "Lightweight high-concurrency web server (pairs with PHP NTS)".into(),
-            recommended: true,
+            note: "Optional lightweight web server (pairs with PHP NTS)".into(),
+            recommended: false,
             size_hint: "~2 MB".into(),
         },
         CatalogItem {
@@ -111,7 +135,7 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             folder_name: "1.22.3".into(),
             url: "https://github.com/axllent/mailpit/releases/download/v1.22.3/mailpit-windows-amd64.zip".into(),
             note: "Local SMTP catcher with Web UI on :8025".into(),
-            recommended: true,
+            recommended: false,
             size_hint: "~11 MB".into(),
         },
         CatalogItem {
@@ -126,15 +150,26 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             size_hint: "~5 MB".into(),
         },
         CatalogItem {
-            id: "phpmyadmin-5.2".into(),
-            category: "phpmyadmin".into(),
-            label: "phpMyAdmin 5.2.2 (All Languages)".into(),
-            version: "5.2.2".into(),
-            folder_name: "phpmyadmin".into(),
-            url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.zip".into(),
-            note: "Web database manager auto-configured at /phpmyadmin".into(),
-            recommended: true,
-            size_hint: "~14 MB".into(),
+            id: "postgresql-17".into(),
+            category: "postgresql".into(),
+            label: "PostgreSQL 17.4 (WinX64 Portable)".into(),
+            version: "17.4".into(),
+            folder_name: "postgresql-17.4-winx64".into(),
+            url: "https://get.enterprisedb.com/postgresql/postgresql-17.4-1-windows-x64-binaries.zip".into(),
+            note: "Portable relational database server on :5432".into(),
+            recommended: false,
+            size_hint: "~245 MB".into(),
+        },
+        CatalogItem {
+            id: "mongodb-8.0".into(),
+            category: "mongodb".into(),
+            label: "MongoDB 8.0.8 Community (WinX64)".into(),
+            version: "8.0.8".into(),
+            folder_name: "mongodb-8.0.8-winx64".into(),
+            url: "https://fastdl.mongodb.org/windows/mongodb-windows-x86_64-8.0.8.zip".into(),
+            note: "Document NoSQL database server on :27017".into(),
+            recommended: false,
+            size_hint: "~320 MB".into(),
         },
     ]
 }
@@ -246,6 +281,15 @@ pub fn auto_configure_after_install(
         "apache" => {
             if let Some(svc) = profile.services.get_mut("apache") {
                 svc.enabled = true;
+                svc.port = 80;
+                svc.ssl_port = Some(443);
+                svc.ssl_enabled = true;
+            }
+            if let Some(ng) = profile.services.get_mut("nginx") {
+                if ng.port == 80 {
+                    ng.port = 8080;
+                    ng.ssl_port = Some(8443);
+                }
             }
             profile.active_versions.apache = Some(folder_name.to_string());
         }
@@ -395,6 +439,31 @@ pub fn extract_zip_safe(zip_path: &Path, dest_dir: &Path) -> Result<usize, Strin
             extracted += 1;
         }
     }
+
+    // Unwrap nested vendor wrappers when ZIP also contains root ReadMe.txt (e.g. Apache Lounge `Apache24/`, EDB `pgsql/`).
+    for wrapper in ["Apache24", "pgsql"] {
+        let nested = dest_dir.join(wrapper);
+        if nested.join("bin").is_dir() && !dest_dir.join("bin").is_dir() {
+            if let Ok(entries) = fs::read_dir(&nested) {
+                for entry in entries.flatten() {
+                    let from = entry.path();
+                    let to = dest_dir.join(entry.file_name());
+                    if fs::rename(&from, &to).is_err() {
+                        if from.is_dir() {
+                            let _ = copy_dir_recursive(&from, &to);
+                            let _ = fs::remove_dir_all(&from);
+                        } else {
+                            let _ = fs::copy(&from, &to);
+                            let _ = fs::remove_file(&from);
+                        }
+                    }
+                }
+            }
+            let _ = fs::remove_dir_all(&nested);
+            break;
+        }
+    }
+
     Ok(extracted)
 }
 
@@ -490,12 +559,16 @@ pub async fn download_and_install_runtime(
     category: &str,
     url: &str,
     folder_name: &str,
+    cancel: &Arc<AtomicBool>,
     app: &tauri::AppHandle,
 ) -> Result<String, String> {
     validate_safe_name(category)?;
     validate_safe_name(folder_name)?;
     if !url.starts_with("https://") {
         return Err("Only HTTPS download URLs are permitted.".into());
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Err("Installation cancelled.".into());
     }
 
     let _ = app.emit(
@@ -512,7 +585,7 @@ pub async fn download_and_install_runtime(
     let tmp_zip = std::env::temp_dir()
         .join(format!("nls_dl_{}.zip", uuid::Uuid::new_v4().simple()));
     let client = reqwest::Client::builder()
-        .user_agent("NeoLocalServer/1.1")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 NeoLocalServer/1.2")
         .connect_timeout(std::time::Duration::from_secs(30))
         .read_timeout(std::time::Duration::from_secs(90))
         .build()
@@ -553,6 +626,21 @@ pub async fn download_and_install_runtime(
     let mut last_pct: u8 = 0;
 
     while let Some(chunk_res) = stream.next().await {
+        if cancel.load(Ordering::SeqCst) {
+            drop(file);
+            let _ = fs::remove_file(&tmp_zip);
+            let _ = app.emit(
+                "runtime-progress",
+                InstallProgress {
+                    item_id: item_id.into(),
+                    task: folder_name.into(),
+                    stage: "cancelled".into(),
+                    percent: 0,
+                    message: "Installation cancelled by user.".into(),
+                },
+            );
+            return Err("Installation cancelled.".into());
+        }
         let chunk = chunk_res.map_err(|e| format!("Download stream error: {e}"))?;
         file.write_all(&chunk)
             .map_err(|e| format!("Failed writing downloaded data: {e}"))?;
@@ -590,6 +678,11 @@ pub async fn download_and_install_runtime(
         }
     }
     drop(file);
+
+    if cancel.load(Ordering::SeqCst) {
+        let _ = fs::remove_file(&tmp_zip);
+        return Err("Installation cancelled.".into());
+    }
 
     let dest = if category == "phpmyadmin" {
         PathBuf::from(&profile.root_dir).join("bin").join("phpmyadmin")
@@ -633,6 +726,7 @@ pub fn import_stack_from_laragon(
     profile: &mut Profile,
     laragon_path: &str,
     categories: &[String],
+    cancel: &Arc<AtomicBool>,
     app: &tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
     let src_root = Path::new(laragon_path);
@@ -647,6 +741,9 @@ pub fn import_stack_from_laragon(
     let total = categories.len().max(1);
 
     for (idx, cat) in categories.iter().enumerate() {
+        if cancel.load(Ordering::SeqCst) {
+            return Err("Import cancelled.".into());
+        }
         let base_pct = ((idx * 90) / total) as u8;
         let _ = app.emit(
             "runtime-progress",
@@ -800,6 +897,31 @@ mod tests {
         assert!(pma_cfg.contains("blowfish_secret"));
         assert!(pma_cfg.contains("127.0.0.1"));
         assert!(pma_cfg.contains("'3306'"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unwraps_apache_lounge_nested_apache24_folder() {
+        let dir = std::env::temp_dir().join(format!("nls_apache_zip_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let zip_path = dir.join("httpd.zip");
+        {
+            let f = File::create(&zip_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("ReadMe.txt", opts).unwrap();
+            zw.write_all(b"apache lounge").unwrap();
+            zw.start_file("Apache24/bin/httpd.exe", opts).unwrap();
+            zw.write_all(b"stub").unwrap();
+            zw.start_file("Apache24/conf/httpd.conf", opts).unwrap();
+            zw.write_all(b"# conf").unwrap();
+            zw.finish().unwrap();
+        }
+        let dest = dir.join("out");
+        extract_zip_safe(&zip_path, &dest).unwrap();
+        assert!(dest.join("bin/httpd.exe").is_file());
+        assert!(dest.join("conf/httpd.conf").is_file());
+        assert!(!dest.join("Apache24").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

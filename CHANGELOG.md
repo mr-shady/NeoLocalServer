@@ -2,6 +2,15 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [1.2.0] - 2026-12-20
+- **Default Stack = Apache + MariaDB + PHP**: Apache 2.4.66 (Win64 VS17) added directly to the Online Runtime Catalog & Setup Wizard, enabled alongside MariaDB and PHP by default (optional services like Memcached stay off until installed).
+- **Fixed Local HTTPS (`SEC_ERROR_BAD_SIGNATURE`)**: Leaf SAN certificates are now signed using the exact on-disk Root CA certificate (`rcgen` `x509-parser`), Windows Root Store trust checks verify the live CA SHA-1 thumbprint, and re-trusting automatically removes stale duplicate CAs.
+- **Auto-Start Ready on Launch**: Enabled and installed services automatically start when NeoLocalServer launches so localhost and `.test` sites work immediately.
+- **Public Internet Sharing (Cloudflare Quick Tunnel)**: Temporarily expose any local `.test` site to a public HTTPS URL (`https://*.trycloudflare.com`) with 1-click `cloudflared` auto-install, live URL copy, and QR code.
+- **Redesigned UI & Official Brand Icons**: Official vector icons for every service and runtime (Apache, Nginx, PHP, MariaDB, MySQL, PostgreSQL, MongoDB, Redis, Memcached, Mailpit, phpMyAdmin, Node.js, Python, Tunnel), crisp hover/pointer feedback across the entire app, suppressed default browser right-click menu with a native NeoLocalServer context menu, streamlined Top Bar (1-click `localhost` link, theme moved to Settings, Updates shown only when an update exists), and direct runtime settings shortcut on every Dashboard service card.
+- **Upgraded Setup Wizard, Runtimes & Databases**: Already-installed catalog runtimes display `Installed` badges (never accidentally re-downloaded), downloads can be cancelled cleanly mid-stream, **PostgreSQL** and **MongoDB** now have first-class Runtimes tabs & guidance, 1-click **Apply Recommended PHP Settings** for any PHP version, upgraded built-in `www/index.php` dashboard, and Databases quick actions (**Open phpMyAdmin**, **Open in SQL Client**, **Snapshot**, **Delete**).
+- **Seamless In-Place Installer Upgrades**: Running a newer Windows Setup upgrades directly over `C:\NeoLocalServer` without prompting to uninstall first, keeping `www/`, `bin/`, `data/`, `etc/`, and `backup/` intact.
+
 ## [1.1.1] - 2026-12-19
 - Fixed **Start All** error toast coloring (missing binaries / startup failures now show as red errors instead of green success).
 - **First-Run Stack Setup Wizard**: automatically detects missing core runtimes on launch (or when Start All finds missing binaries) with selectable Online Recommended Stack and instant offline import from `C:\laragon`.

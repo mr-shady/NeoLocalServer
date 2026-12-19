@@ -635,6 +635,20 @@ pub fn get_system_recommendations(profile: &Profile) -> SystemRecommendations {
             official_label: "GitHub Releases".into(),
         },
         RuntimeGuidance {
+            category: "postgresql".into(),
+            recommended_build: "PostgreSQL 17 WinX64 Binaries (.zip)".into(),
+            reason: "Portable EnterpriseDB binaries archive listening on port 5432 with auto initdb on first start.".into(),
+            official_url: "https://www.enterprisedb.com/download-postgresql-binaries".into(),
+            official_label: "enterprisedb.com".into(),
+        },
+        RuntimeGuidance {
+            category: "mongodb".into(),
+            recommended_build: "MongoDB 8.0 Community WinX64 (.zip)".into(),
+            reason: "Portable NoSQL document database listening on port 27017 with managed data/mongodb storage.".into(),
+            official_url: "https://www.mongodb.com/try/download/community".into(),
+            official_label: "mongodb.com".into(),
+        },
+        RuntimeGuidance {
             category: "nodejs".into(),
             recommended_build: "Node.js 22 LTS Windows (.zip x64)".into(),
             reason: "For Vite, Tailwind, Next.js and frontend build pipelines.".into(),

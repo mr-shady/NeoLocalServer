@@ -176,8 +176,25 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         }
     }
 
-    // PHP integration (mod_php for TS, mod_fcgid for NTS)
-    if let Some(php_rt) = php {
+    // PHP integration (mod_php for TS, mod_fcgid for NTS, with TS fallback if mod_fcgid.so is missing)
+    let effective_php: Option<RuntimeEntry> = if let Some(php_rt) = php {
+        let is_ts = php_rt.thread_safe.unwrap_or(false);
+        if !is_ts && find_mod_fcgid(profile, &apache_dir).is_none() {
+            let disc_all = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
+            disc_all
+                .php
+                .into_iter()
+                .filter(|p| p.thread_safe == Some(true))
+                .max_by(|a, b| crate::discovery::cmp_versions(&a.version, &b.version))
+                .or_else(|| Some(php_rt.clone()))
+        } else {
+            Some(php_rt.clone())
+        }
+    } else {
+        None
+    };
+
+    if let Some(ref php_rt) = effective_php {
         let php_dir = PathBuf::from(&php_rt.path);
         let php_unix = to_unix_slashes(&php_dir);
         let is_ts = php_rt.thread_safe.unwrap_or(false);
@@ -648,6 +665,17 @@ pub fn start_service(
         "apache" => {
             let rt = find_active_runtime(&disc.apache, &profile.active_versions.apache)
                 .ok_or("Apache binary not found in bin/apache")?;
+            if cfg.ssl_enabled {
+                let ssl_dir = profile.resolved_ssl_dir();
+                let (site_crt, site_key) = site_cert_paths(&ssl_dir);
+                if !site_crt.is_file() || !site_key.is_file() {
+                    let domains: Vec<String> = crate::sites::scan_sites(profile)
+                        .into_iter()
+                        .map(|s| s.domain)
+                        .collect();
+                    let _ = crate::ssl::generate_site_bundle_cert(&ssl_dir, &domains);
+                }
+            }
             let conf = generate_apache_config(profile, rt, active_php)?;
             test_apache_config(&rt.executable, &conf)?;
             silent_cmd(&rt.executable)
@@ -660,6 +688,17 @@ pub fn start_service(
         "nginx" => {
             let rt = find_active_runtime(&disc.nginx, &profile.active_versions.nginx)
                 .ok_or("Nginx binary not found in bin/nginx")?;
+            if cfg.ssl_enabled {
+                let ssl_dir = profile.resolved_ssl_dir();
+                let (site_crt, site_key) = site_cert_paths(&ssl_dir);
+                if !site_crt.is_file() || !site_key.is_file() {
+                    let domains: Vec<String> = crate::sites::scan_sites(profile)
+                        .into_iter()
+                        .map(|s| s.domain)
+                        .collect();
+                    let _ = crate::ssl::generate_site_bundle_cert(&ssl_dir, &domains);
+                }
+            }
             let conf = generate_nginx_config(profile, rt)?;
             test_nginx_config(rt, &conf)?;
             if let Some(php_rt) = active_php {
@@ -754,12 +793,39 @@ pub fn start_service(
             let rt = find_active_runtime(&disc.postgresql, &profile.active_versions.postgresql)
                 .ok_or("PostgreSQL binary not found in bin/postgresql")?;
             let pg_data = PathBuf::from(&profile.data_dir).join("postgresql");
-            silent_cmd(&rt.executable)
-                .args(["-D", &pg_data.to_string_lossy(), "-o", &format!("-p {}", cfg.port), "start"])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("Failed to start PostgreSQL: {e}"))?
+            let pg_bin = Path::new(&rt.path).join("bin");
+            if !pg_data.join("PG_VERSION").is_file() {
+                fs::create_dir_all(&pg_data).ok();
+                let initdb = pg_bin.join("initdb.exe");
+                if initdb.is_file() {
+                    let _ = silent_cmd(&initdb)
+                        .args([
+                            "-D",
+                            &pg_data.to_string_lossy(),
+                            "-U",
+                            "postgres",
+                            "--encoding=UTF8",
+                            "--no-locale",
+                        ])
+                        .output();
+                }
+            }
+            let postgres_exe = pg_bin.join("postgres.exe");
+            if postgres_exe.is_file() {
+                silent_cmd(&postgres_exe)
+                    .args(["-D", &pg_data.to_string_lossy(), "-p", &cfg.port.to_string()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("Failed to start PostgreSQL: {e}"))?
+            } else {
+                silent_cmd(&rt.executable)
+                    .args(["-D", &pg_data.to_string_lossy(), "-o", &format!("-p {}", cfg.port), "start"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .map_err(|e| format!("Failed to start PostgreSQL: {e}"))?
+            }
         }
         "mongodb" => {
             let rt = find_active_runtime(&disc.mongodb, &profile.active_versions.mongodb)
@@ -821,6 +887,18 @@ pub fn stop_service(
                         .args(["-u", "root", "-P", &port.to_string(), "shutdown"])
                         .output();
                     std::thread::sleep(std::time::Duration::from_millis(300));
+                }
+            }
+        } else if service_id == "postgresql" {
+            let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
+            if let Some(rt) = find_active_runtime(&disc.postgresql, &profile.active_versions.postgresql) {
+                let pg_ctl = Path::new(&rt.path).join("bin/pg_ctl.exe");
+                let pg_data = PathBuf::from(&profile.data_dir).join("postgresql");
+                if pg_ctl.is_file() && pg_data.join("PG_VERSION").is_file() {
+                    let _ = silent_cmd(&pg_ctl)
+                        .args(["-D", &pg_data.to_string_lossy(), "-m", "fast", "stop"])
+                        .output();
+                    std::thread::sleep(std::time::Duration::from_millis(250));
                 }
             }
         }

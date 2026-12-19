@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw, AlertTriangle, Skull, Activity } from "lucide-react";
 import { api, formatUptime } from "../api";
 import { SparklineChart } from "../components/SparklineChart";
+import { BrandIcon } from "../components/BrandIcons";
 import type { ActivePort, ServiceStatus, SystemMetrics } from "../types";
 
 interface MonitorPageProps {
@@ -172,7 +173,12 @@ export function MonitorPage({
                 const m = metrics?.service_metrics.find((x) => x.id === svc.id);
                 return (
                   <tr key={svc.id} style={{ borderColor: "var(--border-subtle)" }}>
-                    <td className="px-4 py-2 font-sans font-medium">{svc.name}</td>
+                    <td className="px-4 py-2 font-sans font-medium">
+                      <span className="inline-flex items-center gap-2">
+                        <BrandIcon id={svc.id} engine={svc.engine} className="h-5 w-5" />
+                        {svc.name}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 font-sans">
                       <span
                         className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold ${

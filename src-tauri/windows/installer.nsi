@@ -239,10 +239,10 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
   !insertmacro MULTIUSER_PAGE_INSTALLMODE
 !endif
 
-; 4. Custom page to ask user if he wants to reinstall/uninstall
-;    only if a previous installation was detected
+; 4. Keep reinstall helper include for FindWixInstall in .onInit, but skip PageReinstall
+;    so newer versions upgrade seamlessly in-place over C:\NeoLocalServer without uninstalling
+;    or disturbing bin/, www/, data/, etc/, or backup/.
 !include "pages\reinstall.nsh"
-Page custom PageReinstall PageLeaveReinstall
 
 ; 5. Choose install directory page
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipIfPassive

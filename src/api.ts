@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ActivePort,
+  ActiveTunnelInfo,
   ApacheConfigFile,
   AppConfig,
   BackupFile,
@@ -27,6 +28,7 @@ import type {
   SystemMetrics,
   SystemRecommendations,
   ThemeMode,
+  TunnelStatus,
   UpdateCheckResult,
   XdebugConfig,
 } from "./types";
@@ -58,6 +60,10 @@ export const api = {
     invoke<string>("install_runtime_folder", { category, sourceFolder, folderName }),
   importStackFromLaragon: (laragonPath: string, categories: string[]) =>
     invoke<string[]>("import_stack_from_laragon", { laragonPath, categories }),
+  cancelRuntimeInstall: () => invoke<void>("cancel_runtime_install"),
+  applyPhpRecommended: (phpDir: string) =>
+    invoke<string>("apply_php_recommended", { phpDir }),
+  regenerateDefaultIndexPhp: () => invoke<string>("regenerate_default_index_php"),
   togglePhpmyadmin: (enabled: boolean) =>
     invoke<AppConfig>("toggle_phpmyadmin", { enabled }),
   setActivePhpmyadmin: (folderName: string) =>
@@ -154,6 +160,18 @@ export const api = {
   listDbBackups: () => invoke<BackupFile[]>("list_db_backups"),
   restoreDatabase: (dbName: string, sqlPath: string) =>
     invoke<string>("restore_database", { dbName, sqlPath }),
+  openDatabaseInClient: (dbName: string) =>
+    invoke<string>("open_database_in_client", { dbName }),
+
+  getTunnelStatus: () => invoke<TunnelStatus>("get_tunnel_status"),
+  installCloudflared: () => invoke<string>("install_cloudflared"),
+  startTunnel: (siteName: string, domain: string, localPort?: number) =>
+    invoke<ActiveTunnelInfo>("start_tunnel", {
+      siteName,
+      domain,
+      localPort: localPort ?? null,
+    }),
+  stopTunnel: (siteName: string) => invoke<string>("stop_tunnel", { siteName }),
 
   detectMigrationSources: () => invoke<MigrationSource[]>("detect_migration_sources"),
   inspectMigrationSource: (path: string) =>

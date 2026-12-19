@@ -1,19 +1,38 @@
 import { useEffect, useState } from "react";
-import { Database, Plus, Archive, RotateCcw, Trash2, RefreshCw, HardDrive } from "lucide-react";
+import {
+  Database,
+  Plus,
+  Archive,
+  RotateCcw,
+  Trash2,
+  RefreshCw,
+  HardDrive,
+  ExternalLink,
+  TerminalSquare,
+} from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, formatBytes } from "../api";
+import { BrandIcon } from "../components/BrandIcons";
 import type { BackupFile, DatabaseOverview, ServiceStatus } from "../types";
 
 interface DatabasesPageProps {
   services: ServiceStatus[];
+  phpmyadminUrl: string;
   onStartMysql: () => void;
   onToast: (kind: "success" | "error" | "info", msg: string) => void;
 }
 
-export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPageProps) {
+export function DatabasesPage({
+  services,
+  phpmyadminUrl,
+  onStartMysql,
+  onToast,
+}: DatabasesPageProps) {
   const [overview, setOverview] = useState<DatabaseOverview | null>(null);
   const [backups, setBackups] = useState<BackupFile[]>([]);
   const [newDb, setNewDb] = useState("");
   const [loading, setLoading] = useState(false);
+  const [confirmDrop, setConfirmDrop] = useState<string | null>(null);
 
   const mysqlRunning = services.some((s) => s.id === "mysql" && s.running);
 
@@ -73,10 +92,25 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
     try {
       const msg = await api.dropDatabase(name);
       onToast("success", msg);
+      setConfirmDrop(null);
       load();
     } catch (e) {
       onToast("error", String(e));
     }
+  };
+
+  const handleOpenSqlClient = async (dbName: string) => {
+    try {
+      const msg = await api.openDatabaseInClient(dbName);
+      onToast("info", msg);
+    } catch (e) {
+      onToast("error", String(e));
+    }
+  };
+
+  const handleOpenInPma = (dbName: string) => {
+    const base = phpmyadminUrl.replace(/\/$/, "");
+    openUrl(`${base}/index.php?route=/database/structure&db=${encodeURIComponent(dbName)}`);
   };
 
   const isSys = (n: string) =>
@@ -89,29 +123,40 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-semibold tracking-tight">Databases & Snapshots</h1>
-          <p className="text-xs opacity-65">
-            Default engine:{" "}
-            <span className="font-mono font-semibold uppercase text-emerald-400">
-              {overview?.engine || "mariadb"} {overview?.version}
-            </span>{" "}
-            • Data dir: <span className="font-mono">{overview?.data_dir ?? "—"}</span>
-          </p>
+        <div className="flex items-center gap-3">
+          <BrandIcon id="mysql" engine={overview?.engine} className="h-9 w-9 shrink-0" />
+          <div>
+            <h1 className="text-lg font-bold tracking-tight">Databases & Snapshots</h1>
+            <p className="text-xs opacity-65">
+              Default engine:{" "}
+              <span className="font-mono font-semibold uppercase text-[var(--accent)]">
+                {overview?.engine || "mariadb"} {overview?.version}
+              </span>{" "}
+              • Data dir: <span className="font-mono">{overview?.data_dir ?? "—"}</span>
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!overview?.running && (
             <button
               onClick={onStartMysql}
-              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+              className="btn-accent rounded-xl px-3.5 py-1.5 text-xs font-semibold"
             >
               Start {overview?.engine === "mysql" ? "MySQL" : "MariaDB"}
             </button>
           )}
           <button
+            onClick={() => openUrl(phpmyadminUrl)}
+            className="btn-surface inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold"
+            title={`Open ${phpmyadminUrl}`}
+          >
+            <BrandIcon id="phpmyadmin" className="h-4 w-4" />
+            <span>Open phpMyAdmin</span>
+            <ExternalLink className="h-3 w-3 opacity-60" />
+          </button>
+          <button
             onClick={load}
-            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
-            style={{ borderColor: "var(--border-strong)" }}
+            className="btn-surface inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh
           </button>
@@ -124,13 +169,13 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
           value={newDb}
           onChange={(e) => setNewDb(e.target.value)}
           placeholder="new_database_name"
-          className="flex-1 rounded-lg border px-3 py-1.5 font-mono text-xs outline-none focus:border-emerald-500"
+          className="flex-1 rounded-xl border px-3 py-2 font-mono text-xs outline-none focus:border-[var(--accent)]"
           style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
         />
         <button
           type="submit"
           disabled={!newDb.trim() || !overview?.running}
-          className="btn-accent inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold disabled:opacity-45"
+          className="btn-accent inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45"
         >
           <Plus className="h-3.5 w-3.5" /> Create
         </button>
@@ -153,16 +198,16 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div
-          className="overflow-hidden rounded-xl border"
+          className="overflow-hidden rounded-2xl border"
           style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
         >
           <div
-            className="flex items-center justify-between border-b px-4 py-2.5 text-xs font-semibold"
+            className="flex items-center justify-between border-b px-4 py-3 text-xs font-semibold"
             style={{ borderColor: "var(--border-subtle)" }}
           >
             <span>Databases ({shownDbs.length})</span>
             <span
-              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                 overview?.running
                   ? "bg-emerald-500/15 text-emerald-400"
                   : "bg-amber-500/15 text-amber-400"
@@ -171,30 +216,47 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
               {overview?.running ? "Live Server" : "On Disk"}
             </span>
           </div>
-          <div className="max-h-96 divide-y overflow-y-auto" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="max-h-[420px] divide-y overflow-y-auto" style={{ borderColor: "var(--border-subtle)" }}>
             {shownDbs.map((db) => (
               <div
                 key={db}
-                className="flex items-center justify-between px-4 py-2.5 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs transition hover:bg-[var(--accent-soft)]/40"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
-                <div className="flex items-center gap-2 font-mono font-medium">
-                  <Database className="h-3.5 w-3.5 text-emerald-500" />
-                  <span>{db}</span>
+                <div className="flex min-w-0 items-center gap-2 font-mono font-semibold">
+                  <Database className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                  <span className="truncate">{db}</span>
                 </div>
                 {overview?.running && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => handleOpenInPma(db)}
+                      className="btn-surface inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium"
+                      title={`Open ${db} in phpMyAdmin`}
+                    >
+                      <BrandIcon id="phpmyadmin" className="h-3.5 w-3.5" />
+                      <span>phpMyAdmin</span>
+                    </button>
+                    <button
+                      onClick={() => handleOpenSqlClient(db)}
+                      className="btn-surface inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium"
+                      title={`Open ${db} in SQL Client (HeidiSQL / CLI)`}
+                    >
+                      <TerminalSquare className="h-3.5 w-3.5" />
+                      <span>SQL</span>
+                    </button>
                     <button
                       onClick={() => handleBackup(db)}
-                      className="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] hover:border-emerald-500/50 hover:text-emerald-400"
-                      style={{ borderColor: "var(--border-strong)" }}
+                      className="icon-btn"
+                      title={`Save .sql Snapshot of ${db}`}
                     >
-                      <Archive className="h-3 w-3" /> Snapshot
+                      <Archive className="h-3.5 w-3.5" />
                     </button>
                     {!isSys(db) && (
                       <button
-                        onClick={() => handleDrop(db)}
-                        className="rounded p-1.5 opacity-60 hover:bg-rose-500/15 hover:text-rose-500 hover:opacity-100"
+                        onClick={() => setConfirmDrop(db)}
+                        className="rounded-lg p-1.5 opacity-60 transition hover:bg-rose-500/15 hover:text-rose-400 hover:opacity-100"
+                        title={`Delete database ${db}`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -212,17 +274,20 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
         </div>
 
         <div
-          className="overflow-hidden rounded-xl border"
+          className="overflow-hidden rounded-2xl border"
           style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border-subtle)" }}
         >
-          <div className="border-b px-4 py-2.5 text-xs font-semibold" style={{ borderColor: "var(--border-subtle)" }}>
+          <div
+            className="border-b px-4 py-3 text-xs font-semibold"
+            style={{ borderColor: "var(--border-subtle)" }}
+          >
             Saved Snapshots ({backups.length})
           </div>
-          <div className="max-h-96 divide-y overflow-y-auto" style={{ borderColor: "var(--border-subtle)" }}>
+          <div className="max-h-[420px] divide-y overflow-y-auto" style={{ borderColor: "var(--border-subtle)" }}>
             {backups.map((b) => (
               <div
                 key={b.path}
-                className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                className="flex items-center justify-between gap-2 px-4 py-2.5 text-xs transition hover:bg-[var(--accent-soft)]/40"
                 style={{ borderColor: "var(--border-subtle)" }}
               >
                 <div className="min-w-0">
@@ -234,8 +299,7 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
                 <button
                   disabled={!overview?.running}
                   onClick={() => handleRestore(b)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-medium hover:border-emerald-500/60 hover:text-emerald-400 disabled:opacity-40"
-                  style={{ borderColor: "var(--border-strong)" }}
+                  className="btn-surface inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium disabled:opacity-40"
                 >
                   <RotateCcw className="h-3 w-3" /> Restore
                 </button>
@@ -249,6 +313,41 @@ export function DatabasesPage({ services, onStartMysql, onToast }: DatabasesPage
           </div>
         </div>
       </div>
+
+      {/* Delete DB Confirmation Modal */}
+      {confirmDrop && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
+          onClick={() => setConfirmDrop(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border p-5 shadow-2xl"
+            style={{ backgroundColor: "var(--bg-card)", borderColor: "rgba(239,68,68,0.45)" }}
+          >
+            <h3 className="text-sm font-bold text-rose-400">Delete Database?</h3>
+            <p className="mt-2 text-xs opacity-80">
+              Permanently drop database{" "}
+              <span className="font-mono font-semibold">{confirmDrop}</span>? Consider saving a
+              snapshot first.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                onClick={() => setConfirmDrop(null)}
+                className="btn-surface rounded-xl px-3.5 py-1.5 text-xs font-medium"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleDrop(confirmDrop)}
+                className="rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
+              >
+                Drop Database
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

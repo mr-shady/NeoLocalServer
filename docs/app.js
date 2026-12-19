@@ -1,133 +1,382 @@
-// NeoLocalServer Website — Bilingual EN/FA + Dark/Light + Lerp Multi-Plane Parallax + Live Tray Sim
+// NeoLocalServer v1.2.0 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
-    navStack: "Architecture",
+    navStack: "Stack",
+    navFeatures: "Features",
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
+    ctaDownloadHero: "Download v1.2.0",
     ctaSource: "View Source",
-    heroEyebrow: "v1.1.0 • RUST & TAURI 2 • WINDOWS X64",
+    heroEyebrow: "v1.2.0 • RUST & TAURI 2 • WINDOWS X64",
     heroTitle: "Local servers,<br />machined for speed.",
-    heroSub: "Native Windows workstation for multi-PHP, MariaDB, trusted HTTPS, live telemetry, and instant Laragon migration at 38 MB RAM.",
+    heroSub:
+      "Native Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration at ~38 MB RAM.",
+    heroLocalhost: "localhost ↗",
+    heroKpiPhp: "Active PHP",
+    heroKpiDb: "Database",
+    heroKpiSites: "Local Sites",
+    tagDefault: "Default",
+    heroTunnelLive: "Live Tunnel",
     floatRam: "Memory Footprint",
     floatSsl: "Trusted Local Root CA • TLS 1.3",
     floatTray: "System Tray Live",
     mBinary: "Release Binary",
     mRam: "Working Set RAM",
     mRoot: "Default Install Root",
-    mUpdater: "GitHub Auto-Update",
-    bentoTitle: "Engineered for daily craft",
-    bentoSub: "Every component works as one cohesive native workstation without touching your existing setup.",
-    simTitle: "Live Tray Status Beacon",
-    simSub: "Toggle services below to see how the taskbar tray icon changes color in real time.",
+    mUpdater: "In-Place Auto-Update",
+
+    stackKicker: "OFFICIAL STACK & RUNTIME CATALOG",
+    stackTitle: "Every runtime, one machined catalog.",
+    stackSub:
+      "Install, switch, and batch-configure official Windows runtimes with automatic system detection, TS/NTS guidance, and zero manual INI hunting.",
+    advisorPill: "Smart Runtime Advisor",
+    advisorTitle: "Auto-detects x64, VC++, and TS vs NTS",
+    advisorSub:
+      "Probes your Windows architecture and active web handler to recommend the exact binary build — then installs multiple runtimes in one batch queue.",
+    advisorReasonNts:
+      "Fastest for FastCGI / mod_fcgid pools with zero thread-locking overhead.",
+    advisorReasonTs:
+      "Required for Apache mod_php in-process threading stability on Windows.",
+    advisorMatch: "Best Match",
+    batchReady: "Ready",
+    batchQueued: "Queued",
+
+    phpCfgPill: "1-Click PHP Config",
+    phpCfgTitle: "Recommended php.ini in one click",
+    phpCfgSub:
+      "Auto-tunes memory, uploads, OPcache, timezone, and essential Laravel/WordPress extensions without editing raw INI lines by hand.",
+    phpPresetApplied: "Recommended Applied ✓",
+    phpPresetApply: "Apply Recommended",
+
+    featKicker: "DEEP-DIVE WORKSTATION",
+    featTitle: "Engineered for real daily workflows.",
+    featSub:
+      "From trusted local HTTPS and a searchable localhost portal to instant Cloudflare tunnels, phpMyAdmin integration, and live error diagnostics.",
+
+    lhPill: "Built-in www/index.php",
+    lhTitle: "Modern Localhost Dashboard",
+    lhSub:
+      "Every workspace ships with a crisp localhost portal featuring instant live search, runtime stat pills, Grid/List switching, and color-coded project avatars.",
+    lhSearchPh: "Filter projects (try laravel, api, wp)...",
+
+    sslPill: "Zero-Config HTTPS & .test",
+    sslTitle: "Auto Hosts Watcher & VHost Editor",
+    sslSub:
+      "Drop a folder in <code>www/</code> and NeoLocalServer signs a trusted SAN certificate, syncs Windows <code>hosts</code>, and validates Apache VHosts with <code>httpd -t</code>.",
+    sslTrusted: "Trusted",
+
+    dbPill: "Databases & phpMyAdmin",
+    dbTitle: "Manage MariaDB & MySQL effortlessly",
+    dbSub:
+      "Inspect live schemas, launch phpMyAdmin or HeidiSQL / SQL CLI in one click, capture instant <code>.sql</code> snapshots, and create or drop databases safely.",
+    dbBtnSnap: "Snapshot .sql",
+    dbBtnNew: "+ Create DB",
+
+    tunPill: "Cloudflare Quick Tunnel",
+    tunTitle: "Share localhost on the public internet",
+    tunSub:
+      "Expose any local <code>.test</code> site to a temporary HTTPS <code>trycloudflare.com</code> URL with an instant scannable QR code — zero Cloudflare account required.",
+    tunCopy: "Copy Public URL",
+    tunCopied: "Copied ✓",
+    tunZeroAcct: "Zero Account Needed",
+    tunScan: "Scan on Mobile",
+
+    migPill: "Migration Wizard",
+    migTitle: "Migrate from Laragon, WAMP, or XAMPP",
+    migSub:
+      "Link existing projects in-place with Zero-Copy mode or perform a Full Safe Copy with automatic MariaDB/MySQL <code>datadir</code> rewriting — without touching your source folder.",
+    migModeLink: "Zero-Copy",
+    migModeCopy: "Full Copy",
+    migStatSites: "Sites",
+    migStatPhp: "PHP Builds",
+    migStatDb: "Databases",
+    migNoteLink:
+      "Non-destructive in-place link — source directory remains 100% untouched.",
+    migNoteCopy:
+      "Safe full copy to C:\\NeoLocalServer with automatic my.ini datadir rewrite.",
+
+    dbgPill: "Monitor, Debug & Bug Tracker",
+    dbgTitle: "Live telemetry, port killer & stack traces",
+    dbgSub:
+      "Watch real-time CPU/RAM sparklines, resolve port conflicts with Safe Kill, inspect structured PHP stack traces, and capture errors directly into per-site bug tickets.",
+    dbgSafeKill: "Port Inspector",
+    dbgTicketOpen: "Bug Tracker • Open",
+
+    trayPill: "Dynamic System Tray",
+    simTitle: "Live color-coded Tray Health Beacon",
+    simSub:
+      "Toggle services below to see the taskbar tray icon (and the floating hero beacon) update live across Emerald, Amber, and Slate states.",
     simAll: "All Running",
     simPartial: "Partial",
     simStopped: "Stopped",
-    migTitle: "Zero-Copy Migration",
-    migSub: "Import from Laragon, WAMP, or XAMPP — link in place or copy safely with automatic MariaDB datadir rewriting.",
-    watchTitle: "Auto-Watch & Config Editors",
-    watchSub: "Detects new folders in <code>www/</code> automatically. Includes 1-click Windows <code>hosts</code> editor and Apache <code>sites-enabled</code> editor with <code>httpd -t</code> validation.",
-    dbgTitle: "Debug Center & Bug Tracker",
-    dbgSub: "Structured PHP/Apache/MySQL log parser, Xdebug controls, <code>php -l</code> upgrade checks, and 1-click log-to-ticket capture.",
-    updTitle: "GitHub Auto-Updater",
-    updSub: "Checks GitHub Releases automatically, downloads and launches the NSIS upgrade, and displays What's New after restart.",
+    trayMenu1: "Start / Stop All",
+    trayMenu2: "Sites Submenu ▸",
+    trayMenu3: "Services Submenu ▸",
+    trayMenu4: "Check for Updates",
+
+    updPill: "Seamless NSIS Upgrades",
+    updTitle: "In-Place Updates & Auto-Updater",
+    updSub:
+      "Installs to <code>C:\\NeoLocalServer</code> and upgrades binaries in-place from GitHub Releases without uninstalling or touching your workspace data.",
+    presKept: "Preserved",
+    updChangelog: "In-App Changelog",
+
+    cmpKicker: "BENCHMARK COMPARISON",
     cmpTitle: "Built beyond legacy stacks",
+    cmpSub:
+      "Native Rust performance combined with modern developer tools that older local servers require plugins or manual scripts to replicate.",
     cmpColCap: "Capability",
-    c1: "Rust + Tauri 2 native engine",
-    c2: "Zero-copy Laragon link mode",
-    c3: "Color-coded dynamic tray beacon",
-    c4: "Inline hosts & Apache VHost editor",
-    c5: "Per-site Bug Tracker & log capture",
-    c6: "GitHub Auto-Updater + Changelog",
+    c1: "Rust + Tauri 2 native engine (~38 MB RAM)",
+    c2: "Smart Runtime Advisor (x64/VC++/TS vs NTS) & Batch Queue",
+    c3: "Built-in searchable localhost dashboard (www/index.php)",
+    c4: "Zero-config .test HTTPS + inline hosts & VHost editor",
+    c5: "Database Manager + 1-click phpMyAdmin & .sql snapshots",
+    c6: "Instant Cloudflare Quick Tunnel + QR code (zero account)",
+    c7: "Zero-copy Laragon / WAMP / XAMPP Migration Wizard",
+    c8: "Live CPU/RAM monitor, port killer & per-site Bug Tracker",
+    c9: "Seamless in-place NSIS updates & dynamic Tray Beacon",
+    valYes: "Yes",
+    valNo: "No",
+    valPartial: "Partial",
+    valManual: "Manual",
+
+    relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
-    footerNote: "Open source under MIT • Crafted with Rust, Tauri 2, and precision motion.",
+    rel120: [
+      "Instant public sharing via <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + live QR code, zero account needed.",
+      "Modernized built-in <code>www/index.php</code> localhost dashboard with live search, Grid/List toggle, runtime stat pills, and colored initial avatars.",
+      "Official vector brand icons across services, 1-click localhost launcher, and 1-click Recommended PHP Config preset.",
+      "Seamless NSIS in-place upgrades preserving <code>www/</code>, <code>bin/</code>, and <code>data/</code> without uninstalling.",
+      "Expanded Database Manager with 1-click phpMyAdmin, HeidiSQL/CLI launch, and <code>.sql</code> snapshots.",
+    ],
+    rel111: [
+      "First-Run Stack Setup Wizard with Online Recommended Stack and instant offline import from <code>C:\\laragon</code>.",
+      "Multi-Select Batch Runtime Installer with live progress (<code>Queued → Downloading → Ready</code>).",
+      "Ready-to-use auto-configuration for <code>php.ini</code>, <code>my.ini</code>, <code>config.inc.php</code>, and Apache/Nginx aliases.",
+      "First-class <strong>phpMyAdmin</strong> tab in Runtimes with 1-click alias toggle and version switching.",
+    ],
     rel110: [
       "New machined Server Prism app icon with subtle negative-space N.",
       "Default Windows Setup install directory set to <code>C:\\NeoLocalServer</code>.",
       "Color-coded dynamic System Tray icon and full pro right-click menu.",
       "Built-in GitHub Auto-Updater with automatic What's New release notes.",
-      "Cobalt & Titanium theme overhaul replacing green defaults.",
-      "Motion-choreographed bilingual (EN / فارسی) parallax website.",
+      "Obsidian Cobalt & Graphite Amber theme overhaul.",
     ],
     rel100: [
       "Initial Rust + Tauri 2 release (~38 MB RAM footprint).",
-      "Apache, Nginx, MariaDB (default), Redis, Memcached, Mailpit management.",
-      "Laragon / WAMP / XAMPP Migration Wizard, Root CA HTTPS, QR preview, and Bug Tracker.",
+      "Apache, Nginx, MariaDB (default), MySQL, PostgreSQL, MongoDB, Redis, Memcached, and Mailpit management.",
+      "Laragon / WAMP / XAMPP Migration Wizard, Root CA HTTPS, QR preview, and per-site Bug Tracker.",
     ],
+
+    footerNote: "Open source under MIT",
+    footerCredit:
+      'Developed by <a href="https://reza-nemati.ir" target="_blank" rel="noopener noreferrer">Reza Nemati</a>',
   },
+
   fa: {
-    navStack: "معماری",
+    navStack: "استک و رانتم",
+    navFeatures: "امکانات",
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
+    ctaDownloadHero: "دانلود نسخه 1.2.0",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 1.1.0 • RUST و TAURI 2 • ویندوز 64 بیتی",
+    heroEyebrow: "نسخه 1.2.0 • RUST و TAURI 2 • ویندوز 64 بیتی",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
-    heroSub: "محیط توسعه بومی ویندوز با چند نسخه PHP، MariaDB، HTTPS معتبر، پایش زنده و مهاجرت فوری از لاراگون با مصرف رم 38 مگابایت.",
+    heroSub:
+      "محیط توسعه بومی ویندوز با Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی با مصرف رم ~38 مگابایت.",
+    heroLocalhost: "localhost ↗",
+    heroKpiPhp: "PHP فعال",
+    heroKpiDb: "دیتابیس",
+    heroKpiSites: "سایت‌های محلی",
+    tagDefault: "پیش‌فرض",
+    heroTunnelLive: "تانل فعال",
     floatRam: "مصرف حافظه رم",
     floatSsl: "گواهی Root CA معتبر • TLS 1.3",
     floatTray: "آیکن زنده System Tray",
     mBinary: "حجم فایل اجرایی",
     mRam: "مصرف رم واقعی",
     mRoot: "مسیر پیش‌فرض نصب",
-    mUpdater: "آپدیت خودکار گیتهاب",
-    bentoTitle: "ساخته‌شده برای کار حرفه‌ای روزمره",
-    bentoSub: "هر بخش مانند یک ابزار یکپارچه و دقیق کنار هم کار می‌کند، بدون اینکه فایل‌های قبلی شما تغییر کند.",
-    simTitle: "نشانگر رنگی زنده System Tray",
-    simSub: "سرویس‌های زیر را خاموش و روشن کنید تا تغییر رنگ آیکن تسک‌بار را زنده ببینید.",
+    mUpdater: "آپدیت درجا و خودکار",
+
+    stackKicker: "استک رسمی و کاتالوگ رانتم‌ها",
+    stackTitle: "همه ابزارهای سرور در یک کاتالوگ یکپارچه.",
+    stackSub:
+      "نصب، جابه‌جایی و پیکربندی گروهی رانتم‌های رسمی ویندوز با تشخیص خودکار سیستم، راهنمای TS/NTS و بدون نیاز به ویرایش دستی INI.",
+    advisorPill: "مشاور هوشمند رانتم",
+    advisorTitle: "تشخیص خودکار x64، VC++ و نسخه TS یا NTS",
+    advisorSub:
+      "معماری ویندوز و وب‌سرور فعال را بررسی می‌کند، دقیق‌ترین نسخه باینری را پیشنهاد می‌دهد و چند رانتم را در یک صف دسته‌ای نصب می‌کند.",
+    advisorReasonNts:
+      "سریع‌ترین انتخاب برای Apache mod_fcgid و Nginx بدون سربار قفل رشته‌ای.",
+    advisorReasonTs:
+      "نسخه ضروری برای پایداری اجرای درون‌پردازشی Apache mod_php در ویندوز.",
+    advisorMatch: "بهترین انتخاب",
+    batchReady: "آماده",
+    batchQueued: "در صف",
+
+    phpCfgPill: "کانفیگ یک‌کلیک PHP",
+    phpCfgTitle: "تنظیم بهینه php.ini تنها با یک کلیک",
+    phpCfgSub:
+      "محدودیت حافظه، حجم آپلود، OPcache، منطقه زمانی و اکستنشن‌های کلیدی لاراول و وردپرس را خودکار تنظیم می‌کند.",
+    phpPresetApplied: "تنظیمات پیشنهادی فعال شد ✓",
+    phpPresetApply: "اعمال تنظیمات پیشنهادی",
+
+    featKicker: "امکانات تخصصی محیط توسعه",
+    featTitle: "ساخته‌شده برای کار واقعی و روزمره.",
+    featSub:
+      "از HTTPS خودکار و داشبورد قابل‌جستجوی localhost تا تانل عمومی کلودفلر، مدیریت دیتابیس با phpMyAdmin و مرکز دیباگ زنده.",
+
+    lhPill: "داشبورد داخلی www/index.php",
+    lhTitle: "داشبورد مدرن Localhost",
+    lhSub:
+      "هر فضای کاری شامل یک صفحه localhost آماده با جستجوی زنده، نمایشگر نسخه PHP و حافظه، تغییر نمای کارتی/لیستی و آواتارهای رنگی پروژه‌هاست.",
+    lhSearchPh: "جستجوی پروژه (مثلاً laravel، api، wp)...",
+
+    sslPill: "HTTPS خودکار و دامنه‌های .test",
+    sslTitle: "پایشگر خودکار Hosts و ویرایشگر VHost",
+    sslSub:
+      "با ساخت پوشه در <code>www/</code>، گواهی SAN معتبر صادر می‌شود، فایل <code>hosts</code> همگام‌سازی شده و VHost آپاچی با <code>httpd -t</code> اعتبارسنجی می‌شود.",
+    sslTrusted: "معتبر",
+
+    dbPill: "مدیریت دیتابیس و phpMyAdmin",
+    dbTitle: "مدیریت ساده MariaDB و MySQL",
+    dbSub:
+      "مشاهده زنده دیتابیس‌ها، باز کردن یک‌کلیک phpMyAdmin یا HeidiSQL / SQL CLI، تهیه بکاپ <code>.sql</code> و ساخت یا حذف امن پایگاه داده.",
+    dbBtnSnap: "بکاپ .sql",
+    dbBtnNew: "+ دیتابیس جدید",
+
+    tunPill: "تانل فوری کلودفلر (Quick Tunnel)",
+    tunTitle: "اشتراک‌گذاری فوری localhost روی اینترنت",
+    tunSub:
+      "هر سایت محلی <code>.test</code> را روی لینک موقت HTTPS <code>trycloudflare.com</code> با QR Code برای تست موبایل و مشتری منتشر کنید — بدون نیاز به اکانت.",
+    tunCopy: "کپی لینک عمومی",
+    tunCopied: "کپی شد ✓",
+    tunZeroAcct: "بدون نیاز به اکانت",
+    tunScan: "اسکن با موبایل",
+
+    migPill: "ویزارد مهاجرت یک‌کلیک",
+    migTitle: "مهاجرت از Laragon، WAMP یا XAMPP",
+    migSub:
+      "اتصال درجا بدون کپی (Zero-Copy) یا کپی کامل و امن با بازنویسی خودکار <code>datadir</code> در MariaDB/MySQL — بدون کوچک‌ترین تغییر در پوشه مبدا.",
+    migModeLink: "اتصال بدون کپی",
+    migModeCopy: "کپی کامل",
+    migStatSites: "سایت",
+    migStatPhp: "نسخه PHP",
+    migStatDb: "دیتابیس",
+    migNoteLink:
+      "اتصال غیرمخرب درجا — پوشه و فایل‌های مبدا ۱۰۰٪ دست‌نخورده باقی می‌مانند.",
+    migNoteCopy:
+      "کپی امن به C:\\NeoLocalServer با بازنویسی خودکار مسیر datadir در my.ini.",
+
+    dbgPill: "پایش زنده، دیباگ و باگ‌ترکر",
+    dbgTitle: "تله‌متری لحظه‌ای، بررسی پورت و رهگیری خطا",
+    dbgSub:
+      "نمودار زنده CPU/RAM، رفع تداخل پورت با Safe Kill، تحلیل ساختاریافته Stack Trace در PHP و ثبت مستقیم خطاها در باگ‌ترکر اختصاصی هر سایت.",
+    dbgSafeKill: "بررسی تداخل پورت",
+    dbgTicketOpen: "باگ‌ترکر • باز",
+
+    trayPill: "آیکن هوشمند System Tray",
+    simTitle: "نشانگر رنگی زنده سلامت سرور در تسک‌بار",
+    simSub:
+      "سرویس‌های زیر را تغییر دهید تا رنگ آیکن تسک‌بار (و آیکن شناور بخش هدر) به‌صورت زنده بین حالت‌های سبز، نارنجی و خاکستری تغییر کند.",
     simAll: "همه فعال",
     simPartial: "فعال جزئی",
     simStopped: "متوقف",
-    migTitle: "مهاجرت بدون کپی (Zero-Copy)",
-    migSub: "انتقال از Laragon، WAMP یا XAMPP — اتصال درجا یا کپی امن با بازنویسی خودکار مسیر datadir در MariaDB.",
-    watchTitle: "پایش خودکار و ویرایشگر کانفیگ",
-    watchSub: "تشخیص خودکار پروژه‌های جدید در <code>www/</code> به‌همراه ویرایشگر یک‌کلیک فایل <code>hosts</code> و <code>sites-enabled</code> آپاچی با تست <code>httpd -t</code>.",
-    dbgTitle: "مرکز دیباگ و مدیریت باگ",
-    dbgSub: "پارسر ساختاریافته لاگ PHP/Apache/MySQL، تنظیم Xdebug، اسکن سازگاری <code>php -l</code> و تبدیل خطا به تیکت باگ.",
-    updTitle: "آپدیت خودکار از گیتهاب",
-    updSub: "بررسی خودکار Releases در گیتهاب، دانلود و اجرای نصب‌کننده، و نمایش تغییرات نسخه جدید پس از راه‌اندازی.",
+    trayMenu1: "شروع / توقف همه",
+    trayMenu2: "زیرمنوی سایت‌ها ◂",
+    trayMenu3: "زیرمنوی سرویس‌ها ◂",
+    trayMenu4: "بررسی آپدیت",
+
+    updPill: "ارتقای درجا با NSIS",
+    updTitle: "آپدیت بدون حذف و آپدیتر خودکار گیتهاب",
+    updSub:
+      "در مسیر <code>C:\\NeoLocalServer</code> نصب شده و باینری‌ها را بدون حذف نسخه قبلی و بدون دست زدن به فایل‌های شما به‌روزرسانی می‌کند.",
+    presKept: "حفظ می‌شود",
+    updChangelog: "لیست تغییرات داخلی",
+
+    cmpKicker: "مقایسه فنی",
     cmpTitle: "یک گام فراتر از ابزارهای قدیمی",
+    cmpSub:
+      "سرعت بومی Rust همراه با ابزارهای مدرن توسعه که در سرورهای قدیمی نیازمند پلاگین یا اسکریپت‌های دستی هستند.",
     cmpColCap: "قابلیت",
-    c1: "هسته بومی Rust + Tauri 2",
-    c2: "اتصال درجا بدون کپی به لاراگون",
-    c3: "آیکن رنگی زنده System Tray",
-    c4: "ویرایشگر داخلی hosts و VHost آپاچی",
-    c5: "سیستم تیکت باگ اختصاصی هر سایت",
-    c6: "آپدیت خودکار و نمایش تغییرات نسخه",
-    relTitle: "تاریخچه نسخه‌ها",
+    c1: "هسته بومی Rust + Tauri 2 (مصرف رم ~38 MB)",
+    c2: "مشاور هوشمند رانتم (x64/VC++/TS/NTS) و نصب گروهی",
+    c3: "داشبورد قابل‌جستجوی localhost داخلی (www/index.php)",
+    c4: "HTTPS خودکار .test + ویرایشگر داخلی hosts و VHost",
+    c5: "مدیریت دیتابیس + phpMyAdmin یک‌کلیک و بکاپ .sql",
+    c6: "تانل فوری کلودفلر + QR Code (بدون اکانت)",
+    c7: "ویزارد مهاجرت بدون کپی از Laragon / WAMP / XAMPP",
+    c8: "پایش زنده CPU/RAM، رفع تداخل پورت و باگ‌ترکر سایت",
+    c9: "آپدیت درجا NSIS و آیکن رنگی زنده System Tray",
+    valYes: "بله",
+    valNo: "خیر",
+    valPartial: "محدود",
+    valManual: "دستی",
+
+    relKicker: "تاریخچه نسخه‌ها",
+    relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
-    footerNote: "متن‌باز تحت لایسنس MIT • ساخته‌شده با Rust، Tauri 2 و موشن دقیق.",
+    rel120: [
+      "اشتراک‌گذاری عمومی با <strong>Cloudflare Quick Tunnel</strong> (<code>*.trycloudflare.com</code>) + QR Code زنده بدون نیاز به اکانت.",
+      "بازطراحی داشبورد داخلی <code>www/index.php</code> با جستجوی زنده، نمای کارتی/لیستی، آمار رانتم و آواتار رنگی پروژه‌ها.",
+      "آیکن‌های رسمی برندها برای سرویس‌ها، دسترسی یک‌کلیک localhost و پیش‌تنظیم پیشنهادی PHP.",
+      "ارتقای درجای NSIS بدون حذف نصب قبلی و با حفظ کامل پوشه‌های <code>www/</code>، <code>bin/</code> و <code>data/</code>.",
+      "گسترش مدیریت دیتابیس با phpMyAdmin یک‌کلیک، اجرای HeidiSQL/CLI و تهیه بکاپ <code>.sql</code>.",
+    ],
+    rel111: [
+      "ویزارد راه‌اندازی اولیه استک با دانلود آنلاین استک پیشنهادی و ایمپورت آفلاین از <code>C:\\laragon</code>.",
+      "نصب‌کننده چندانتخابی رانتم‌ها با نمایش پیشرفت زنده (<code>در صف ← دانلود ← آماده</code>).",
+      "پیکربندی خودکار و آماده به‌کار برای <code>php.ini</code>، <code>my.ini</code>، <code>config.inc.php</code> و آلیاس‌ها.",
+      "تب اختصاصی <strong>phpMyAdmin</strong> در بخش رانتم‌ها برای مدیریت نسخه و فعال‌سازی آلیاس.",
+    ],
     rel110: [
-      "آیکن جدید Server Prism با طرح تیتانیوم/کبالت و حرف N نامحسوس.",
+      "آیکن جدید Server Prism با طراحی تیتانیوم/کبالت و حرف N نامحسوس.",
       "تنظیم مسیر پیش‌فرض نصب Setup روی <code>C:\\NeoLocalServer</code>.",
-      "آیکن System Tray رنگی هوشمند و منوی کلیک‌راست حرفه‌ای.",
-      "بررسی و نصب خودکار آپدیت از گیتهاب + نمایش تغییرات نسخه جدید.",
-      "بازطراحی کامل تم‌ها با Obsidian Cobalt و Graphite Amber به‌جای تم سبز.",
-      "سایت دو‌زبانه فارسی و انگلیسی با پارالکس و انیمیشن‌های روان.",
+      "آیکن رنگی زنده System Tray و منوی کلیک‌راست کامل و حرفه‌ای.",
+      "آپدیتر خودکار از گیتهاب با نمایش تغییرات نسخه جدید پس از راه‌اندازی.",
+      "بازطراحی تم‌ها با Obsidian Cobalt و Graphite Amber.",
     ],
     rel100: [
       "انتشار اولیه با Rust + Tauri 2 و مصرف رم ~38 MB.",
-      "مدیریت Apache، Nginx، MariaDB (پیش‌فرض)، Redis، Memcached و Mailpit.",
-      "ویزارد مهاجرت از Laragon/WAMP/XAMPP، HTTPS محلی، QR Code و Bug Tracker.",
+      "مدیریت Apache، Nginx، MariaDB (پیش‌فرض)، MySQL، PostgreSQL، MongoDB، Redis، Memcached و Mailpit.",
+      "ویزارد مهاجرت Laragon / WAMP / XAMPP، گواهی Root CA HTTPS، پیش‌نمایش QR و باگ‌ترکر.",
     ],
+
+    footerNote: "متن‌باز تحت لایسنس MIT",
+    footerCredit:
+      'توسعه داده شده توسط <a href="https://reza-nemati.ir" target="_blank" rel="noopener noreferrer">رضا نعمتی</a>',
   },
 };
 
 let lang = localStorage.getItem("nls-lang") || "en";
 let theme = localStorage.getItem("nls-theme") || "dark";
+let advisorMode = "fcgid";
+let phpPresetOn = true;
+let migSrc = "laragon";
+let migMode = "link";
+let tunnelCopiedTimer = null;
+
+const MIG_PRESETS = {
+  laragon: { path: "C:\\laragon", sites: "34", phps: "3", dbs: "8" },
+  wamp: { path: "C:\\wamp64", sites: "19", phps: "2", dbs: "5" },
+  xampp: { path: "C:\\xampp", sites: "12", phps: "1", dbs: "4" },
+};
 
 function applyLang(next) {
-  lang = next;
+  lang = next === "fa" ? "fa" : "en";
   localStorage.setItem("nls-lang", lang);
   const html = document.documentElement;
   html.setAttribute("lang", lang);
   html.setAttribute("dir", lang === "fa" ? "rtl" : "ltr");
+
   const dict = I18N[lang];
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
-    if (dict[key]) el.innerHTML = dict[key];
+    if (dict[key] !== undefined) el.innerHTML = dict[key];
   });
   document.querySelectorAll("[data-i18n-list]").forEach((ul) => {
     const key = ul.getAttribute("data-i18n-list");
@@ -135,11 +384,19 @@ function applyLang(next) {
       ul.innerHTML = dict[key].map((item) => `<li>${item}</li>`).join("");
     }
   });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((input) => {
+    const key = input.getAttribute("data-i18n-placeholder");
+    if (dict[key] !== undefined) input.setAttribute("placeholder", dict[key]);
+  });
+
+  renderAdvisor();
+  renderPhpPreset();
+  renderMigration();
   updateSimState();
 }
 
 function applyTheme(next) {
-  theme = next;
+  theme = next === "light" ? "light" : "dark";
   localStorage.setItem("nls-theme", theme);
   document.documentElement.setAttribute("data-theme", theme);
 }
@@ -151,7 +408,136 @@ document.getElementById("theme-toggle")?.addEventListener("click", () => {
   applyTheme(theme === "dark" ? "light" : "dark");
 });
 
-// Interactive Live System Tray Status Beacon Simulator
+// 1. Smart Runtime Advisor Interactive Switch
+function renderAdvisor() {
+  const buildEl = document.getElementById("advisor-build");
+  const pkgEl = document.getElementById("advisor-pkg");
+  const reasonEl = document.getElementById("advisor-reason");
+  const dict = I18N[lang];
+  if (!buildEl || !pkgEl || !reasonEl) return;
+
+  if (advisorMode === "fcgid") {
+    buildEl.textContent = "NTS x64";
+    pkgEl.textContent = "PHP 8.4.5 VS17 x64 Non-Thread-Safe";
+    reasonEl.textContent = dict.advisorReasonNts;
+  } else {
+    buildEl.textContent = "TS x64";
+    pkgEl.textContent = "PHP 8.4.5 VS17 x64 Thread-Safe";
+    reasonEl.textContent = dict.advisorReasonTs;
+  }
+}
+
+document.querySelectorAll("[data-advisor-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    advisorMode = btn.getAttribute("data-advisor-mode") || "fcgid";
+    document.querySelectorAll("[data-advisor-mode]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderAdvisor();
+  });
+});
+
+// 2. 1-Click Recommended PHP Config Toggle
+function renderPhpPreset() {
+  const btn = document.getElementById("php-preset-btn");
+  const dict = I18N[lang];
+  if (btn) {
+    btn.classList.toggle("active", phpPresetOn);
+    btn.textContent = phpPresetOn ? dict.phpPresetApplied : dict.phpPresetApply;
+  }
+  document.querySelectorAll("#php-ini-grid strong[data-rec]").forEach((el) => {
+    el.textContent = phpPresetOn
+      ? el.getAttribute("data-rec")
+      : el.getAttribute("data-def");
+  });
+  document.querySelectorAll(".ext-strip .ext-chip").forEach((chip, i) => {
+    chip.classList.toggle("on", phpPresetOn || i < 2);
+  });
+}
+
+document.getElementById("php-preset-btn")?.addEventListener("click", () => {
+  phpPresetOn = !phpPresetOn;
+  renderPhpPreset();
+});
+
+// 3. Built-in Localhost Dashboard (www/index.php) Interactive Search + Grid/List Toggle
+const lhSearch = document.getElementById("lh-search");
+const lhProjects = document.getElementById("lh-projects");
+lhSearch?.addEventListener("input", () => {
+  const q = lhSearch.value.trim().toLowerCase();
+  document.querySelectorAll("#lh-projects .bm-proj").forEach((card) => {
+    const name = (card.getAttribute("data-name") || "").toLowerCase();
+    card.classList.toggle("hidden", q.length > 0 && !name.includes(q));
+  });
+});
+
+document.querySelectorAll("[data-lh-view]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const mode = btn.getAttribute("data-lh-view");
+    document.querySelectorAll("[data-lh-view]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    if (lhProjects) {
+      lhProjects.classList.toggle("grid-mode", mode === "grid");
+      lhProjects.classList.toggle("list-mode", mode === "list");
+    }
+  });
+});
+
+// 4. Cloudflare Quick Tunnel URL Copy Demo
+const copyTunnelBtn = document.getElementById("copy-tunnel-btn");
+copyTunnelBtn?.addEventListener("click", () => {
+  const url = document.getElementById("tunnel-url-text")?.textContent || "";
+  if (navigator.clipboard?.writeText && url) {
+    navigator.clipboard.writeText(url).catch(() => {});
+  }
+  copyTunnelBtn.textContent = I18N[lang].tunCopied;
+  if (tunnelCopiedTimer) clearTimeout(tunnelCopiedTimer);
+  tunnelCopiedTimer = setTimeout(() => {
+    copyTunnelBtn.textContent = I18N[lang].tunCopy;
+  }, 1800);
+});
+
+// 5. Migration Wizard Interactive Source & Mode Switcher
+function renderMigration() {
+  const preset = MIG_PRESETS[migSrc] || MIG_PRESETS.laragon;
+  const pathEl = document.getElementById("mig-src-path");
+  const sitesEl = document.getElementById("mig-sites");
+  const phpsEl = document.getElementById("mig-phps");
+  const dbsEl = document.getElementById("mig-dbs");
+  const noteEl = document.getElementById("mig-note");
+  const dict = I18N[lang];
+
+  if (pathEl) pathEl.textContent = preset.path;
+  if (sitesEl) sitesEl.textContent = preset.sites;
+  if (phpsEl) phpsEl.textContent = preset.phps;
+  if (dbsEl) dbsEl.textContent = preset.dbs;
+  if (noteEl) {
+    noteEl.textContent = migMode === "link" ? dict.migNoteLink : dict.migNoteCopy;
+  }
+}
+
+document.querySelectorAll("[data-mig-src]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    migSrc = btn.getAttribute("data-mig-src") || "laragon";
+    document.querySelectorAll("[data-mig-src]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderMigration();
+  });
+});
+
+document.querySelectorAll("[data-mig-mode]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    migMode = btn.getAttribute("data-mig-mode") || "link";
+    document.querySelectorAll("[data-mig-mode]").forEach((b) => {
+      b.classList.toggle("active", b === btn);
+    });
+    renderMigration();
+  });
+});
+
+// 6. Interactive Live System Tray Status Beacon Simulator
 const simButtons = document.querySelectorAll("[data-sim-svc]");
 function updateSimState() {
   const total = simButtons.length;
@@ -174,6 +560,7 @@ function updateSimState() {
   if (heroBeacon) heroBeacon.className = `tray-beacon ${cls}`;
   if (label) label.textContent = text;
 }
+
 simButtons.forEach((btn) => {
   btn.addEventListener("click", () => {
     btn.classList.toggle("on");
@@ -181,7 +568,7 @@ simButtons.forEach((btn) => {
   });
 });
 
-// Scroll choreography reveals via IntersectionObserver (no continuous scroll reflow)
+// 7. Scroll choreography reveals via IntersectionObserver (no continuous scroll reflow)
 const observer = new IntersectionObserver(
   (entries) => {
     entries.forEach((e) => {
@@ -191,15 +578,19 @@ const observer = new IntersectionObserver(
       }
     });
   },
-  { threshold: 0.14 }
+  { threshold: 0.12 }
 );
 document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
 
-// Multi-plane GPU-safe Lerp parallax (transform: translate3d only)
+// 8. Multi-plane GPU-safe Lerp parallax (transform: translate3d only)
 const stage = document.getElementById("parallax-stage");
 const planes = document.querySelectorAll(".p-plane");
-let targetX = 0, targetY = 0, curX = 0, curY = 0;
-let scrollYVal = 0, curScrollY = 0;
+let targetX = 0;
+let targetY = 0;
+let curX = 0;
+let curY = 0;
+let scrollYVal = 0;
+let curScrollY = 0;
 const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 if (!prefersReduced && stage && window.innerWidth > 960) {

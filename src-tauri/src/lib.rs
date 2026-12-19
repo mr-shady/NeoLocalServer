@@ -11,6 +11,7 @@ mod services;
 mod sites;
 mod ssl;
 mod tray;
+mod tunnel;
 mod updater;
 mod util;
 
@@ -27,11 +28,13 @@ use serde::Serialize;
 use services::{BatchServiceResult, RunningService, ServiceStatus};
 use sites::{ApacheConfigFile, SiteInfo};
 use ssl::SslStatus;
+use tunnel::{ActiveTunnelInfo, RunningTunnel, TunnelStatus};
 use updater::{ReleaseEntry, UpdateCheckResult};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use sysinfo::System;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, State};
@@ -47,6 +50,8 @@ struct SitesAutoSyncedPayload {
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub services: Mutex<HashMap<String, RunningService>>,
+    pub tunnels: Mutex<HashMap<String, RunningTunnel>>,
+    pub cancel_install: Arc<AtomicBool>,
     pub sys: Mutex<System>,
 }
 
@@ -222,9 +227,15 @@ fn import_stack_from_laragon(
     categories: Vec<String>,
     app: tauri::AppHandle,
 ) -> Result<Vec<String>, String> {
+    state.cancel_install.store(false, Ordering::SeqCst);
     let mut profile = active_profile(&state);
-    let imported =
-        runtime_installer::import_stack_from_laragon(&mut profile, &laragon_path, &categories, &app)?;
+    let imported = runtime_installer::import_stack_from_laragon(
+        &mut profile,
+        &laragon_path,
+        &categories,
+        &state.cancel_install,
+        &app,
+    )?;
     {
         let mut cfg = state.config.lock().unwrap();
         *cfg.active_profile_mut() = profile;
@@ -233,6 +244,25 @@ fn import_stack_from_laragon(
     }
     tray::refresh_tray(&app);
     Ok(imported)
+}
+
+#[tauri::command]
+fn cancel_runtime_install(state: State<'_, AppState>) {
+    state.cancel_install.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn apply_php_recommended(state: State<'_, AppState>, php_dir: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    runtime_installer::configure_php_ready(Path::new(&php_dir), Path::new(&profile.root_dir))?;
+    Ok("Applied recommended php.ini settings and essential extensions.".into())
+}
+
+#[tauri::command]
+fn regenerate_default_index_php(state: State<'_, AppState>) -> Result<String, String> {
+    let profile = active_profile(&state);
+    let p = config::write_default_index_php(&profile, true)?;
+    Ok(format!("Updated localhost dashboard at {}.", p.display()))
 }
 
 #[tauri::command]
@@ -407,6 +437,7 @@ async fn download_runtime(
     folder_name: String,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
+    state.cancel_install.store(false, Ordering::SeqCst);
     let id = item_id.unwrap_or_else(|| folder_name.clone());
     let mut profile = state.config.lock().unwrap().active_profile().clone();
     let msg = runtime_installer::download_and_install_runtime(
@@ -415,6 +446,7 @@ async fn download_runtime(
         &category,
         &url,
         &folder_name,
+        &state.cancel_install,
         &app,
     )
     .await?;
@@ -484,6 +516,7 @@ async fn download_and_install_update(
         for id in ids {
             let _ = services::stop_service(&id, &profile, &mut running);
         }
+        tunnel::stop_all_tunnels(&state.tunnels);
     }
     std::process::Command::new(&exe_path)
         .spawn()
@@ -892,6 +925,54 @@ fn restore_database(
     database::restore_database(&profile, &db_name, &sql_path)
 }
 
+#[tauri::command]
+fn open_database_in_client(state: State<'_, AppState>, db_name: String) -> Result<String, String> {
+    let profile = active_profile(&state);
+    database::open_database_in_client(&profile, &db_name)
+}
+
+// --- Public Internet Tunnels (Cloudflare Quick Tunnel) ---
+
+#[tauri::command]
+fn get_tunnel_status(state: State<'_, AppState>) -> TunnelStatus {
+    let profile = active_profile(&state);
+    tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &state.tunnels)
+}
+
+#[tauri::command]
+async fn install_cloudflared(
+    state: State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let root = active_profile(&state).root_dir;
+    tunnel::install_cloudflared(Path::new(&root), &app).await
+}
+
+#[tauri::command]
+async fn start_tunnel(
+    state: State<'_, AppState>,
+    site_name: String,
+    domain: String,
+    local_port: Option<u16>,
+) -> Result<ActiveTunnelInfo, String> {
+    let profile = active_profile(&state);
+    let port = local_port.unwrap_or_else(|| {
+        let ap_on = profile.services.get("apache").map(|s| s.enabled).unwrap_or(false);
+        if ap_on {
+            profile.services.get("apache").map(|s| s.port).unwrap_or(80)
+        } else {
+            profile.services.get("nginx").map(|s| s.port).unwrap_or(80)
+        }
+    });
+    let root = profile.root_dir.clone();
+    tunnel::start_tunnel(Path::new(&root), &site_name, &domain, port, &state.tunnels)
+}
+
+#[tauri::command]
+fn stop_tunnel(state: State<'_, AppState>, site_name: String) -> Result<String, String> {
+    tunnel::stop_tunnel(&site_name, &state.tunnels)
+}
+
 // --- Migration Wizard ---
 
 #[tauri::command]
@@ -1066,6 +1147,8 @@ pub fn run() {
         .manage(AppState {
             config: Mutex::new(cfg),
             services: Mutex::new(HashMap::new()),
+            tunnels: Mutex::new(HashMap::new()),
+            cancel_install: Arc::new(AtomicBool::new(false)),
             sys: Mutex::new(sys),
         })
         .plugin(tauri_plugin_dialog::init())
@@ -1134,11 +1217,16 @@ pub fn run() {
                                 let _ = hosts::open_hosts_in_editor(Path::new(&profile.root_dir));
                             }
                             "phpmyadmin" => {
-                                let port = profile
+                                let ap_on = profile
                                     .services
                                     .get("apache")
-                                    .map(|s| s.port)
-                                    .unwrap_or(80);
+                                    .map(|s| s.enabled)
+                                    .unwrap_or(false);
+                                let port = if ap_on {
+                                    profile.services.get("apache").map(|s| s.port).unwrap_or(80)
+                                } else {
+                                    profile.services.get("nginx").map(|s| s.port).unwrap_or(80)
+                                };
                                 let url = if port == 80 {
                                     "http://localhost/phpmyadmin".to_string()
                                 } else {
@@ -1239,6 +1327,7 @@ pub fn run() {
                             for sid in ids {
                                 let _ = services::stop_service(&sid, &profile, &mut running);
                             }
+                            tunnel::stop_all_tunnels(&state.tunnels);
                             app.exit(0);
                         }
                         _ => {}
@@ -1260,6 +1349,34 @@ pub fn run() {
                 .build(app)?;
 
             spawn_site_watcher(app.handle().clone());
+
+            // Auto-start enabled & installed services on app launch so localhost & sites are ready immediately.
+            let auto_start = state.config.lock().unwrap().start_all_on_launch;
+            if auto_start {
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                    let state = handle.state::<AppState>();
+                    let profile = state.config.lock().unwrap().active_profile().clone();
+                    let mut started_any = false;
+                    {
+                        let mut running = state.services.lock().unwrap();
+                        let statuses = services::collect_statuses(&profile, &mut running);
+                        for st in statuses {
+                            if !st.enabled || !st.installed || st.running {
+                                continue;
+                            }
+                            if services::start_service(&st.id, &profile, &mut running).is_ok() {
+                                started_any = true;
+                            }
+                        }
+                    }
+                    if started_any {
+                        tray::refresh_tray(&handle);
+                        let _ = handle.emit("services-auto-started", ());
+                    }
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1296,6 +1413,9 @@ pub fn run() {
             install_runtime_zip,
             install_runtime_folder,
             import_stack_from_laragon,
+            cancel_runtime_install,
+            apply_php_recommended,
+            regenerate_default_index_php,
             toggle_phpmyadmin,
             set_active_phpmyadmin,
             configure_phpmyadmin_now,
@@ -1350,6 +1470,11 @@ pub fn run() {
             backup_database,
             list_db_backups,
             restore_database,
+            open_database_in_client,
+            get_tunnel_status,
+            install_cloudflared,
+            start_tunnel,
+            stop_tunnel,
             detect_migration_sources,
             inspect_migration_source,
             execute_migration,

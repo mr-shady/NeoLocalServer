@@ -318,3 +318,70 @@ pub fn restore_database(profile: &Profile, db_name: &str, sql_path: &str) -> Res
     }
     Ok(format!("Restored '{db_name}' from snapshot."))
 }
+
+/// Opens a specific database directly in HeidiSQL (if found) or an interactive MariaDB/MySQL CLI terminal.
+pub fn open_database_in_client(profile: &Profile, db_name: &str) -> Result<String, String> {
+    if !db_name.is_empty() {
+        validate_safe_name(db_name)?;
+    }
+    let port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+
+    let heidi_candidates = [
+        PathBuf::from(&profile.root_dir).join("bin/heidisql/heidisql.exe"),
+        PathBuf::from(r"C:\laragon\bin\heidisql\heidisql.exe"),
+        PathBuf::from(r"C:\Program Files\HeidiSQL\heidisql.exe"),
+        PathBuf::from(r"C:\Program Files (x86)\HeidiSQL\heidisql.exe"),
+    ];
+    for heidi in heidi_candidates {
+        if heidi.is_file() {
+            let mut args = vec![
+                "-h".to_string(),
+                "127.0.0.1".into(),
+                "-u".into(),
+                "root".into(),
+                "-P".into(),
+                port.to_string(),
+            ];
+            if !profile.db_root_password.is_empty() {
+                args.push("-p".into());
+                args.push(profile.db_root_password.clone());
+            }
+            if !db_name.is_empty() {
+                args.push("-d".into());
+                args.push(db_name.to_string());
+            }
+            std::process::Command::new(&heidi)
+                .args(&args)
+                .spawn()
+                .map_err(|e| format!("Failed to launch HeidiSQL: {e}"))?;
+            return Ok(format!("Opened '{}' in HeidiSQL.", db_name));
+        }
+    }
+
+    // Fallback: launch interactive SQL CLI in a visible terminal window.
+    let (client, _, _) = mysql_cli_paths(profile)?;
+    #[cfg(windows)]
+    {
+        let mut cmd_str = format!(
+            "\"{}\" -u root -h 127.0.0.1 -P {}",
+            client.display(),
+            port
+        );
+        if !profile.db_root_password.is_empty() {
+            cmd_str.push_str(&format!(" -p\"{}\"", profile.db_root_password));
+        }
+        if !db_name.is_empty() {
+            cmd_str.push_str(&format!(" {db_name}"));
+        }
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "cmd.exe", "/K", &cmd_str])
+            .spawn()
+            .map_err(|e| format!("Failed opening SQL CLI terminal: {e}"))?;
+        Ok(format!("Opened '{}' in SQL CLI terminal.", db_name))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = client;
+        Err("SQL client launcher is Windows-only.".into())
+    }
+}

@@ -146,7 +146,7 @@ pub fn default_services() -> HashMap<String, ServicePortConfig> {
     m.insert(
         "memcached".into(),
         ServicePortConfig {
-            enabled: true,
+            enabled: false,
             port: 11211,
             ssl_port: None,
             ssl_enabled: false,
@@ -156,7 +156,7 @@ pub fn default_services() -> HashMap<String, ServicePortConfig> {
     m.insert(
         "mailpit".into(),
         ServicePortConfig {
-            enabled: true,
+            enabled: false,
             port: 1025,
             ssl_port: None,
             ssl_enabled: false,
@@ -249,6 +249,304 @@ impl Profile {
     }
 }
 
+/// Built-in sleek Obsidian Cobalt / Light-mode localhost dashboard template (`www/index.php`).
+pub fn default_index_php_template() -> &'static str {
+    r##"<?php
+if (isset($_GET['info'])) {
+    phpinfo();
+    exit;
+}
+$dirs = array_values(array_filter(
+    glob(__DIR__ . '/*') ?: [],
+    fn($p) => is_dir($p) && !str_starts_with(basename($p), '.')
+));
+usort($dirs, fn($a, $b) => strcasecmp(basename($a), basename($b)));
+$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$serverRaw = $_SERVER['SERVER_SOFTWARE'] ?? 'PHP Built-in';
+$serverShort = preg_replace('/\s+\(.*$/', '', $serverRaw) ?: $serverRaw;
+$arch = PHP_INT_SIZE === 8 ? '64-bit' : '32-bit';
+$memLimit = ini_get('memory_limit') ?: 'N/A';
+$maxExec = (int)ini_get('max_execution_time');
+$maxExecLabel = $maxExec === 0 ? 'Unlimited' : $maxExec . 's';
+$palette = [
+    ['bg' => 'rgba(59,130,246,.16)', 'fg' => '#60a5fa', 'bd' => 'rgba(59,130,246,.32)'],
+    ['bg' => 'rgba(16,185,129,.16)', 'fg' => '#34d399', 'bd' => 'rgba(16,185,129,.32)'],
+    ['bg' => 'rgba(168,85,247,.16)', 'fg' => '#c084fc', 'bd' => 'rgba(168,85,247,.32)'],
+    ['bg' => 'rgba(245,158,11,.16)', 'fg' => '#fbbf24', 'bd' => 'rgba(245,158,11,.32)'],
+    ['bg' => 'rgba(236,72,153,.16)', 'fg' => '#f472b6', 'bd' => 'rgba(236,72,153,.32)'],
+    ['bg' => 'rgba(6,182,212,.16)',  'fg' => '#22d3ee', 'bd' => 'rgba(6,182,212,.32)'],
+    ['bg' => 'rgba(239,68,68,.16)',  'fg' => '#f87171', 'bd' => 'rgba(239,68,68,.32)'],
+];
+function nls_detect_stack(string $dir): string {
+    if (file_exists($dir . '/artisan')) return 'Laravel';
+    if (file_exists($dir . '/wp-config.php') || file_exists($dir . '/wp-login.php')) return 'WordPress';
+    if (file_exists($dir . '/composer.json')) return 'PHP';
+    if (file_exists($dir . '/package.json')) return 'Node';
+    return 'Site';
+}
+?><!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeoLocalServer — Local Development Dashboard</title>
+<style>
+  :root{
+    --bg:#090c14;--bg2:#0e1422;--card:#111726;--card-hover:#151d30;
+    --border:rgba(148,163,184,.12);--border-hover:rgba(59,130,246,.45);
+    --fg:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-soft:rgba(59,130,246,.14);
+    --shadow:0 8px 30px rgba(0,0,0,.35);
+  }
+  [data-theme="light"]{
+    --bg:#f4f7fb;--bg2:#ffffff;--card:#ffffff;--card-hover:#f8fafc;
+    --border:rgba(15,23,42,.09);--border-hover:rgba(37,99,235,.45);
+    --fg:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);
+    --shadow:0 8px 24px rgba(15,23,42,.06);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;
+    background:radial-gradient(900px 420px at 80% -10%, rgba(59,130,246,.14), transparent 60%), var(--bg);
+    color:var(--fg);padding:32px 24px 56px;transition:background .2s,color .2s;
+  }
+  .wrap{max-width:1200px;margin:0 auto}
+  .topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{
+    width:44px;height:44px;border-radius:12px;background:linear-gradient(145deg,#131b2e,#0b101d);
+    border:1px solid rgba(148,163,184,.22);display:grid;place-items:center;box-shadow:var(--shadow);flex-shrink:0;
+  }
+  h1{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em}
+  .sub{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
+  .sub code{font-family:ui-monospace,Consolas,monospace;color:var(--fg);opacity:.85}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .search{
+    display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);
+    border-radius:11px;padding:0 12px;height:38px;min-width:250px;transition:border-color .15s,box-shadow .15s;
+  }
+  .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .search input{background:none;border:none;outline:none;color:var(--fg);font-size:13px;width:100%}
+  .search kbd{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-family:ui-monospace,monospace}
+  .btn{
+    display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 14px;border-radius:11px;
+    background:var(--card);border:1px solid var(--border);color:var(--fg);font-size:12.5px;font-weight:600;
+    text-decoration:none;cursor:pointer;transition:all .15s ease;
+  }
+  .btn:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-1px)}
+  .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn-primary:hover{filter:brightness(1.08);background:var(--accent)}
+  .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:28px}
+  @media(max-width:1024px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .stat{
+    background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+  }
+  .stat label{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+  .stat strong{display:block;font-size:15px;font-weight:700;font-family:ui-monospace,Consolas,monospace;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
+  .stat-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex-shrink:0;font-size:14px}
+  .sec-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+  .sec-title{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:700}
+  .pill{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
+  .view-toggle{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
+  .view-toggle button{
+    border:none;background:transparent;color:var(--muted);width:30px;height:28px;border-radius:7px;
+    display:grid;place-items:center;cursor:pointer;transition:.15s;
+  }
+  .view-toggle button.active{background:var(--accent);color:#fff}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:12px}
+  .grid.list{grid-template-columns:1fr}
+  .site{
+    display:flex;align-items:center;gap:13px;padding:14px 15px;background:var(--card);
+    border:1px solid var(--border);border-radius:14px;color:inherit;text-decoration:none;
+    transition:border-color .15s,transform .15s,background .15s,box-shadow .15s;cursor:pointer;
+  }
+  .site:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-2px);box-shadow:var(--shadow)}
+  .av{
+    width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
+    font-weight:800;font-size:16px;flex-shrink:0;border:1px solid transparent;
+  }
+  .meta{min-width:0;flex:1}
+  .meta-row{display:flex;align-items:center;gap:7px}
+  .meta b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag{font-size:10px;font-weight:600;padding:1.5px 6px;border-radius:6px;background:var(--accent-soft);color:var(--accent);flex-shrink:0}
+  .meta span{display:block;margin-top:2px;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty{padding:44px 24px;text-align:center;border:1px dashed var(--border);border-radius:16px;color:var(--muted);font-size:13.5px;background:var(--card)}
+  .tools-bar{margin-top:30px;padding-top:20px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+  .tools-links{display:flex;flex-wrap:wrap;gap:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
+          <path d="M21 19 L43 45" stroke="#3b82f6" stroke-width="6.5" stroke-linecap="round"/>
+          <rect x="13" y="14" width="11" height="36" rx="4" fill="#e2e8f0"/>
+          <rect x="40" y="14" width="11" height="36" rx="4" fill="#cbd5e1"/>
+        </svg>
+      </div>
+      <div>
+        <h1>NeoLocalServer</h1>
+        <p class="sub">Local Development Dashboard • <code><?= htmlspecialchars(__DIR__) ?></code></p>
+      </div>
+    </div>
+    <div class="controls">
+      <label class="search">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="q" type="search" placeholder="Search projects..." autocomplete="off">
+        <kbd>/</kbd>
+      </label>
+      <a class="btn btn-primary" href="/phpmyadmin">phpMyAdmin</a>
+      <a class="btn" href="?info=1" target="_blank">phpinfo()</a>
+      <button class="btn" id="themeBtn" type="button" title="Toggle theme">Theme</button>
+    </div>
+  </header>
+
+  <section class="stats">
+    <div class="stat">
+      <div><strong><?= htmlspecialchars(PHP_VERSION) ?></strong><label>PHP Version</label></div>
+      <div class="stat-ico" style="background:rgba(99,102,241,.16);color:#818cf8">&lt;/&gt;</div>
+    </div>
+    <div class="stat">
+      <div><strong><?= count($dirs) ?></strong><label>Projects</label></div>
+      <div class="stat-ico" style="background:rgba(16,185,129,.16);color:#34d399">■</div>
+    </div>
+    <div class="stat">
+      <div><strong title="<?= htmlspecialchars($serverRaw) ?>"><?= htmlspecialchars($serverShort) ?></strong><label>Web Server</label></div>
+      <div class="stat-ico" style="background:rgba(245,158,11,.16);color:#fbbf24">⚡</div>
+    </div>
+    <div class="stat">
+      <div><strong><?= $arch ?></strong><label>Architecture</label></div>
+      <div class="stat-ico" style="background:rgba(59,130,246,.16);color:#60a5fa">CPU</div>
+    </div>
+    <div class="stat">
+      <div><strong><?= htmlspecialchars($memLimit) ?></strong><label>PHP Memory</label></div>
+      <div class="stat-ico" style="background:rgba(168,85,247,.16);color:#c084fc">MEM</div>
+    </div>
+    <div class="stat">
+      <div><strong><?= htmlspecialchars($maxExecLabel) ?></strong><label>Max Execution</label></div>
+      <div class="stat-ico" style="background:rgba(236,72,153,.16);color:#f472b6">⏱</div>
+    </div>
+  </section>
+
+  <div class="sec-head">
+    <div class="sec-title">
+      <span>Local Projects</span>
+      <span class="pill" id="countPill"><?= count($dirs) ?></span>
+    </div>
+    <div class="view-toggle" role="group" aria-label="Layout toggle">
+      <button id="gridBtn" class="active" type="button" title="Grid View">⊞</button>
+      <button id="listBtn" type="button" title="List View">☰</button>
+    </div>
+  </div>
+
+  <?php if (empty($dirs)): ?>
+    <div class="empty">
+      Create any project folder inside <code><?= htmlspecialchars(__DIR__) ?></code> — NeoLocalServer automatically registers <code>.test</code> domains, Virtual Hosts, and local HTTPS.
+    </div>
+  <?php else: ?>
+    <div class="grid" id="grid">
+      <?php foreach ($dirs as $d):
+        $name = basename($d);
+        $host = strtolower($name) . '.test';
+        $letter = strtoupper(substr($name, 0, 1));
+        $c = $palette[crc32(strtolower($name)) % count($palette)];
+        $stack = nls_detect_stack($d);
+      ?>
+        <a class="site" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= $scheme ?>://<?= htmlspecialchars($host) ?>">
+          <div class="av" style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>;border-color:<?= $c['bd'] ?>"><?= htmlspecialchars($letter) ?></div>
+          <div class="meta">
+            <div class="meta-row">
+              <b><?= htmlspecialchars($name) ?></b>
+              <span class="tag"><?= $stack ?></span>
+            </div>
+            <span><?= htmlspecialchars($host) ?></span>
+          </div>
+        </a>
+      <?php endforeach; ?>
+    </div>
+  <?php endif; ?>
+
+  <footer class="tools-bar">
+    <span>NeoLocalServer • Fast Rust Local Environment</span>
+    <div class="tools-links">
+      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="/phpmyadmin">phpMyAdmin</a>
+      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="http://localhost:8025" target="_blank">Mailpit :8025</a>
+      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="?info=1" target="_blank">PHP Info</a>
+    </div>
+  </footer>
+</div>
+<script>
+(function(){
+  const root = document.documentElement;
+  const savedTheme = localStorage.getItem('nls-www-theme') || 'dark';
+  root.setAttribute('data-theme', savedTheme);
+  document.getElementById('themeBtn').onclick = () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('nls-www-theme', next);
+  };
+  const grid = document.getElementById('grid');
+  const gBtn = document.getElementById('gridBtn');
+  const lBtn = document.getElementById('listBtn');
+  function setView(v){
+    if(!grid) return;
+    grid.classList.toggle('list', v === 'list');
+    gBtn.classList.toggle('active', v !== 'list');
+    lBtn.classList.toggle('active', v === 'list');
+    localStorage.setItem('nls-www-view', v);
+  }
+  setView(localStorage.getItem('nls-www-view') || 'grid');
+  gBtn.onclick = () => setView('grid');
+  lBtn.onclick = () => setView('list');
+
+  const q = document.getElementById('q');
+  const pill = document.getElementById('countPill');
+  if (q && grid) {
+    const cards = Array.from(grid.querySelectorAll('.site'));
+    q.addEventListener('input', () => {
+      const term = q.value.trim().toLowerCase();
+      let shown = 0;
+      for (const el of cards) {
+        const ok = !term || el.dataset.name.includes(term);
+        el.style.display = ok ? '' : 'none';
+        if (ok) shown++;
+      }
+      pill.textContent = shown;
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && document.activeElement !== q) {
+        e.preventDefault();
+        q.focus();
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>
+"##
+}
+
+pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf, String> {
+    let www = Path::new(&profile.document_root);
+    fs::create_dir_all(www).map_err(|e| format!("Failed creating www dir: {e}"))?;
+    let idx = www.join("index.php");
+    if idx.is_file() && !force {
+        // Auto-upgrade our own legacy v1.0/v1.1 green index.php, while never clobbering user-authored files.
+        let existing = fs::read_to_string(&idx).unwrap_or_default();
+        let is_legacy_nls = existing.contains("background:#071311")
+            && existing.contains("NeoLocalServer — Localhost");
+        if !is_legacy_nls {
+            return Ok(idx);
+        }
+    }
+    atomic_write(&idx, default_index_php_template().as_bytes())?;
+    Ok(idx)
+}
+
 /// Ensures root_dir/{bin,www,data,etc,backup} exist and writes a crisp built-in www/index.php if empty.
 pub fn ensure_default_workspace(profile: &Profile) {
     let root = Path::new(&profile.root_dir);
@@ -259,75 +557,8 @@ pub fn ensure_default_workspace(profile: &Profile) {
     let _ = fs::create_dir_all(www);
     let _ = fs::create_dir_all(Path::new(&profile.data_dir));
 
-    let has_index = www.join("index.php").is_file() || www.join("index.html").is_file();
-    if !has_index {
-        let tpl = r#"<?php
-$dirs = array_filter(glob(__DIR__ . '/*'), fn($p) => is_dir($p) && !str_starts_with(basename($p), '.'));
-sort($dirs);
-?><!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>NeoLocalServer — Localhost</title>
-<style>
-  *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;font-family:Inter,'Segoe UI',system-ui,sans-serif;background:#071311;color:#ecfdf5;padding:48px 24px}
-  .wrap{max-width:960px;margin:0 auto}
-  .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding-bottom:24px;border-bottom:1px solid rgba(52,211,153,.18)}
-  .brand{display:flex;align-items:center;gap:12px}
-  .badge{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#0d2b24,#071a17);border:1px solid rgba(16,185,129,.55);display:grid;place-items:center;font-weight:800;font-size:20px;color:#34d399}
-  h1{margin:0;font-size:22px;letter-spacing:-.02em}
-  .sub{margin:2px 0 0;font-size:13px;color:#94a3b8}
-  .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin:24px 0}
-  .stat{background:#0c1f1b;border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:14px 16px}
-  .stat label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:#94a3b8}
-  .stat strong{display:block;margin-top:4px;font-family:ui-monospace,Consolas,monospace;font-size:15px;color:#34d399}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:16px}
-  .site{display:flex;align-items:center;gap:12px;padding:14px;background:#0c1f1b;border:1px solid rgba(255,255,255,.08);border-radius:12px;color:inherit;text-decoration:none;transition:.15s}
-  .site:hover{border-color:#10b981;transform:translateY(-1px)}
-  .av{width:34px;height:34px;border-radius:9px;background:rgba(16,185,129,.16);color:#34d399;display:grid;place-items:center;font-weight:700;font-size:14px;flex-shrink:0}
-  .meta b{display:block;font-size:14px}
-  .meta span{font-family:ui-monospace,Consolas,monospace;font-size:12px;color:#94a3b8}
-  .empty{padding:36px;text-align:center;border:1px dashed rgba(255,255,255,.15);border-radius:12px;color:#94a3b8;font-size:13px}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="head">
-    <div class="brand">
-      <div class="badge">N</div>
-      <div>
-        <h1>NeoLocalServer</h1>
-        <p class="sub">Local Development Environment • Document Root: <code><?= htmlspecialchars(__DIR__) ?></code></p>
-      </div>
-    </div>
-    <a class="site" style="padding:8px 14px" href="/phpmyadmin">phpMyAdmin →</a>
-  </div>
-  <div class="stats">
-    <div class="stat"><label>PHP Version</label><strong><?= PHP_VERSION ?></strong></div>
-    <div class="stat"><label>Server Software</label><strong><?= htmlspecialchars($_SERVER['SERVER_SOFTWARE'] ?? 'CLI') ?></strong></div>
-    <div class="stat"><label>Memory Limit</label><strong><?= ini_get('memory_limit') ?></strong></div>
-    <div class="stat"><label>Projects</label><strong><?= count($dirs) ?></strong></div>
-  </div>
-  <h2 style="font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:#94a3b8;margin:24px 0 8px">Local Projects</h2>
-  <?php if (empty($dirs)): ?>
-    <div class="empty">Create a folder inside <code><?= htmlspecialchars(__DIR__) ?></code> and NeoLocalServer will automatically configure <code>.test</code> domains and HTTPS.</div>
-  <?php else: ?>
-    <div class="grid">
-      <?php foreach ($dirs as $d): $name = basename($d); $host = strtolower($name) . '.test'; ?>
-        <a class="site" href="http://<?= htmlspecialchars($host) ?>">
-          <div class="av"><?= strtoupper(substr($name, 0, 1)) ?></div>
-          <div class="meta"><b><?= htmlspecialchars($name) ?></b><span><?= htmlspecialchars($host) ?></span></div>
-        </a>
-      <?php endforeach; ?>
-    </div>
-  <?php endif; ?>
-</div>
-</body>
-</html>
-"#;
-        let _ = fs::write(www.join("index.php"), tpl);
+    if !www.join("index.html").is_file() {
+        let _ = write_default_index_php(profile, false);
     }
 }
 
@@ -341,7 +572,7 @@ pub struct AppConfig {
     pub run_at_startup: bool,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub start_all_on_launch: bool,
     #[serde(default)]
     pub auto_backup_hours: u32,
@@ -351,6 +582,8 @@ pub struct AppConfig {
     pub last_seen_version: Option<String>,
     #[serde(default)]
     pub setup_wizard_completed: bool,
+    #[serde(default)]
+    pub config_version: u32,
 }
 
 impl Default for AppConfig {
@@ -362,11 +595,12 @@ impl Default for AppConfig {
             theme: default_theme(),
             run_at_startup: false,
             minimize_to_tray: true,
-            start_all_on_launch: false,
+            start_all_on_launch: true,
             auto_backup_hours: 0,
             auto_check_updates: true,
             last_seen_version: None,
             setup_wizard_completed: false,
+            config_version: 2,
         }
     }
 }
@@ -418,6 +652,26 @@ impl AppConfig {
         }
         if !cfg.profiles.iter().any(|p| p.id == cfg.active_profile_id) {
             cfg.active_profile_id = cfg.profiles[0].id.clone();
+        }
+        // One-time v1 -> v2 config upgrade: enable auto-start on launch and turn off uninstalled optional services.
+        if cfg.config_version < 2 {
+            cfg.start_all_on_launch = true;
+            for prof in &mut cfg.profiles {
+                let bin = Path::new(&prof.root_dir).join("bin");
+                for opt in ["memcached", "mailpit"] {
+                    let has_bin = bin.join(opt).is_dir()
+                        && fs::read_dir(bin.join(opt))
+                            .ok()
+                            .map(|mut r| r.next().is_some())
+                            .unwrap_or(false);
+                    if !has_bin {
+                        if let Some(svc) = prof.services.get_mut(opt) {
+                            svc.enabled = false;
+                        }
+                    }
+                }
+            }
+            cfg.config_version = 2;
         }
         let _ = cfg.save();
         cfg
