@@ -1,4 +1,4 @@
-use crate::ui::app::NeoApp;
+use crate::ui::app::{NeoApp, PickTarget};
 use crate::ui::widgets::{
     animated_progress_bar, btn_loading, btn_primary_icon, btn_surface_icon, card, icon, pill,
     spinner_canvas,
@@ -37,13 +37,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .child(
                 btn_surface_icon("mig-browse", "folder-open", "Browse Custom Folder…", p).on_click(
                     cx.listener(|this, _ev, _w, cx| {
-                        if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                            let path = dir.to_string_lossy().into_owned();
-                            this.migration_selected_path = path.clone();
-                            this.busy_actions.insert("inspect_mig".into());
-                            this.inspect_migration_async(path);
-                            cx.notify();
-                        }
+                        this.pick_path_async(PickTarget::MigrationSource, false, cx);
                     }),
                 ),
             ),

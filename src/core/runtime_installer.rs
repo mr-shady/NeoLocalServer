@@ -646,43 +646,66 @@ pub fn configure_php_ready(php_dir: &Path, root_dir: &Path) -> Result<(), String
 }
 
 /// Generates a clean ready-to-use config.inc.php + PHP 8.4 deprecation guard (.user.ini) for phpMyAdmin.
+fn patch_pma_index_guard(idx_php: &Path) {
+    if !idx_php.is_file() {
+        return;
+    }
+    if let Ok(src) = fs::read_to_string(idx_php) {
+        let marker = "NeoLocalServer PHP 8.4+ guard";
+        if !src.contains(marker) {
+            let guard = "@error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED); @ini_set('display_errors', '0'); // NeoLocalServer PHP 8.4+ guard\n";
+            let patched = if let Some(pos) = src.find("if (! defined('ROOT_PATH'))") {
+                format!("{}{guard}{}", &src[..pos], &src[pos..])
+            } else if let Some(pos) = src.find("declare(strict_types=1);") {
+                let after = pos + "declare(strict_types=1);".len();
+                format!("{}\n{guard}{}", &src[..after], &src[after..])
+            } else {
+                src.clone()
+            };
+            if patched != src {
+                let _ = atomic_write(idx_php, patched.as_bytes());
+            }
+        }
+    }
+}
+
+fn upgrade_short_blowfish_secret(cfg_path: &Path) {
+    let Ok(src) = fs::read_to_string(cfg_path) else {
+        return;
+    };
+    let Ok(re) = regex::Regex::new(r#"(\$cfg\['blowfish_secret'\]\s*=\s*)(['"])([^'"]*)(['"])\s*;"#) else {
+        return;
+    };
+    if let Some(cap) = re.captures(&src) {
+        let current = &cap[3];
+        if current.len() < 32 {
+            let fresh = uuid::Uuid::new_v4().simple().to_string();
+            let updated = re.replace(&src, format!("${{1}}'{fresh}';"));
+            let _ = atomic_write(cfg_path, updated.as_bytes());
+        }
+    }
+}
+
 pub fn configure_phpmyadmin_ready(pma_dir: &Path, port: u16, force: bool) -> Result<(), String> {
     let tmp_dir = pma_dir.join("tmp");
     fs::create_dir_all(&tmp_dir).ok();
 
-    // Always ensure .user.ini + .htaccess + index.php runtime guard silence PHP 8.4+ E_DEPRECATED spam in phpMyAdmin 5.2.x.
+    // Always ensure .user.ini + index.php runtime guard silence PHP 8.4+ E_DEPRECATED spam in phpMyAdmin 5.2.x & 6.x.
     // 6143 == E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED & ~E_STRICT on PHP 8.x.
-    let user_ini = pma_dir.join(".user.ini");
-    let _ = atomic_write(
-        &user_ini,
-        b"; Managed by NeoLocalServer - keeps phpMyAdmin 5.2 clean on PHP 8.4+\ndisplay_errors = Off\ndisplay_startup_errors = Off\nerror_reporting = 6143\n",
-    );
+    let user_ini_bytes = b"; Managed by NeoLocalServer - keeps phpMyAdmin 5.2 clean on PHP 8.4+\ndisplay_errors = Off\ndisplay_startup_errors = Off\nerror_reporting = 6143\n";
+    let _ = atomic_write(&pma_dir.join(".user.ini"), user_ini_bytes);
+    patch_pma_index_guard(&pma_dir.join("index.php"));
 
-    // Inject idempotent runtime guard into index.php BEFORE vendor/autoload.php compiles legacy Safe\ wrappers.
-    // Works universally on Apache mod_php, Apache mod_fcgid, and Nginx FastCGI (where alias sits outside DOCUMENT_ROOT).
-    let idx_php = pma_dir.join("index.php");
-    if idx_php.is_file() {
-        if let Ok(src) = fs::read_to_string(&idx_php) {
-            let marker = "NeoLocalServer PHP 8.4+ guard";
-            if !src.contains(marker) {
-                let guard = "@error_reporting(E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED); @ini_set('display_errors', '0'); // NeoLocalServer PHP 8.4+ guard\n";
-                let patched = if let Some(pos) = src.find("if (! defined('ROOT_PATH'))") {
-                    format!("{}{guard}{}", &src[..pos], &src[pos..])
-                } else if let Some(pos) = src.find("declare(strict_types=1);") {
-                    let after = pos + "declare(strict_types=1);".len();
-                    format!("{}\n{guard}{}", &src[..after], &src[after..])
-                } else {
-                    src.clone()
-                };
-                if patched != src {
-                    let _ = atomic_write(&idx_php, patched.as_bytes());
-                }
-            }
-        }
+    // phpMyAdmin 6 serves from public/index.php — mirror guard and .user.ini there too.
+    let public_dir = pma_dir.join("public");
+    if public_dir.is_dir() {
+        let _ = atomic_write(&public_dir.join(".user.ini"), user_ini_bytes);
+        patch_pma_index_guard(&public_dir.join("index.php"));
     }
 
     let cfg_path = pma_dir.join("config.inc.php");
     if cfg_path.is_file() && !force {
+        upgrade_short_blowfish_secret(&cfg_path);
         return Ok(());
     }
     let secret = uuid::Uuid::new_v4().simple().to_string();
@@ -1553,6 +1576,28 @@ mod tests {
         configure_phpmyadmin_ready(&pma, 3306, false).unwrap();
         let idx2 = fs::read_to_string(pma.join("index.php")).unwrap();
         assert_eq!(idx2.matches("NeoLocalServer PHP 8.4+ guard").count(), 1);
+
+        // phpMyAdmin 6 public/ entrypoint + short blowfish_secret upgrade (< 32 bytes)
+        let pma6 = dir.join("phpmyadmin6");
+        fs::create_dir_all(pma6.join("public")).unwrap();
+        fs::write(
+            pma6.join("public/index.php"),
+            "<?php\ndeclare(strict_types=1);\necho 'pma6';\n",
+        )
+        .unwrap();
+        fs::write(
+            pma6.join("config.inc.php"),
+            "<?php\n$cfg['blowfish_secret'] = 'short_secret';\n$cfg['Servers'][1]['port'] = 3306;\n",
+        )
+        .unwrap();
+        configure_phpmyadmin_ready(&pma6, 3306, false).unwrap();
+        assert!(pma6.join("public/.user.ini").is_file());
+        let pma6_idx = fs::read_to_string(pma6.join("public/index.php")).unwrap();
+        assert_eq!(pma6_idx.matches("NeoLocalServer PHP 8.4+ guard").count(), 1);
+        let pma6_cfg = fs::read_to_string(pma6.join("config.inc.php")).unwrap();
+        assert!(!pma6_cfg.contains("'short_secret'"));
+        assert!(pma6_cfg.contains("$cfg['blowfish_secret'] = '"));
+        assert!(pma6_cfg.contains("$cfg['Servers'][1]['port'] = 3306;"));
         let _ = fs::remove_dir_all(&dir);
     }
 

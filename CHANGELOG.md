@@ -2,6 +2,15 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.9] - 2026-12-20
+- **Fixed `localhost` Click Crash (`0xc0000409` / `RefCell already mutably borrowed`)**: Moved Win32 `ShellExecuteW` (`open_url`) onto a dedicated STA background thread (`CoInitializeEx(COINIT_APARTMENTTHREADED)`) so clicking `localhost`, `phpMyAdmin`, or any site link never pumps Win32/COM messages on the GPUI UI thread, and replaced `read_with` inside the 30fps animation ticker with a lock-free `AtomicBool`.
+- **Moved All File/Folder Dialogs Off UI Thread**: Replaced all 7 synchronous `rfd::FileDialog` calls (`Migration`, `Settings`, `Add Runtime`, `New Profile`) with non-blocking `pick_path_async` workers so Windows Browse dialogs never freeze or re-enter GPUI.
+- **Fixed Monitoring `Unknown` Processes & False `Conflict: apache`**: Updated `sysinfo::ProcessRefreshKind` in `monitor.rs` and `services.rs` to populate executable names (`with_exe(OnlyIfNotSet)`), so Apache, MariaDB, and Memcached display their real names (`httpd.exe`, `mariadbd.exe`, `memcached.exe`) and green `Active` badges instead of `Unknown` / `Conflict`.
+- **Fixed phpMyAdmin 6 Guard & Short `blowfish_secret`**: Mirrored `.user.ini` and the idempotent PHP 8.4+ guard into `public/` for phpMyAdmin 6 and automatically upgraded short migrated `blowfish_secret` values (< 32 bytes) to a fresh 32-byte key.
+- **Fixed Reversed Error Logs & MCP Log Aliases**: Removed the duplicate `.rev()` on **Debug & Bugs → Error Logs** so the newest entries appear at the top, and added friendly MCP `nls_read_logs` aliases (`apache`, `nginx`, `php`, `mysql`).
+- **Fixed UTF-8 Multi-Byte SQL Truncation Panic**: Replaced raw byte slicing in `database::run_sql_query` with char-boundary-safe truncation (safe on Persian/Unicode results).
+- **Non-Blocking UI Actions, Auto-Reload & Responsive Polish**: Moved database CRUD/backup/restore, hosts save (UAC), vhost test/save/reset, site/runtime deletion, PID kill, and log read/clear off the UI thread with `btn_loading` indicators; auto-reloaded Apache/Nginx when switching PHP/runtime versions, toggling phpMyAdmin, saving `php.ini`, or changing per-site PHP; made `Settings`/`Runtimes` toggles and theme switches apply instantaneously; fixed Linked profile vhost paths; made `Sites` List View and `Databases` rows responsive at narrow widths; and added `.stdin(Stdio::null())` on `cloudflared`.
+
 ## [2.0.8] - 2026-12-20
 - **Deep Server & Virtual Host Reliability Fix**:
   - `start_service` for Apache & Nginx now automatically scans sites, regenerates the SAN SSL cert if missing or any `auto.<domain>.conf` is missing, and regenerates all virtual hosts **before** writing `httpd.conf` / `nginx.conf` — ensuring newly added `.test` sites (like `farasoy-elm.test`) never fall back to the `localhost` dashboard.

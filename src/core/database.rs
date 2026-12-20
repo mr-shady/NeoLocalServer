@@ -184,6 +184,17 @@ pub fn create_database(profile: &Profile, db_name: &str) -> Result<String, Strin
     Ok(format!("Created database '{db_name}'."))
 }
 
+fn truncate_utf8_safe(text: &mut String, max_bytes: usize, suffix: &str) {
+    if text.len() > max_bytes {
+        let mut end = max_bytes;
+        while end > 0 && !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push_str(suffix);
+    }
+}
+
 /// Executes an SQL query against the active MariaDB/MySQL instance and returns tabular output.
 /// Used by the built-in MCP server so AI agents can inspect schemas or run queries safely.
 pub fn run_sql_query(
@@ -234,10 +245,7 @@ pub fn run_sql_query(
     }
     let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
     const MAX_BYTES: usize = 64 * 1024;
-    if text.len() > MAX_BYTES {
-        text.truncate(MAX_BYTES);
-        text.push_str("\n... [output truncated at 64 KB]");
-    }
+    truncate_utf8_safe(&mut text, MAX_BYTES, "\n... [output truncated at 64 KB]");
     if text.trim().is_empty() {
         Ok("Query executed successfully (0 rows returned).".into())
     } else {
@@ -444,5 +452,19 @@ pub fn open_database_in_client(profile: &Profile, db_name: &str) -> Result<Strin
     {
         let _ = client;
         Err("SQL client launcher is Windows-only.".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncates_multibyte_persian_utf8_without_panicking() {
+        let mut s = "سلام".repeat(30); // 240 bytes, 2 bytes per char
+        truncate_utf8_safe(&mut s, 15, "…");
+        assert!(s.ends_with('…'));
+        assert!(s.is_char_boundary(s.len()));
+        assert!(s.len() <= 15 + "…".len());
     }
 }

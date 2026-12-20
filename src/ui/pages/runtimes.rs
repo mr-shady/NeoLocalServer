@@ -2,8 +2,8 @@ use crate::core::config::ServicePortConfig;
 use crate::core::{debug, open_in_explorer, open_url, runtime_installer};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_accent_soft, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
-    icon_btn, pill, status_dot, toggle_switch,
+    brand_icon, btn_accent_soft, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon,
+    card, icon, icon_btn, pill, status_dot, toggle_switch,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 use std::path::Path;
@@ -331,8 +331,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .text_size(px(11.))
                                 .text_color(p.muted)
                                 .child(SharedString::from(match cat {
-                                    "apache" => format!("{}\\etc\\apache2\\sites-enabled", profile.root_dir),
-                                    "nginx" => format!("{}\\etc\\nginx\\sites-enabled", profile.root_dir),
+                                    "apache" => format!(
+                                        "{}\\apache2\\sites-enabled",
+                                        profile.resolved_etc_dir().display()
+                                    ),
+                                    "nginx" => format!(
+                                        "{}\\nginx\\sites-enabled",
+                                        profile.resolved_etc_dir().display()
+                                    ),
                                     "mysql" => format!("Data: {}", profile.data_dir),
                                     "postgresql" => format!("Data: {}\\data\\postgresql", profile.root_dir),
                                     "mongodb" => format!("Data: {}\\data\\mongodb", profile.root_dir),
@@ -378,7 +384,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 if entry.port > 1 {
                                     entry.port -= 1;
                                 }
-                                let _ = this.core.save_config(cfg);
+                                if let Ok(updated) = this.core.save_config(cfg) {
+                                    this.config = updated;
+                                    cx.notify();
+                                }
                                 this.refresh_all(cx);
                             },
                         )))
@@ -412,7 +421,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 if entry.port < 65534 {
                                     entry.port += 1;
                                 }
-                                let _ = this.core.save_config(cfg);
+                                if let Ok(updated) = this.core.save_config(cfg) {
+                                    this.config = updated;
+                                    cx.notify();
+                                }
                                 this.refresh_all(cx);
                             },
                         ))),
@@ -438,12 +450,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         ui_port: None,
                                     });
                                 entry.enabled = !entry.enabled;
-                                let _ = this.core.save_config(cfg);
+                                if let Ok(updated) = this.core.save_config(cfg) {
+                                    this.config = updated;
+                                    cx.notify();
+                                }
                                 this.refresh_all(cx);
                             }),
                         )),
                 )
-                .child(
+                .child(if app.busy_services.contains(cat) {
+                    btn_loading("rt-svc-run", "Updating…", app.anim_phase, true, p)
+                        .py(px(5.5))
+                        .px(px(11.))
+                        .into_any_element()
+                } else {
                     btn_primary_icon(
                         "rt-svc-run",
                         if is_running { "square" } else { "play" },
@@ -454,8 +474,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .px(px(11.))
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.toggle_service_async(cat_tog_run.clone(), cx);
-                    })),
-                ),
+                    }))
+                    .into_any_element()
+                }),
         );
     } else if cat == "phpmyadmin" {
         let pma_installed = app.is_phpmyadmin_installed();
@@ -486,10 +507,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         if let Err(e) = this.core.toggle_phpmyadmin(!pma_enabled) {
                             this.push_toast(ToastKind::Error, e, cx);
                         } else {
+                            this.config = this.core.get_config();
+                            this.reload_web_async(cx);
                             this.refresh_all(cx);
                             this.push_toast(
                                 ToastKind::Success,
-                                "Updated phpMyAdmin alias. Reload web server to apply.",
+                                "Updated phpMyAdmin alias & reloading web server.",
                                 cx,
                             );
                         }
@@ -884,6 +907,13 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ) {
                                         Ok(_) => {
                                             this.reload_php_ini(cx);
+                                            let web_up = this
+                                                .services
+                                                .iter()
+                                                .any(|s| (s.id == "apache" || s.id == "nginx") && s.running);
+                                            if web_up {
+                                                this.reload_web_async(cx);
+                                            }
                                             cx.notify();
                                         }
                                         Err(e) => this.push_toast(ToastKind::Error, e, cx),
@@ -1081,25 +1111,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .py(px(4.5))
                                     .px(px(9.5))
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        let res = if c_act == "phpmyadmin" {
-                                            this.core.set_active_phpmyadmin(&path_act)
+                                        let target_ver = if c_act == "phpmyadmin" {
+                                            path_act.clone()
                                         } else {
-                                            this.core.set_active_version(&c_act, &f_act)
+                                            f_act.clone()
                                         };
-                                        match res {
-                                            Ok(_) => {
-                                                this.refresh_all(cx);
-                                                if c_act == "phpmyadmin" {
-                                                    this.reload_web_async(cx);
-                                                }
-                                                this.push_toast(
-                                                    ToastKind::Success,
-                                                    format!("Activated {f_act}."),
-                                                    cx,
-                                                );
-                                            }
-                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                        }
+                                        this.switch_runtime_version_async(
+                                            c_act.clone(),
+                                            target_ver,
+                                            cx,
+                                        );
                                     })),
                                 )
                             })

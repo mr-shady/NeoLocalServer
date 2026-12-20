@@ -92,13 +92,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 ),
                         ),
                 )
-                .child(
-                    btn_primary_icon("dash-trust-ca", "shield-check", "Trust Root CA", p).on_click(
-                        cx.listener(|this, _ev, _w, cx| {
+                .child(if app.busy_actions.contains("trust_ca") {
+                    btn_loading("dash-trust-ca", "Trusting…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
+                    btn_primary_icon("dash-trust-ca", "shield-check", "Trust Root CA", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.trust_root_ca_async(cx);
-                        }),
-                    ),
-                ),
+                        }))
+                        .into_any_element()
+                }),
         );
     }
 

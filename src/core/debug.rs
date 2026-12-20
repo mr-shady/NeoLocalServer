@@ -301,24 +301,36 @@ pub fn parse_log_text(source_id: &str, text: &str) -> Vec<LogEntry> {
     entries
 }
 
+pub fn resolve_log_source_id(id: &str) -> &str {
+    match id.trim().to_ascii_lowercase().as_str() {
+        "apache" => "apache_error",
+        "nginx" => "nginx_error",
+        "php" => "php_error",
+        "mysql" | "mariadb" => "mysql_error",
+        _ => id,
+    }
+}
+
 pub fn read_parsed_logs(profile: &Profile, source_id: &str, tail_lines: usize) -> Result<Vec<LogEntry>, String> {
+    let resolved = resolve_log_source_id(source_id);
     let sources = list_log_sources(profile);
     let src = sources
         .into_iter()
-        .find(|s| s.id == source_id)
+        .find(|s| s.id == resolved)
         .ok_or_else(|| format!("Unknown log source: {source_id}"))?;
     if !src.exists {
         return Ok(Vec::new());
     }
     let text = read_tail(Path::new(&src.path), 512 * 1024, tail_lines.clamp(50, 2000));
-    Ok(parse_log_text(source_id, &text))
+    Ok(parse_log_text(resolved, &text))
 }
 
 pub fn clear_log_file(profile: &Profile, source_id: &str) -> Result<String, String> {
+    let resolved = resolve_log_source_id(source_id);
     let sources = list_log_sources(profile);
     let src = sources
         .into_iter()
-        .find(|s| s.id == source_id)
+        .find(|s| s.id == resolved)
         .ok_or_else(|| format!("Unknown log source: {source_id}"))?;
     if Path::new(&src.path).is_file() {
         fs::write(&src.path, b"").map_err(|e| format!("Failed to clear log file: {e}"))?;

@@ -1,9 +1,8 @@
 use crate::core::bugs::{self, UpdateBugInput};
-use crate::core::debug;
 use crate::ui::app::{ActiveModal, DebugTab, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon_btn_danger,
-    pill,
+    btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon, card,
+    icon_btn_danger, pill,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
@@ -92,7 +91,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         })
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.selected_log_source = sid.clone();
-                            this.reload_logs(cx);
+                            this.reload_logs_async(cx);
                         }))
                         .child(SharedString::from(if src.exists {
                             src.label.clone()
@@ -116,23 +115,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(
+                            .child(if app.busy_actions.contains("logs_load") {
+                                btn_loading("log-reload", "Loading…", app.anim_phase, false, p)
+                                    .into_any_element()
+                            } else {
                                 btn_surface_icon("log-reload", "refresh-cw", "Reload", p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
-                                        this.reload_logs(cx);
-                                    })),
-                            )
+                                        this.reload_logs_async(cx);
+                                    }))
+                                    .into_any_element()
+                            })
                             .child(
                                 btn_danger_icon("log-clear", "trash-2", "Clear Log", p).on_click(
                                     cx.listener(move |this, _ev, _w, cx| {
-                                        let prof = this.core.active_profile();
-                                        match debug::clear_log_file(&prof, &cur_src) {
-                                            Ok(m) => {
-                                                this.push_toast(ToastKind::Info, m, cx);
-                                                this.reload_logs(cx);
-                                            }
-                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                        }
+                                        this.clear_log_async(cur_src.clone(), cx);
                                     }),
                                 ),
                             ),
@@ -166,11 +162,11 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     })),
             );
 
+            // `debug::parse_log_text` already returns entries newest-first — do NOT reverse again!
             let entries: Vec<_> = app
                 .log_entries
                 .iter()
                 .filter(|e| app.log_level_filter == "all" || e.level == app.log_level_filter)
-                .rev()
                 .take(80)
                 .collect();
 
@@ -466,14 +462,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         }
         DebugTab::Diagnostics => {
             root = root.child(
-                div().flex().justify_end().child(
+                div().flex().justify_end().child(if app.busy_actions.contains("diag_run") {
+                    btn_loading("diag-run", "Checking…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
                     btn_primary_icon("diag-run", "refresh-cw", "Run Health Diagnostics", p)
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.busy_label = Some("Running diagnostics…".into());
                             this.run_diagnostics_async();
                             cx.notify();
-                        })),
-                ),
+                        }))
+                        .into_any_element()
+                }),
             );
             let mut list = div().flex().flex_col().gap(px(9.));
             for d in &app.diagnostics {
@@ -603,18 +603,24 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .child({
                                 let s_go = sel_site.clone();
                                 let p_go = sel_php.clone();
-                                btn_primary_icon("cmp-run-btn", "play", "Run Compatibility Scan", p)
-                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        if s_go.is_empty() || p_go.is_empty() {
-                                            this.push_toast(
-                                                ToastKind::Error,
-                                                "Select both a project and a PHP runtime first.",
-                                                cx,
-                                            );
-                                            return;
-                                        }
-                                        this.scan_compat_async(s_go.clone(), p_go.clone(), cx);
-                                    }))
+                                if app.busy_actions.contains("compat_scan") {
+                                    btn_loading("cmp-run-btn", "Scanning…", app.anim_phase, true, p)
+                                        .into_any_element()
+                                } else {
+                                    btn_primary_icon("cmp-run-btn", "play", "Run Compatibility Scan", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            if s_go.is_empty() || p_go.is_empty() {
+                                                this.push_toast(
+                                                    ToastKind::Error,
+                                                    "Select both a project and a PHP runtime first.",
+                                                    cx,
+                                                );
+                                                return;
+                                            }
+                                            this.scan_compat_async(s_go.clone(), p_go.clone(), cx);
+                                        }))
+                                        .into_any_element()
+                                }
                             }),
                     ),
             );

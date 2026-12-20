@@ -214,6 +214,7 @@ pub fn start_tunnel(
             domain,
             "--no-autoupdate",
         ])
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

@@ -262,6 +262,57 @@ pub fn get_listening_pids_for_ports(ports: &[u16]) -> Vec<(u16, u32)> {
     out
 }
 
+#[cfg(windows)]
+fn resolve_process_name_native(pid: u32) -> Option<String> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
+        fn QueryFullProcessImageNameW(
+            h_process: *mut std::ffi::c_void,
+            flags: u32,
+            exe_name: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn CloseHandle(h: *mut std::ffi::c_void) -> i32;
+    }
+    if pid <= 4 {
+        return None;
+    }
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(h);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        std::path::Path::new(&full)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    }
+}
+
+pub fn process_name_for_pid(sys: &System, pid: u32) -> String {
+    if let Some(name) = sys
+        .process(Pid::from_u32(pid))
+        .map(|p| p.name().to_string_lossy().into_owned())
+        .filter(|n| !n.is_empty())
+    {
+        return name;
+    }
+    #[cfg(windows)]
+    if let Some(name) = resolve_process_name_native(pid) {
+        return name;
+    }
+    "Unknown".into()
+}
+
 pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> {
     let entries = get_listening_tcp_entries();
     let pids: Vec<Pid> = entries.iter().map(|(_, _, pid, _)| Pid::from_u32(*pid)).collect();
@@ -269,7 +320,7 @@ pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> 
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::Some(&pids),
             true,
-            sysinfo::ProcessRefreshKind::nothing(),
+            sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
         );
     }
     let mut configured: HashMap<u16, Vec<(String, String)>> = HashMap::new();
@@ -296,10 +347,7 @@ pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> 
 
     let mut result = Vec::new();
     for (addr, port, pid, state) in entries {
-        let pname = sys
-            .process(Pid::from_u32(pid))
-            .map(|p| p.name().to_string_lossy().into_owned())
-            .unwrap_or_else(|| "Unknown".into());
+        let pname = process_name_for_pid(sys, pid);
         let (owner_service, conflict_service) = if let Some(svcs) = configured.get(&port) {
             if let Some((_, label)) = svcs.iter().find(|(id, _)| {
                 crate::services::external_process_matches_service(id, &pname)
@@ -513,6 +561,23 @@ Active Connections
         assert_eq!(hit.0, std::process::id());
         assert!(hit.1.ends_with(&format!(":{port}")));
         assert!(elapsed_ms < 250, "native TCP query took {elapsed_ms}ms");
+        drop(listener);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn active_ports_resolves_real_process_name() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut sys = System::new();
+        let prof = Profile::default_standalone();
+        let ports = get_active_ports(&mut sys, &prof);
+        let hit = ports
+            .iter()
+            .find(|p| p.port == port && p.pid == std::process::id())
+            .expect("must find bound test socket in get_active_ports");
+        assert_ne!(hit.process_name, "Unknown");
+        assert!(!hit.process_name.is_empty());
         drop(listener);
     }
 }

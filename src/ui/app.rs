@@ -128,6 +128,17 @@ pub struct WorkspaceSnapshot {
     pub is_initial: bool,
 }
 
+#[derive(Clone, Debug)]
+pub enum PickTarget {
+    MigrationSource,
+    SettingsRoot,
+    SettingsWww,
+    SettingsData,
+    NewProfileRoot,
+    LocalZip,
+    LocalFolder,
+}
+
 pub enum BgMsg {
     Toast(ToastKind, String),
     RefreshAll,
@@ -159,6 +170,12 @@ pub enum BgMsg {
     McpTestResult(Result<String, String>),
     ActionDone(String),
     ServiceBusyDone(String),
+    PathPicked(PickTarget, std::path::PathBuf),
+    LogsLoaded(String, Vec<LogEntry>),
+    VhostSyntaxTested(Result<String, String>),
+    VhostSaved(Result<String, String>),
+    ConfigUpdated(AppConfig),
+    ModalClose,
     ClearBusy,
 }
 
@@ -248,6 +265,7 @@ pub struct NeoApp {
 
     // Live progress & toasts
     pub anim_phase: f32,
+    pub animating_flag: Arc<AtomicBool>,
     pub busy_label: Option<String>,
     pub busy_actions: HashSet<String>,
     pub busy_services: HashSet<String>,
@@ -482,6 +500,7 @@ impl NeoApp {
             new_bug_severity: "medium".into(),
             new_bug_site,
             anim_phase: 0.0,
+            animating_flag: Arc::new(AtomicBool::new(false)),
             busy_label: None,
             busy_actions: HashSet::new(),
             busy_services: HashSet::new(),
@@ -922,23 +941,26 @@ impl NeoApp {
         })
         .detach();
 
-        // Zero-idle-CPU animation ticker: 30fps while any async action/spinner is active,
-        // sleeps calmly with zero repaints when idle.
+        // Zero-idle-CPU animation ticker: uses a lock-free AtomicBool (NEVER `read_with`!)
+        // so it can never panic with `RefCell already mutably borrowed` during Win32/COM calls.
+        let anim_flag = Arc::clone(&self.animating_flag);
         cx.spawn_in(window, async move |this, cx| {
             loop {
-                let active = this
-                    .read_with(cx, |app, _| app.is_animating())
-                    .unwrap_or(false);
+                let active = anim_flag.load(Ordering::Relaxed);
                 cx.background_executor()
-                    .timer(Duration::from_millis(if active { 33 } else { 220 }))
+                    .timer(Duration::from_millis(if active { 33 } else { 180 }))
                     .await;
                 if this.upgrade().is_none() {
                     break;
                 }
                 if active {
                     let _ = this.update_in(cx, |app, _window, cx| {
-                        app.anim_phase = (app.anim_phase + 0.045) % 1.0;
-                        cx.notify();
+                        let still = app.is_animating();
+                        app.animating_flag.store(still, Ordering::Relaxed);
+                        if still {
+                            app.anim_phase = (app.anim_phase + 0.045) % 1.0;
+                            cx.notify();
+                        }
                     });
                 }
             }
@@ -1206,12 +1228,110 @@ impl NeoApp {
                     self.busy_services.remove(&sid);
                     cx.notify();
                 }
+                BgMsg::PathPicked(target, path) => {
+                    match target {
+                        PickTarget::MigrationSource => {
+                            let s = path.to_string_lossy().into_owned();
+                            self.migration_selected_path = s.clone();
+                            self.busy_actions.insert("inspect_mig".into());
+                            self.inspect_migration_async(s);
+                            cx.notify();
+                        }
+                        PickTarget::SettingsRoot => {
+                            let s = path.to_string_lossy().into_owned();
+                            self.set_root_input.update(cx, |i, cx| i.set_value(s, cx));
+                        }
+                        PickTarget::SettingsWww => {
+                            let s = path.to_string_lossy().into_owned();
+                            self.set_www_input.update(cx, |i, cx| i.set_value(s, cx));
+                        }
+                        PickTarget::SettingsData => {
+                            let s = path.to_string_lossy().into_owned();
+                            self.set_data_input.update(cx, |i, cx| i.set_value(s, cx));
+                        }
+                        PickTarget::NewProfileRoot => {
+                            let s = path.to_string_lossy().into_owned();
+                            self.new_profile_root_input.update(cx, |i, cx| i.set_value(s, cx));
+                        }
+                        PickTarget::LocalZip => {
+                            let custom = self
+                                .local_folder_name_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            let folder_opt = if custom.is_empty() { None } else { Some(custom) };
+                            let cat = self.local_install_category.clone();
+                            self.install_zip_async(path, Some(cat), folder_opt, cx);
+                        }
+                        PickTarget::LocalFolder => {
+                            let custom = self
+                                .local_folder_name_input
+                                .read(cx)
+                                .value()
+                                .trim()
+                                .to_string();
+                            let folder_opt = if custom.is_empty() { None } else { Some(custom) };
+                            let cat = self.local_install_category.clone();
+                            self.install_folder_async(path, cat, folder_opt, cx);
+                        }
+                    }
+                }
+                BgMsg::LogsLoaded(src, entries) => {
+                    self.busy_actions.remove("logs_load");
+                    if self.selected_log_source == src {
+                        self.log_entries = entries;
+                    }
+                    cx.notify();
+                }
+                BgMsg::VhostSyntaxTested(res) => {
+                    self.busy_actions.remove("vhost_test");
+                    match res {
+                        Ok(out) => {
+                            self.vhost_syntax_status = Some((true, out));
+                            self.push_toast(
+                                ToastKind::Success,
+                                "Apache config syntax OK (httpd -t).",
+                                cx,
+                            );
+                        }
+                        Err(err) => {
+                            self.vhost_syntax_status = Some((false, err.clone()));
+                            self.push_toast(ToastKind::Error, err, cx);
+                        }
+                    }
+                    cx.notify();
+                }
+                BgMsg::VhostSaved(res) => {
+                    self.busy_actions.remove("vhost_save");
+                    match res {
+                        Ok(m) => {
+                            self.vhost_syntax_status = Some((true, "Syntax OK".into()));
+                            self.push_toast(ToastKind::Success, m, cx);
+                            self.reload_web_async(cx);
+                        }
+                        Err(e) => {
+                            self.vhost_syntax_status = Some((false, e.clone()));
+                            self.push_toast(ToastKind::Error, e, cx);
+                        }
+                    }
+                    cx.notify();
+                }
+                BgMsg::ConfigUpdated(cfg) => {
+                    self.config = cfg;
+                    cx.notify();
+                }
+                BgMsg::ModalClose => {
+                    self.active_modal = None;
+                    cx.notify();
+                }
                 BgMsg::ClearBusy => {
                     self.busy_label = None;
                     cx.notify();
                 }
             }
         }
+        self.animating_flag.store(self.is_animating(), Ordering::Relaxed);
     }
 
     fn poll_tray_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1523,7 +1643,9 @@ impl NeoApp {
         });
     }
 
-    pub fn load_ports_async(&self) {
+    pub fn load_ports_async(&mut self) {
+        self.busy_actions.insert("ports_load".into());
+        self.animating_flag.store(true, Ordering::Relaxed);
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
         runtime().spawn_blocking(move || {
@@ -1532,21 +1654,31 @@ impl NeoApp {
                 let mut sys = core.sys.lock().unwrap();
                 monitor::get_active_ports(&mut sys, &profile)
             };
-            q.lock().unwrap().push(BgMsg::PortsLoaded(ports));
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::PortsLoaded(ports));
+            lock.push(BgMsg::ActionDone("ports_load".into()));
         });
     }
 
-    pub fn run_diagnostics_async(&self) {
+    pub fn run_diagnostics_async(&mut self) {
+        self.busy_actions.insert("diag_run".into());
+        self.animating_flag.store(true, Ordering::Relaxed);
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
         runtime().spawn_blocking(move || {
             let profile = core.active_profile();
             let checks = debug::run_health_diagnostics(&profile);
-            q.lock().unwrap().push(BgMsg::DiagnosticsLoaded(checks));
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::DiagnosticsLoaded(checks));
+            lock.push(BgMsg::ActionDone("diag_run".into()));
         });
     }
 
     pub fn scan_compat_async(&mut self, site: String, php_folder: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("compat_scan") {
+            return;
+        }
+        self.busy_actions.insert("compat_scan".into());
         self.busy_label = Some(format!("Scanning {site} with {php_folder}…"));
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1554,8 +1686,450 @@ impl NeoApp {
         runtime().spawn_blocking(move || {
             let profile = core.active_profile();
             let res = debug::scan_php_compatibility(&profile, &site, &php_folder);
-            q.lock().unwrap().push(BgMsg::CompatLoaded(res));
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("compat_scan".into()));
+            lock.push(BgMsg::CompatLoaded(res));
         });
+    }
+
+    pub fn pick_path_async(&mut self, target: PickTarget, zip_only: bool, cx: &mut Context<Self>) {
+        let q = Arc::clone(&self.bg_queue);
+        std::thread::spawn(move || {
+            let picked = if zip_only {
+                rfd::FileDialog::new()
+                    .add_filter("ZIP Archive", &["zip"])
+                    .pick_file()
+            } else {
+                rfd::FileDialog::new().pick_folder()
+            };
+            if let Some(p) = picked {
+                q.lock().unwrap().push(BgMsg::PathPicked(target, p));
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn install_folder_async(
+        &mut self,
+        dir: std::path::PathBuf,
+        cat: String,
+        folder_opt: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let fname = folder_opt.unwrap_or_else(|| {
+            dir.file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("runtime")
+                .to_string()
+        });
+        self.busy_label = Some(format!("Installing {cat}/{fname}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let mut prof = core.active_profile();
+            let dpath = dir.to_string_lossy().into_owned();
+            let res = match runtime_installer::install_runtime_folder(&prof, &cat, &dpath, &fname) {
+                Ok(msg) => {
+                    let _ = runtime_installer::auto_configure_after_install(&mut prof, &cat, &fname);
+                    {
+                        let mut cfg = core.config.lock().unwrap();
+                        *cfg.active_profile_mut() = prof;
+                        let _ = cfg.save();
+                    }
+                    Ok(msg)
+                }
+                Err(e) => Err(e),
+            };
+            q.lock().unwrap().push(BgMsg::InstallFinished(res));
+        });
+    }
+
+    pub fn switch_runtime_version_async(
+        &mut self,
+        category: String,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        let key = format!("sw_{category}");
+        if self.busy_actions.contains(&key) {
+            return;
+        }
+        self.busy_actions.insert(key.clone());
+        self.busy_label = Some(format!("Switching {category}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = if category == "phpmyadmin" {
+                core.set_active_phpmyadmin(&version)
+            } else {
+                core.set_active_version(&category, &version)
+            };
+            let mut lock = q.lock().unwrap();
+            match res {
+                Ok(new_cfg) => {
+                    lock.push(BgMsg::ConfigUpdated(new_cfg));
+                    let mut reload_note = String::new();
+                    if matches!(category.as_str(), "php" | "apache" | "nginx" | "phpmyadmin") {
+                        if let Some(Ok(_)) = core.reload_running_web_server() {
+                            reload_note = " Web server reloaded.".into();
+                        }
+                    } else if matches!(
+                        category.as_str(),
+                        "mysql" | "redis" | "memcached" | "mailpit" | "postgresql" | "mongodb"
+                    ) {
+                        let profile = core.active_profile();
+                        let mut running = core.services.lock().unwrap();
+                        let is_up = services::collect_statuses(&profile, &mut running)
+                            .iter()
+                            .any(|s| s.id == category && s.running);
+                        if is_up && services::reload_service(&category, &profile, &mut running).is_ok() {
+                            reload_note = format!(" Restarted {category}.");
+                        }
+                    }
+                    lock.push(BgMsg::Toast(
+                        ToastKind::Success,
+                        format!("Activated {category} → {version}.{reload_note}"),
+                    ));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::ActionDone(key));
+            lock.push(BgMsg::ClearBusy);
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
+    pub fn create_database_async(&mut self, name: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("db_create") {
+            return;
+        }
+        self.busy_actions.insert("db_create".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = database::create_database(&prof, &name);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("db_create".into()));
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::Toast(ToastKind::Success, m));
+                    let ov = database::list_databases_full(&prof);
+                    let backups = database::list_backups(&prof);
+                    lock.push(BgMsg::DbLoaded(ov, backups));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn backup_database_async(&mut self, db_name: String, cx: &mut Context<Self>) {
+        let key = format!("db_bak_{db_name}");
+        if self.busy_actions.contains(&key) {
+            return;
+        }
+        self.busy_actions.insert(key.clone());
+        self.busy_label = Some(format!("Backing up {db_name}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = database::backup_database(&prof, &db_name);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone(key));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(f) => {
+                    lock.push(BgMsg::Toast(
+                        ToastKind::Success,
+                        format!("Saved snapshot {}", f.file_name),
+                    ));
+                    let ov = database::list_databases_full(&prof);
+                    let backups = database::list_backups(&prof);
+                    lock.push(BgMsg::DbLoaded(ov, backups));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn restore_database_async(
+        &mut self,
+        db_name: String,
+        sql_path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy_actions.contains("db_restore") {
+            return;
+        }
+        self.busy_actions.insert("db_restore".into());
+        self.busy_label = Some(format!("Restoring {db_name}…"));
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = database::restore_database(&prof, &db_name, &sql_path);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("db_restore".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::Toast(ToastKind::Success, m));
+                    let ov = database::list_databases_full(&prof);
+                    let backups = database::list_backups(&prof);
+                    lock.push(BgMsg::DbLoaded(ov, backups));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn drop_database_async(&mut self, db_name: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("db_drop") {
+            return;
+        }
+        self.busy_actions.insert("db_drop".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = database::drop_database(&prof, &db_name);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("db_drop".into()));
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::ModalClose);
+                    lock.push(BgMsg::Toast(ToastKind::Info, m));
+                    let ov = database::list_databases_full(&prof);
+                    let backups = database::list_backups(&prof);
+                    lock.push(BgMsg::DbLoaded(ov, backups));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn save_hosts_async(&mut self, content: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("save_hosts") {
+            return;
+        }
+        self.busy_actions.insert("save_hosts".into());
+        self.busy_label = Some("Saving Windows hosts file…".into());
+        cx.notify();
+        let q = Arc::clone(&self.bg_queue);
+        std::thread::spawn(move || {
+            let res = hosts::save_raw_hosts_content(&hosts::default_hosts_path(), &content);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("save_hosts".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::Toast(ToastKind::Success, m));
+                    let info = hosts::read_hosts_file(&hosts::default_hosts_path());
+                    lock.push(BgMsg::HostsLoaded(info));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn reset_auto_vhosts_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("reset_vhosts") {
+            return;
+        }
+        self.busy_actions.insert("reset_vhosts".into());
+        self.busy_label = Some("Regenerating virtual hosts…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = sites::reset_all_auto_vhosts(&prof);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("reset_vhosts".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(n) => {
+                    let rel = match core.reload_running_web_server() {
+                        Some(Ok(_)) => " Web server reloaded.",
+                        _ => "",
+                    };
+                    lock.push(BgMsg::Toast(
+                        ToastKind::Success,
+                        format!("Reset {n} auto virtual host(s).{rel}"),
+                    ));
+                    let files = sites::list_apache_configs(&prof);
+                    let selected = files.first().and_then(|f| {
+                        std::fs::read_to_string(&f.path)
+                            .ok()
+                            .map(|c| (f.path.clone(), c))
+                    });
+                    lock.push(BgMsg::ApacheFilesLoaded(files, selected));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn test_apache_syntax_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("vhost_test") {
+            return;
+        }
+        self.busy_actions.insert("vhost_test".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let disc = crate::discovery::discover_all(
+                Path::new(&prof.root_dir),
+                &prof.active_versions,
+            );
+            let res = if let Some(ap) =
+                services::find_active_runtime(&disc.apache, &prof.active_versions.apache)
+            {
+                let conf = prof.resolved_etc_dir().join("apache2/httpd.conf");
+                services::test_apache_config(&ap.executable, &conf)
+            } else {
+                Err("Apache binary not found to run httpd -t.".into())
+            };
+            q.lock().unwrap().push(BgMsg::VhostSyntaxTested(res));
+        });
+    }
+
+    pub fn save_vhost_async(&mut self, path: String, content: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("vhost_save") {
+            return;
+        }
+        self.busy_actions.insert("vhost_save".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = sites::save_apache_config_file(&prof, &path, &content);
+            q.lock().unwrap().push(BgMsg::VhostSaved(res));
+        });
+    }
+
+    pub fn delete_site_async(&mut self, site_name: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("delete_site") {
+            return;
+        }
+        self.busy_actions.insert("delete_site".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let prof = core.active_profile();
+            let res = sites::delete_site(&prof, &site_name);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("delete_site".into()));
+            match res {
+                Ok(m) => {
+                    let _ = core.reload_running_web_server();
+                    lock.push(BgMsg::ModalClose);
+                    lock.push(BgMsg::Toast(ToastKind::Info, m));
+                    lock.push(BgMsg::RefreshAll);
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn delete_runtime_async(
+        &mut self,
+        category: String,
+        path: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy_actions.contains("delete_runtime") {
+            return;
+        }
+        self.busy_actions.insert("delete_runtime".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = core.delete_runtime_version(&category, &path);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("delete_runtime".into()));
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::ModalClose);
+                    lock.push(BgMsg::Toast(ToastKind::Info, m));
+                    lock.push(BgMsg::RefreshAll);
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn kill_pid_async(&mut self, pid: u32, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("kill_pid") {
+            return;
+        }
+        self.busy_actions.insert("kill_pid".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let res = monitor::kill_pid_safely(pid);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("kill_pid".into()));
+            match res {
+                Ok(msg) => {
+                    lock.push(BgMsg::Toast(ToastKind::Success, msg));
+                    let profile = core.active_profile();
+                    let ports = {
+                        let mut sys = core.sys.lock().unwrap();
+                        monitor::get_active_ports(&mut sys, &profile)
+                    };
+                    lock.push(BgMsg::PortsLoaded(ports));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
+    pub fn reload_logs_async(&mut self, cx: &mut Context<Self>) {
+        let src = self.selected_log_source.clone();
+        if src.is_empty() {
+            return;
+        }
+        self.busy_actions.insert("logs_load".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let entries = debug::read_parsed_logs(&profile, &src, 250).unwrap_or_default();
+            q.lock().unwrap().push(BgMsg::LogsLoaded(src, entries));
+        });
+    }
+
+    pub fn clear_log_async(&mut self, src: String, cx: &mut Context<Self>) {
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let res = debug::clear_log_file(&profile, &src);
+            let mut lock = q.lock().unwrap();
+            match res {
+                Ok(m) => {
+                    lock.push(BgMsg::Toast(ToastKind::Info, m));
+                    lock.push(BgMsg::LogsLoaded(src, Vec::new()));
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+        cx.notify();
     }
 
     pub fn load_hosts_async(&self) {
@@ -2082,7 +2656,20 @@ impl NeoApp {
         match debug::update_php_settings(Path::new(&self.selected_php_dir), &map) {
             Ok(_) => {
                 self.reload_php_ini(cx);
-                self.push_toast(ToastKind::Success, "Saved php.ini settings.", cx);
+                let web_up = self
+                    .services
+                    .iter()
+                    .any(|s| (s.id == "apache" || s.id == "nginx") && s.running);
+                if web_up {
+                    self.reload_web_async(cx);
+                    self.push_toast(
+                        ToastKind::Success,
+                        "Saved php.ini settings & reloading web server.",
+                        cx,
+                    );
+                } else {
+                    self.push_toast(ToastKind::Success, "Saved php.ini settings.", cx);
+                }
             }
             Err(e) => self.push_toast(ToastKind::Error, e, cx),
         }
@@ -2725,19 +3312,7 @@ impl NeoApp {
                         let active = r.is_active;
                         let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
                             Box::new(move |app, cx| {
-                                match app.core.set_active_version("php", &fname) {
-                                    Ok(_) => {
-                                        app.refresh_all(cx);
-                                        app.push_toast(
-                                            ToastKind::Success,
-                                            format!(
-                                                "Switched PHP to {fname}. Reload web server to apply."
-                                            ),
-                                            cx,
-                                        );
-                                    }
-                                    Err(e) => app.push_toast(ToastKind::Error, e, cx),
-                                }
+                                app.switch_runtime_version_async("php".into(), fname.clone(), cx);
                             });
                         (label, active, cb)
                     })
@@ -2765,17 +3340,11 @@ impl NeoApp {
                         let active = r.is_active;
                         let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
                             Box::new(move |app, cx| {
-                                match app.core.set_active_version(&s_clone, &fname) {
-                                    Ok(_) => {
-                                        app.refresh_all(cx);
-                                        app.push_toast(
-                                            ToastKind::Success,
-                                            format!("Selected {fname} for {s_clone}."),
-                                            cx,
-                                        );
-                                    }
-                                    Err(e) => app.push_toast(ToastKind::Error, e, cx),
-                                }
+                                app.switch_runtime_version_async(
+                                    s_clone.clone(),
+                                    fname.clone(),
+                                    cx,
+                                );
                             });
                         (r.folder_name.clone(), active, cb)
                     })
@@ -2917,24 +3486,37 @@ impl NeoApp {
         ssl_enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        let prof_clone = {
-            let mut cfg = self.core.config.lock().unwrap();
-            let prof = cfg.active_profile_mut();
-            let entry = prof.site_overrides.entry(site_name.to_string()).or_default();
-            entry.php_version = php_version;
-            entry.ssl_enabled = ssl_enabled;
-            let cl = prof.clone();
-            let _ = cfg.save();
-            cl
-        };
-        let list = sites::scan_sites(&prof_clone);
-        let _ = sites::regenerate_vhosts(&prof_clone, &list);
-        self.refresh_all(cx);
-        self.push_toast(
-            ToastKind::Success,
-            format!("Updated PHP binding for {site_name}."),
-            cx,
-        );
+        let sn = site_name.to_string();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        self.busy_label = Some(format!("Updating PHP for {sn}…"));
+        cx.notify();
+        runtime().spawn_blocking(move || {
+            let (new_cfg, prof_clone) = {
+                let mut cfg = core.config.lock().unwrap();
+                let prof = cfg.active_profile_mut();
+                let entry = prof.site_overrides.entry(sn.clone()).or_default();
+                entry.php_version = php_version;
+                entry.ssl_enabled = ssl_enabled;
+                let cl = prof.clone();
+                let _ = cfg.save();
+                (cfg.clone(), cl)
+            };
+            let list = sites::scan_sites(&prof_clone);
+            let _ = sites::regenerate_vhosts(&prof_clone, &list);
+            let rel = match core.reload_running_web_server() {
+                Some(Ok(_)) => " Web server reloaded.",
+                _ => "",
+            };
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ConfigUpdated(new_cfg));
+            lock.push(BgMsg::ClearBusy);
+            lock.push(BgMsg::Toast(
+                ToastKind::Success,
+                format!("Updated PHP binding for {sn}.{rel}"),
+            ));
+            lock.push(BgMsg::RefreshAll);
+        });
     }
 
     fn render_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -3093,6 +3675,8 @@ impl Render for NeoApp {
         let vp = window.viewport_size();
         self.viewport_w = f32::from(vp.width).max(320.0);
         self.viewport_h = f32::from(vp.height).max(320.0);
+        self.animating_flag
+            .store(self.is_animating(), Ordering::Relaxed);
         let p = self.palette();
         let pad_px = if self.viewport_w < 1020.0 { 14. } else { 22. };
 

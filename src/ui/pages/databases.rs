@@ -153,25 +153,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .items_center()
             .gap(px(10.))
             .child(div().flex_1().child(app.new_db_input.clone()))
-            .child(
-                btn_primary_icon("db-create-btn", "plus", "Create Database", p).on_click(
-                    cx.listener(|this, _ev, _w, cx| {
+            .child(if app.busy_actions.contains("db_create") {
+                btn_loading("db-create-btn", "Creating…", app.anim_phase, true, p)
+                    .into_any_element()
+            } else {
+                btn_primary_icon("db-create-btn", "plus", "Create Database", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
                         let name = this.new_db_input.read(cx).value().trim().to_string();
                         if name.is_empty() {
                             return;
                         }
-                        let prof = this.core.active_profile();
-                        match database::create_database(&prof, &name) {
-                            Ok(m) => {
-                                this.new_db_input.update(cx, |i, cx| i.set_value("", cx));
-                                this.push_toast(ToastKind::Success, m, cx);
-                                this.load_databases_async();
-                            }
-                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                        }
-                    }),
-                ),
-            ),
+                        this.new_db_input.update(cx, |i, cx| i.set_value("", cx));
+                        this.create_database_async(name, cx);
+                    }))
+                    .into_any_element()
+            }),
     );
 
     // Database List
@@ -241,12 +237,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .hover(move |s| s.bg(p.elevated))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w(px(0.))
                                 .flex()
                                 .items_center()
                                 .gap(px(9.))
                                 .child(icon("database", 14.5, p.accent))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .font_family("JetBrains Mono")
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::MEDIUM)
@@ -256,6 +258,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -286,7 +289,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         }
                                     })),
                                 )
-                                .child(
+                                .child(if app.busy_actions.contains(&format!("db_bak_{db}")) {
+                                    btn_loading(
+                                        SharedString::from(format!("db-bak-{db}")),
+                                        "Saving…",
+                                        app.anim_phase,
+                                        false,
+                                        p,
+                                    )
+                                    .py(px(4.5))
+                                    .px(px(8.5))
+                                    .into_any_element()
+                                } else {
                                     btn_small_icon(
                                         SharedString::from(format!("db-bak-{db}")),
                                         "download",
@@ -294,20 +308,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         p,
                                     )
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                        let prof = this.core.active_profile();
-                                        match database::backup_database(&prof, &db_bak) {
-                                            Ok(f) => {
-                                                this.push_toast(
-                                                    ToastKind::Success,
-                                                    format!("Saved snapshot {}", f.file_name),
-                                                    cx,
-                                                );
-                                                this.load_databases_async();
-                                            }
-                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                        }
-                                    })),
-                                )
+                                        this.backup_database_async(db_bak.clone(), cx);
+                                    }))
+                                    .into_any_element()
+                                })
                                 .child({
                                     let is_sys_db = matches!(
                                         db.to_ascii_lowercase().as_str(),
@@ -408,7 +412,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ))),
                             ),
                     )
-                    .child(
+                    .child(if app.busy_actions.contains("db_restore") {
+                        btn_loading(
+                            SharedString::from(format!("db-res-{}", b.file_name)),
+                            "Restoring…",
+                            app.anim_phase,
+                            false,
+                            p,
+                        )
+                        .py(px(4.5))
+                        .px(px(8.5))
+                        .into_any_element()
+                    } else {
                         btn_small_icon(
                             SharedString::from(format!("db-res-{}", b.file_name)),
                             "rotate-ccw",
@@ -416,16 +431,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             p,
                         )
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            let prof = this.core.active_profile();
-                            match database::restore_database(&prof, &db_n, &path) {
-                                Ok(m) => {
-                                    this.push_toast(ToastKind::Success, m, cx);
-                                    this.load_databases_async();
-                                }
-                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                            }
-                        })),
-                    ),
+                            this.restore_database_async(db_n.clone(), path.clone(), cx);
+                        }))
+                        .into_any_element()
+                    }),
             );
         }
     }

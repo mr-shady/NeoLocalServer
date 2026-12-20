@@ -54,18 +54,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
     let mut root = div().flex().flex_col().gap(px(16.));
 
-    // Header bar
+    // Header bar (wraps cleanly on narrow windows so buttons never clip off the right edge)
     root = root.child(
         div()
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
             .gap(px(12.))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(3.))
+                    .min_w(px(220.))
                     .child(
                         div()
                             .text_size(px(19.))
@@ -84,6 +86,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 div()
                     .flex()
                     .items_center()
+                    .flex_wrap()
                     .gap(px(8.))
                     .child(
                         btn_surface_icon("sites-update-idx", "sparkles", "Update localhost Page", p)
@@ -120,14 +123,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             ),
     );
 
-    // 4 KPI Cards
+    // 4 KPI Cards (cleanly wraps to 2x2 on narrow windows)
     root = root.child(
         div()
             .flex()
+            .flex_wrap()
             .gap(px(12.))
             .child(
                 card(p)
                     .flex_1()
+                    .min_w(px(170.))
                     .px(px(15.))
                     .py(px(13.))
                     .flex()
@@ -152,6 +157,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             .child(
                 card(p)
                     .flex_1()
+                    .min_w(px(170.))
                     .px(px(15.))
                     .py(px(13.))
                     .flex()
@@ -626,28 +632,37 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         }
         root = root.child(grid);
     } else {
-        // List / Table View
+        // List / Table View (responsive column widths so nothing clips at 860px)
+        let cw = app.content_width();
+        let show_ssl_col = cw >= 820.0;
+        let show_php_col = cw >= 720.0;
+        let stack_w = if cw < 760.0 { 104.0 } else { 125.0 };
+        let acts_w = if cw < 760.0 { 188.0 } else { 210.0 };
         let mut table = card(p).overflow_hidden().flex().flex_col();
         table = table.child(
             div()
-                .px(px(16.))
+                .px(px(14.))
                 .py(px(10.))
                 .bg(p.elevated)
                 .border_b_1()
                 .border_color(p.border)
                 .flex()
                 .items_center()
-                .gap(px(12.))
+                .gap(px(10.))
                 .text_size(px(11.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(p.muted)
-                .child(div().flex_1().min_w(px(180.)).child("SITE / DOMAIN"))
-                .child(div().w(px(125.)).flex_shrink_0().child("STACK"))
-                .child(div().w(px(150.)).flex_shrink_0().child("PHP VERSION"))
-                .child(div().w(px(74.)).flex_shrink_0().child("SSL"))
+                .child(div().flex_1().min_w(px(120.)).child("SITE / DOMAIN"))
+                .child(div().w(px(stack_w)).flex_shrink_0().child("STACK"))
+                .when(show_php_col, |el| {
+                    el.child(div().w(px(136.)).flex_shrink_0().child("PHP VERSION"))
+                })
+                .when(show_ssl_col, |el| {
+                    el.child(div().w(px(68.)).flex_shrink_0().child("SSL"))
+                })
                 .child(
                     div()
-                        .w(px(210.))
+                        .w(px(acts_w))
                         .flex_shrink_0()
                         .flex()
                         .justify_end()
@@ -683,18 +698,19 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
             table = table.child(
                 div()
-                    .px(px(16.))
+                    .px(px(14.))
                     .py(px(10.))
                     .border_b_1()
                     .border_color(p.border)
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(10.))
                     .hover(move |s| s.bg(p.elevated))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(180.))
+                            .min_w(px(120.))
+                            .overflow_hidden()
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -703,12 +719,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 div()
                                     .flex()
                                     .flex_col()
+                                    .flex_1()
                                     .min_w(px(0.))
                                     .child(
                                         div()
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(p.text)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
                                             .child(SharedString::from(site.name.clone())),
                                     )
                                     .child(
@@ -721,6 +740,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             .text_size(px(11.5))
                                             .text_color(p.accent)
                                             .cursor_pointer()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
                                             .on_click(cx.listener(move |_this, _ev, _w, _cx| {
                                                 open_url(&open_target);
                                             }))
@@ -731,63 +752,67 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     )
                     .child(
                         div()
-                            .w(px(125.))
+                            .w(px(stack_w))
                             .flex_shrink_0()
                             .flex()
                             .items_center()
                             .child(stack_badge(&site.framework, p.is_dark)),
                     )
-                    .child(
-                        div()
-                            .w(px(150.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .child(
-                                btn_small_icon(
-                                    SharedString::from(format!("sl-php-{}", site.name)),
-                                    "chevron-down",
-                                    SharedString::from(php_label),
-                                    p,
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
-                                        cx.stop_propagation();
-                                        let already_open = matches!(
-                                            &this.open_dropdown,
-                                            Some(TopDropdown::SitePhp { site_name, .. })
-                                                if site_name == &s_name_php
-                                        );
-                                        if already_open {
-                                            this.open_dropdown = None;
-                                        } else {
-                                            this.open_dropdown = Some(TopDropdown::SitePhp {
-                                                site_name: s_name_php.clone(),
-                                                x: ev.position.x.into(),
-                                                y: ev.position.y.into(),
-                                            });
-                                        }
-                                        cx.notify();
-                                    }),
+                    .when(show_php_col, |el| {
+                        el.child(
+                            div()
+                                .w(px(136.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    btn_small_icon(
+                                        SharedString::from(format!("sl-php-{}", site.name)),
+                                        "chevron-down",
+                                        SharedString::from(php_label),
+                                        p,
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                            cx.stop_propagation();
+                                            let already_open = matches!(
+                                                &this.open_dropdown,
+                                                Some(TopDropdown::SitePhp { site_name, .. })
+                                                    if site_name == &s_name_php
+                                            );
+                                            if already_open {
+                                                this.open_dropdown = None;
+                                            } else {
+                                                this.open_dropdown = Some(TopDropdown::SitePhp {
+                                                    site_name: s_name_php.clone(),
+                                                    x: ev.position.x.into(),
+                                                    y: ev.position.y.into(),
+                                                });
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ),
                                 ),
-                            ),
-                    )
+                        )
+                    })
+                    .when(show_ssl_col, |el| {
+                        el.child(
+                            div()
+                                .w(px(68.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .child(if site.ssl_enabled {
+                                    pill("HTTPS", p.success_soft, p.success, p.success)
+                                } else {
+                                    pill("HTTP", p.elevated, p.muted, p.border)
+                                }),
+                        )
+                    })
                     .child(
                         div()
-                            .w(px(74.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .child(if site.ssl_enabled {
-                                pill("HTTPS", p.success_soft, p.success, p.success)
-                            } else {
-                                pill("HTTP", p.elevated, p.muted, p.border)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .w(px(210.))
+                            .w(px(acts_w))
                             .flex_shrink_0()
                             .flex()
                             .items_center()

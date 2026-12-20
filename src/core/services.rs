@@ -742,7 +742,7 @@ pub fn collect_statuses_fast(
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::Some(&candidate_pids),
             true,
-            sysinfo::ProcessRefreshKind::nothing(),
+            sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
         );
     }
     let active_php = find_active_runtime(&disc.php, &profile.active_versions.php);
@@ -778,11 +778,8 @@ pub fn collect_statuses_fast(
             let managed = running.get(*id);
             let external_hit = if managed.is_none() && port > 0 {
                 port_map.get(&port).and_then(|(pid, addr)| {
-                    let pname = sys
-                        .process(sysinfo::Pid::from_u32(*pid))
-                        .map(|p| p.name().to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    if !pname.is_empty() && external_process_matches_service(id, &pname) {
+                    let pname = crate::monitor::process_name_for_pid(sys, *pid);
+                    if pname != "Unknown" && external_process_matches_service(id, &pname) {
                         Some((*pid, addr.clone()))
                     } else {
                         None
@@ -867,7 +864,7 @@ pub fn start_service(
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
             true,
-            sysinfo::ProcessRefreshKind::nothing(),
+            sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
         );
         for (p, pid) in &port_holders {
             let pname = sys
@@ -968,7 +965,7 @@ pub fn start_service(
                         s.refresh_processes_specifics(
                             sysinfo::ProcessesToUpdate::All,
                             true,
-                            sysinfo::ProcessRefreshKind::nothing(),
+                            sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
                         );
                         let is_php_cgi = s
                             .process(sysinfo::Pid::from_u32(*old_pid))

@@ -277,7 +277,7 @@ fn tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "source": { "type": "string", "description": "Log source ID (omit to list available sources)" },
+                    "source": { "type": "string", "description": "Log source ID: apache_error (alias: apache), nginx_error (alias: nginx), php_error (alias: php), mysql_error (alias: mysql). Omit to list available sources." },
                     "tail_lines": { "type": "integer", "description": "Number of tail lines to read (default 60, max 300)" }
                 }
             }

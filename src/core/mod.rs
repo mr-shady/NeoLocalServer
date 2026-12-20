@@ -742,39 +742,54 @@ fn encode_uri_component(input: &str) -> String {
     out
 }
 
-/// Opens a URL directly via Win32 ShellExecuteW so query parameters (`&db=...`) are never
-/// split or mangled by `cmd.exe /C start`.
+/// Opens a URL directly via Win32 ShellExecuteW on a dedicated STA background thread so query
+/// parameters (`&db=...`) are never split by `cmd.exe` and COM/Win32 message pumping never
+/// re-enters the GPUI UI thread (which causes `RefCell already mutably borrowed` panics).
 pub fn open_url(url: &str) {
     #[cfg(windows)]
     {
-        use std::ffi::OsStr;
-        use std::os::windows::ffi::OsStrExt;
-        use std::ptr;
+        let url_owned = url.to_string();
+        std::thread::spawn(move || {
+            use std::ffi::OsStr;
+            use std::os::windows::ffi::OsStrExt;
+            use std::ptr;
 
-        #[link(name = "shell32")]
-        extern "system" {
-            fn ShellExecuteW(
-                hwnd: *mut std::ffi::c_void,
-                lp_operation: *const u16,
-                lp_file: *const u16,
-                lp_parameters: *const u16,
-                lp_directory: *const u16,
-                n_show_cmd: i32,
-            ) -> isize;
-        }
+            #[link(name = "ole32")]
+            extern "system" {
+                fn CoInitializeEx(pv_reserved: *mut std::ffi::c_void, dw_co_init: u32) -> i32;
+                fn CoUninitialize();
+            }
 
-        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
-        let target: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
-        unsafe {
-            ShellExecuteW(
-                ptr::null_mut(),
-                op.as_ptr(),
-                target.as_ptr(),
-                ptr::null(),
-                ptr::null(),
-                1, // SW_SHOWNORMAL
-            );
-        }
+            #[link(name = "shell32")]
+            extern "system" {
+                fn ShellExecuteW(
+                    hwnd: *mut std::ffi::c_void,
+                    lp_operation: *const u16,
+                    lp_file: *const u16,
+                    lp_parameters: *const u16,
+                    lp_directory: *const u16,
+                    n_show_cmd: i32,
+                ) -> isize;
+            }
+
+            let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+            let target: Vec<u16> = OsStr::new(&url_owned).encode_wide().chain(Some(0)).collect();
+            unsafe {
+                // COINIT_APARTMENTTHREADED = 0x2 (required by ShellExecuteW on worker threads)
+                let hr = CoInitializeEx(ptr::null_mut(), 0x2);
+                ShellExecuteW(
+                    ptr::null_mut(),
+                    op.as_ptr(),
+                    target.as_ptr(),
+                    ptr::null(),
+                    ptr::null(),
+                    1, // SW_SHOWNORMAL
+                );
+                if hr >= 0 {
+                    CoUninitialize();
+                }
+            }
+        });
     }
     #[cfg(not(windows))]
     {

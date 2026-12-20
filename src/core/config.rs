@@ -230,7 +230,12 @@ impl Profile {
             }
         }
         if self.linked_from.is_some() {
-            neo_data_dir().join("etc").join(&self.id)
+            let legacy = neo_data_dir().join("etc").join(&self.id);
+            if legacy.is_dir() {
+                legacy
+            } else {
+                neo_data_dir().join("profiles").join(&self.id)
+            }
         } else {
             PathBuf::from(&self.root_dir).join("etc")
         }

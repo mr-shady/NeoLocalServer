@@ -1,6 +1,6 @@
 use crate::core::bugs::{self, CreateBugInput};
-use crate::core::{database, hosts, open_url, runtime_installer, services, sites};
-use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
+use crate::core::{hosts, open_url, sites};
+use crate::ui::app::{ActiveModal, NeoApp, PickTarget, ToastKind};
 use crate::ui::widgets::{
     brand_icon, btn_accent_soft, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon,
     btn_surface, btn_surface_icon, icon, indeterminate_bar, pill, progress_bar, qr_canvas,
@@ -121,7 +121,12 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
                                     .cursor_pointer()
                                     .hover(move |s| s.bg(p.hover))
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
-                                        this.core.cancel_install();
+                                        if matches!(
+                                            this.active_modal,
+                                            Some(ActiveModal::StackWizard) | Some(ActiveModal::AddRuntime)
+                                        ) {
+                                            this.core.cancel_install();
+                                        }
                                         this.active_modal = None;
                                         cx.notify();
                                     }))
@@ -483,23 +488,25 @@ fn render_catalog_selector(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoE
                         p.success,
                     ))
                 })
-                .child(
+                .child(if fetching {
+                    btn_loading("cat-fetch-live", "Fetching…", app.anim_phase, false, p)
+                        .py(px(4.5))
+                        .px(px(9.5))
+                        .into_any_element()
+                } else {
                     btn_accent_soft(
                         "cat-fetch-live",
                         "refresh-cw",
-                        if fetching {
-                            "Fetching Latest…"
-                        } else {
-                            "Fetch Latest Online"
-                        },
+                        "Fetch Latest Online",
                         p,
                     )
                     .py(px(4.5))
                     .px(px(9.5))
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.fetch_live_catalog_async(cx);
-                    })),
-                ),
+                    }))
+                    .into_any_element()
+                }),
         );
 
     let filtered: Vec<_> = app
@@ -769,62 +776,13 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                     .child(
                         btn_primary_icon("loc-pick-zip", "package", "Pick Local .ZIP Archive…", p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
-                                if let Some(file) = rfd::FileDialog::new()
-                                    .add_filter("ZIP Archive", &["zip"])
-                                    .pick_file()
-                                {
-                                    let custom = this
-                                        .local_folder_name_input
-                                        .read(cx)
-                                        .value()
-                                        .trim()
-                                        .to_string();
-                                    let folder_opt = if custom.is_empty() { None } else { Some(custom) };
-                                    let cat = this.local_install_category.clone();
-                                    this.install_zip_async(file, Some(cat), folder_opt, cx);
-                                }
+                                this.pick_path_async(PickTarget::LocalZip, true, cx);
                             })),
                     )
                     .child(
                         btn_surface_icon("loc-pick-dir", "folder-open", "Pick Extracted Folder…", p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
-                                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                    let custom = this
-                                        .local_folder_name_input
-                                        .read(cx)
-                                        .value()
-                                        .trim()
-                                        .to_string();
-                                    let fname = if custom.is_empty() {
-                                        dir.file_name()
-                                            .and_then(|s| s.to_str())
-                                            .unwrap_or("runtime")
-                                            .to_string()
-                                    } else {
-                                        custom
-                                    };
-                                    let cat = this.local_install_category.clone();
-                                    let mut prof = this.core.active_profile();
-                                    let dpath = dir.to_string_lossy().into_owned();
-                                    match runtime_installer::install_runtime_folder(
-                                        &prof, &cat, &dpath, &fname,
-                                    ) {
-                                        Ok(msg) => {
-                                            let _ = runtime_installer::auto_configure_after_install(
-                                                &mut prof, &cat, &fname,
-                                            );
-                                            {
-                                                let mut cfg = this.core.config.lock().unwrap();
-                                                *cfg.active_profile_mut() = prof;
-                                                let _ = cfg.save();
-                                            }
-                                            this.active_modal = None;
-                                            this.refresh_all(cx);
-                                            this.push_toast(ToastKind::Success, msg, cx);
-                                        }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                }
+                                this.pick_path_async(PickTarget::LocalFolder, false, cx);
                             })),
                     ),
             );
@@ -1362,30 +1320,28 @@ fn render_hosts_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
             div()
                 .flex()
                 .gap(px(8.))
-                .child(
+                .child(if app.busy_actions.contains("sync_sites") {
+                    btn_loading("hosts-sync-btn", "Syncing…", app.anim_phase, false, p)
+                        .into_any_element()
+                } else {
                     btn_surface_icon("hosts-sync-btn", "refresh-cw", "Auto-Sync Sites", p)
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.sync_sites_ssl_hosts_async(cx);
                             this.load_hosts_async();
-                        })),
-                )
-                .child(
-                    btn_primary_icon("hosts-save-btn", "save", "Save Hosts File", p).on_click(
-                        cx.listener(|this, _ev, _w, cx| {
+                        }))
+                        .into_any_element()
+                })
+                .child(if app.busy_actions.contains("save_hosts") {
+                    btn_loading("hosts-save-btn", "Saving…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
+                    btn_primary_icon("hosts-save-btn", "save", "Save Hosts File", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
                             let content = this.hosts_editor_input.read(cx).value().to_string();
-                            match hosts::save_raw_hosts_content(
-                                &hosts::default_hosts_path(),
-                                &content,
-                            ) {
-                                Ok(m) => {
-                                    this.push_toast(ToastKind::Success, m, cx);
-                                    this.load_hosts_async();
-                                }
-                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                            }
-                        }),
-                    ),
-                ),
+                            this.save_hosts_async(content, cx);
+                        }))
+                        .into_any_element()
+                }),
         );
 
     ModalSpec {
@@ -1736,43 +1692,18 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                                         .child("Syntax View"),
                                 ),
                         )
-                        .child(
+                        .child(if app.busy_actions.contains("vhost_test") {
+                            btn_loading("vh-check-syntax", "Testing…", app.anim_phase, false, p)
+                                .py(px(4.5))
+                                .px(px(8.5))
+                                .into_any_element()
+                        } else {
                             btn_small_icon("vh-check-syntax", "check", "Test Syntax", p)
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    let prof = this.core.active_profile();
-                                    let disc = crate::discovery::discover_all(
-                                        Path::new(&prof.root_dir),
-                                        &prof.active_versions,
-                                    );
-                                    if let Some(ap) = services::find_active_runtime(
-                                        &disc.apache,
-                                        &prof.active_versions.apache,
-                                    ) {
-                                        let conf = prof.resolved_etc_dir().join("apache2/httpd.conf");
-                                        match services::test_apache_config(&ap.executable, &conf) {
-                                            Ok(out) => {
-                                                this.vhost_syntax_status = Some((true, out));
-                                                this.push_toast(
-                                                    ToastKind::Success,
-                                                    "Apache config syntax OK (httpd -t).",
-                                                    cx,
-                                                );
-                                            }
-                                            Err(err) => {
-                                                this.vhost_syntax_status = Some((false, err.clone()));
-                                                this.push_toast(ToastKind::Error, err, cx);
-                                            }
-                                        }
-                                    } else {
-                                        this.push_toast(
-                                            ToastKind::Error,
-                                            "Apache binary not found to run httpd -t.",
-                                            cx,
-                                        );
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
+                                    this.test_apache_syntax_async(cx);
+                                }))
+                                .into_any_element()
+                        }),
                 ),
         )
         .child(if syntax_mode {
@@ -1814,46 +1745,28 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
         .flex()
         .items_center()
         .justify_between()
-        .child(
-            btn_surface_icon("vh-reset", "rotate-ccw", "Reset [auto] VHosts", p).on_click(
-                cx.listener(|this, _ev, _w, cx| {
-                    let prof = this.core.active_profile();
-                    match sites::reset_all_auto_vhosts(&prof) {
-                        Ok(n) => {
-                            this.push_toast(
-                                ToastKind::Success,
-                                format!("Reset {n} auto virtual host(s)."),
-                                cx,
-                            );
-                            this.load_apache_files_async(None);
-                        }
-                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                    }
-                }),
-            ),
-        )
-        .child(
-            btn_primary_icon("vh-save", "save", "Save & Validate (httpd -t)", p).on_click(
-                cx.listener(|this, _ev, _w, cx| {
+        .child(if app.busy_actions.contains("reset_vhosts") {
+            btn_loading("vh-reset", "Resetting…", app.anim_phase, false, p).into_any_element()
+        } else {
+            btn_surface_icon("vh-reset", "rotate-ccw", "Reset [auto] VHosts", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.reset_auto_vhosts_async(cx);
+                }))
+                .into_any_element()
+        })
+        .child(if app.busy_actions.contains("vhost_save") {
+            btn_loading("vh-save", "Saving…", app.anim_phase, true, p).into_any_element()
+        } else {
+            btn_primary_icon("vh-save", "save", "Save & Validate (httpd -t)", p)
+                .on_click(cx.listener(|this, _ev, _w, cx| {
                     let Some(path) = this.vhost_selected_path.clone() else {
                         return;
                     };
                     let content = this.vhost_editor_input.read(cx).value().to_string();
-                    let prof = this.core.active_profile();
-                    match sites::save_apache_config_file(&prof, &path, &content) {
-                        Ok(m) => {
-                            this.vhost_syntax_status = Some((true, "Syntax OK".into()));
-                            this.push_toast(ToastKind::Success, m, cx);
-                            this.reload_web_async(cx);
-                        }
-                        Err(e) => {
-                            this.vhost_syntax_status = Some((false, e.clone()));
-                            this.push_toast(ToastKind::Error, e, cx);
-                        }
-                    }
-                }),
-            ),
-        );
+                    this.save_vhost_async(path, content, cx);
+                }))
+                .into_any_element()
+        });
 
     ModalSpec {
         icon_name: "file-code",
@@ -1964,14 +1877,17 @@ fn render_updates_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
             .flex()
             .items_center()
             .justify_between()
-            .child(
-                btn_surface_icon("upd-recheck", "refresh-cw", "Recheck GitHub", p).on_click(
-                    cx.listener(|this, _ev, _w, cx| {
+            .child(if app.busy_actions.contains("check_updates") {
+                btn_loading("upd-recheck", "Checking…", app.anim_phase, false, p)
+                    .into_any_element()
+            } else {
+                btn_surface_icon("upd-recheck", "refresh-cw", "Recheck GitHub", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.check_updates_async(true);
                         cx.notify();
-                    }),
-                ),
-            )
+                    }))
+                    .into_any_element()
+            })
             .child(
                 div()
                     .flex()
@@ -2031,21 +1947,16 @@ fn render_confirm_delete_site(
                         cx.notify();
                     },
                 )))
-                .child(
-                    btn_danger_icon("cd-site-yes", "trash-2", "Delete Permanently", p).on_click(
-                        cx.listener(move |this, _ev, _w, cx| {
-                            let prof = this.core.active_profile();
-                            match sites::delete_site(&prof, &sn) {
-                                Ok(m) => {
-                                    this.active_modal = None;
-                                    this.refresh_all(cx);
-                                    this.push_toast(ToastKind::Info, m, cx);
-                                }
-                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                            }
-                        }),
-                    ),
-                )
+                .child(if app.busy_actions.contains("delete_site") {
+                    btn_loading("cd-site-yes", "Deleting…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
+                    btn_danger_icon("cd-site-yes", "trash-2", "Delete Permanently", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.delete_site_async(sn.clone(), cx);
+                        }))
+                        .into_any_element()
+                })
                 .into_any_element(),
         ),
     }
@@ -2076,21 +1987,16 @@ fn render_confirm_delete_db(app: &NeoApp, db_name: &str, cx: &mut Context<NeoApp
                         cx.notify();
                     },
                 )))
-                .child(
-                    btn_danger_icon("cd-db-yes", "trash-2", "Drop Database", p).on_click(
-                        cx.listener(move |this, _ev, _w, cx| {
-                            let prof = this.core.active_profile();
-                            match database::drop_database(&prof, &dn) {
-                                Ok(m) => {
-                                    this.active_modal = None;
-                                    this.load_databases_async();
-                                    this.push_toast(ToastKind::Info, m, cx);
-                                }
-                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                            }
-                        }),
-                    ),
-                )
+                .child(if app.busy_actions.contains("db_drop") {
+                    btn_loading("cd-db-yes", "Dropping…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
+                    btn_danger_icon("cd-db-yes", "trash-2", "Drop Database", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.drop_database_async(dn.clone(), cx);
+                        }))
+                        .into_any_element()
+                })
                 .into_any_element(),
         ),
     }
@@ -2147,20 +2053,16 @@ fn render_confirm_delete_runtime(
                         cx.notify();
                     },
                 )))
-                .child(
-                    btn_danger_icon("cd-rt-yes", "trash-2", "Delete Folder", p).on_click(
-                        cx.listener(move |this, _ev, _w, cx| {
-                            match this.core.delete_runtime_version(&cat_owned, &path_owned) {
-                                Ok(m) => {
-                                    this.active_modal = None;
-                                    this.refresh_all(cx);
-                                    this.push_toast(ToastKind::Info, m, cx);
-                                }
-                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                            }
-                        }),
-                    ),
-                )
+                .child(if app.busy_actions.contains("delete_runtime") {
+                    btn_loading("cd-rt-yes", "Deleting…", app.anim_phase, true, p)
+                        .into_any_element()
+                } else {
+                    btn_danger_icon("cd-rt-yes", "trash-2", "Delete Folder", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.delete_runtime_async(cat_owned.clone(), path_owned.clone(), cx);
+                        }))
+                        .into_any_element()
+                })
                 .into_any_element(),
         ),
     }
@@ -2196,11 +2098,7 @@ fn render_new_profile(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                 )
                 .child(btn_surface_icon("np-browse", "folder-open", "Browse", p).on_click(
                     cx.listener(|this, _ev, _w, cx| {
-                        if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                            let s = d.to_string_lossy().into_owned();
-                            this.new_profile_root_input
-                                .update(cx, |i, cx| i.set_value(s, cx));
-                        }
+                        this.pick_path_async(PickTarget::NewProfileRoot, false, cx);
                     }),
                 )),
         );

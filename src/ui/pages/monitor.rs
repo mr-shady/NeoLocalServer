@@ -1,7 +1,6 @@
-use crate::core::monitor;
-use crate::ui::app::{NeoApp, ToastKind};
+use crate::ui::app::NeoApp;
 use crate::ui::widgets::{
-    brand_icon, btn_danger_icon, btn_surface_icon, card, icon, pill, progress_bar,
+    brand_icon, btn_danger_icon, btn_loading, btn_surface_icon, card, icon, pill, progress_bar,
     sparkline_canvas,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
@@ -56,17 +55,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .text_size(px(12.))
                             .text_color(p.muted)
-                            .child("Live 1.5s GPU telemetry, per-service resources, and TCP port conflict inspector."),
+                            .child("Live 2s GPU telemetry, per-service resources, and TCP port conflict inspector."),
                     ),
             )
-            .child(
-                btn_surface_icon("mon-refresh-ports", "refresh-cw", "Refresh Ports", p).on_click(
-                    cx.listener(|this, _ev, _w, cx| {
+            .child(if app.busy_actions.contains("ports_load") {
+                btn_loading("mon-refresh-ports", "Refreshing…", app.anim_phase, false, p)
+                    .into_any_element()
+            } else {
+                btn_surface_icon("mon-refresh-ports", "refresh-cw", "Refresh Ports", p)
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.load_ports_async();
                         cx.notify();
-                    }),
-                ),
-            ),
+                    }))
+                    .into_any_element()
+            }),
     );
 
     // Top GPU Sparkline Telemetry Row
@@ -502,13 +504,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .py(px(4.))
                             .px(px(9.))
                             .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                match monitor::kill_pid_safely(pid) {
-                                    Ok(msg) => {
-                                        this.push_toast(ToastKind::Success, msg, cx);
-                                        this.load_ports_async();
-                                    }
-                                    Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                }
+                                this.kill_pid_async(pid, cx);
                             }))
                             .into_any_element()
                         }),

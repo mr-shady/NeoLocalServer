@@ -1,6 +1,6 @@
 use crate::core::config::{self, ServicePortConfig};
-use crate::core::{mcp, open_url, services, sites};
-use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
+use crate::core::{mcp, open_url, services};
+use crate::ui::app::{ActiveModal, NeoApp, PickTarget, SettingsTab, ToastKind};
 use crate::ui::theme::THEMES;
 use crate::ui::widgets::{
     brand_icon, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon,
@@ -137,10 +137,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             )
                             .child(btn_surface_icon("set-br-root", "folder-open", "Browse", p).on_click(
                                 cx.listener(|this, _ev, _w, cx| {
-                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                        let s = d.to_string_lossy().into_owned();
-                                        this.set_root_input.update(cx, |i, cx| i.set_value(s, cx));
-                                    }
+                                    this.pick_path_async(PickTarget::SettingsRoot, false, cx);
                                 }),
                             )),
                     )
@@ -160,10 +157,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             )
                             .child(btn_surface_icon("set-br-www", "folder-open", "Browse", p).on_click(
                                 cx.listener(|this, _ev, _w, cx| {
-                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                        let s = d.to_string_lossy().into_owned();
-                                        this.set_www_input.update(cx, |i, cx| i.set_value(s, cx));
-                                    }
+                                    this.pick_path_async(PickTarget::SettingsWww, false, cx);
                                 }),
                             )),
                     )
@@ -183,10 +177,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             )
                             .child(btn_surface_icon("set-br-data", "folder-open", "Browse", p).on_click(
                                 cx.listener(|this, _ev, _w, cx| {
-                                    if let Some(d) = rfd::FileDialog::new().pick_folder() {
-                                        let s = d.to_string_lossy().into_owned();
-                                        this.set_data_input.update(cx, |i, cx| i.set_value(s, cx));
-                                    }
+                                    this.pick_path_async(PickTarget::SettingsData, false, cx);
                                 }),
                             )),
                     )
@@ -221,7 +212,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         Box::new(|this, cx| {
                             let mut c = this.core.get_config();
                             c.start_all_on_launch = !c.start_all_on_launch;
-                            let _ = this.core.save_config(c);
+                            if let Ok(u) = this.core.save_config(c) {
+                                this.config = u;
+                                cx.notify();
+                            }
                             this.refresh_all(cx);
                         }),
                     ))
@@ -233,7 +227,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         Box::new(|this, cx| {
                             let mut c = this.core.get_config();
                             c.minimize_to_tray = !c.minimize_to_tray;
-                            let _ = this.core.save_config(c);
+                            if let Ok(u) = this.core.save_config(c) {
+                                this.config = u;
+                                cx.notify();
+                            }
                             this.refresh_all(cx);
                         }),
                     ))
@@ -245,7 +242,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         Box::new(|this, cx| {
                             let mut c = this.core.get_config();
                             c.run_at_startup = !c.run_at_startup;
-                            let _ = this.core.save_config(c);
+                            if let Ok(u) = this.core.save_config(c) {
+                                this.config = u;
+                                cx.notify();
+                            }
                             this.refresh_all(cx);
                         }),
                     ))
@@ -258,7 +258,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             let mut c = this.core.get_config();
                             let pr = c.active_profile_mut();
                             pr.auto_sync_sites = !pr.auto_sync_sites;
-                            let _ = this.core.save_config(c);
+                            if let Ok(u) = this.core.save_config(c) {
+                                this.config = u;
+                                cx.notify();
+                            }
                             this.refresh_all(cx);
                         }),
                     ))
@@ -319,8 +322,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .border_color(if active { p.accent } else { p.border })
                         .hover(move |s| s.border_color(p.border_strong))
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            if let Ok(_) = this.core.set_theme(&tid) {
-                                this.refresh_all(cx);
+                            if let Ok(updated) = this.core.set_theme(&tid) {
+                                this.config = updated;
+                                this.sync_input_palettes(cx);
+                                cx.notify();
                             }
                         }))
                         .flex()
@@ -571,7 +576,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .flex()
                             .flex_wrap()
                             .gap(px(8.))
-                            .child(
+                            .child(if app.busy_actions.contains("trust_ca") {
+                                btn_loading("set-ssl-trust", "Trusting…", app.anim_phase, true, p)
+                                    .into_any_element()
+                            } else {
                                 btn_primary_icon(
                                     "set-ssl-trust",
                                     "shield-check",
@@ -580,9 +588,13 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 )
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
                                     this.trust_root_ca_async(cx);
-                                })),
-                            )
-                            .child(
+                                }))
+                                .into_any_element()
+                            })
+                            .child(if app.busy_actions.contains("sync_sites") {
+                                btn_loading("set-ssl-sync", "Syncing…", app.anim_phase, false, p)
+                                    .into_any_element()
+                            } else {
                                 btn_surface_icon(
                                     "set-ssl-sync",
                                     "refresh-cw",
@@ -591,8 +603,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 )
                                 .on_click(cx.listener(|this, _ev, _w, cx| {
                                     this.sync_sites_ssl_hosts_async(cx);
-                                })),
-                            )
+                                }))
+                                .into_any_element()
+                            })
                             .child(
                                 btn_surface_icon("set-hosts-edit", "file-text", "Open Hosts Editor", p)
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -627,20 +640,27 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 div()
                                     .flex()
                                     .gap(px(8.))
-                                    .child(
-                                        btn_surface_icon("set-ap-reset", "rotate-ccw", "Reset Auto VHosts", p)
-                                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                                let pr = this.core.active_profile();
-                                                match sites::reset_all_auto_vhosts(&pr) {
-                                                    Ok(n) => this.push_toast(
-                                                        ToastKind::Success,
-                                                        format!("Regenerated {n} auto vhost(s)."),
-                                                        cx,
-                                                    ),
-                                                    Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                                }
-                                            })),
-                                    )
+                                    .child(if app.busy_actions.contains("reset_vhosts") {
+                                        btn_loading(
+                                            "set-ap-reset",
+                                            "Resetting…",
+                                            app.anim_phase,
+                                            false,
+                                            p,
+                                        )
+                                        .into_any_element()
+                                    } else {
+                                        btn_surface_icon(
+                                            "set-ap-reset",
+                                            "rotate-ccw",
+                                            "Reset Auto VHosts",
+                                            p,
+                                        )
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.reset_auto_vhosts_async(cx);
+                                        }))
+                                        .into_any_element()
+                                    })
                                     .child(
                                         btn_primary_icon("set-ap-open", "file-code", "Open VHost Editor", p)
                                             .on_click(cx.listener(|this, _ev, _w, cx| {
