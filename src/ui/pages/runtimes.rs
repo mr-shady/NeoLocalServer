@@ -116,9 +116,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             ),
     );
 
+    let rail_w = if app.viewport_w < 1040.0 { 184.0 } else { 222.0 };
     // Left Master Rail (grouped cleanly into Core Stack / Services / Languages)
     let mut rail = card(p)
-        .w(px(222.))
+        .w(px(rail_w))
         .flex_shrink_0()
         .p(px(10.))
         .flex()
@@ -956,12 +957,26 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .child("ACTIONS"),
         );
 
-        for entry in entries {
+        let total_versions = entries.len();
+        for (idx, entry) in entries.iter().enumerate() {
             let fname = entry.folder_name.clone();
             let path = entry.path.clone();
             let path_rec = entry.path.clone();
+            let path_act = entry.path.clone();
+            let path_del = entry.path.clone();
             let cat_act = cat.to_string();
+            let cat_del = cat.to_string();
+            let fname_del = fname.clone();
             let is_active = entry.is_active;
+            let can_delete = !is_active || (total_versions == 1 && !is_running);
+
+            // Show a concise relative path hint (e.g. `etc\apps\phpmyadmin` vs `bin\phpmyadmin`)
+            // so duplicate folder names are instantly distinguishable.
+            let rel_hint = Path::new(&entry.path)
+                .strip_prefix(&profile.root_dir)
+                .ok()
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or_else(|| entry.path.clone());
 
             list = list.child(
                 div()
@@ -1010,6 +1025,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         div()
                                             .flex()
                                             .items_center()
+                                            .flex_wrap()
                                             .gap(px(6.))
                                             .child(
                                                 div()
@@ -1033,6 +1049,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                                     p.text_secondary,
                                                     p.border,
                                                 ))
+                                            })
+                                            .when(cat == "phpmyadmin", |el| {
+                                                el.child(
+                                                    div()
+                                                        .font_family("JetBrains Mono")
+                                                        .text_size(px(10.5))
+                                                        .text_color(p.muted)
+                                                        .child(SharedString::from(rel_hint)),
+                                                )
                                             }),
                                     ),
                             ),
@@ -1048,7 +1073,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 let c_act = cat_act.clone();
                                 el.child(
                                     btn_primary_icon(
-                                        SharedString::from(format!("rt-use-{fname}")),
+                                        SharedString::from(format!("rt-use-{cat}-{idx}")),
                                         "check",
                                         "Set Active",
                                         p,
@@ -1057,7 +1082,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .px(px(9.5))
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         let res = if c_act == "phpmyadmin" {
-                                            this.core.set_active_phpmyadmin(&f_act)
+                                            this.core.set_active_phpmyadmin(&path_act)
                                         } else {
                                             this.core.set_active_version(&c_act, &f_act)
                                         };
@@ -1078,7 +1103,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .when(cat == "php", |el| {
                                 el.child(
                                     btn_small_icon(
-                                        SharedString::from(format!("rt-phprec-{fname}")),
+                                        SharedString::from(format!("rt-phprec-{cat}-{idx}")),
                                         "sparkles",
                                         "Recommended",
                                         p,
@@ -1104,11 +1129,37 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 )
                             })
                             .child(
-                                icon_btn(SharedString::from(format!("rt-dir-{fname}")), "folder-open", p)
+                                icon_btn(SharedString::from(format!("rt-dir-{cat}-{idx}")), "folder-open", p)
                                     .on_click(cx.listener(move |_this, _ev, _w, _cx| {
                                         let _ = open_in_explorer(&path);
                                     })),
-                            ),
+                            )
+                            .when(can_delete, |el| {
+                                el.child(
+                                    div()
+                                        .id(SharedString::from(format!("rt-del-{cat}-{idx}")))
+                                        .w(px(28.))
+                                        .h(px(28.))
+                                        .rounded(px(7.))
+                                        .cursor_pointer()
+                                        .bg(p.elevated)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .hover(move |s| s.bg(p.danger_soft).border_color(p.danger))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.active_modal = Some(ActiveModal::ConfirmDeleteRuntime {
+                                                category: cat_del.clone(),
+                                                folder_name: fname_del.clone(),
+                                                path: path_del.clone(),
+                                            });
+                                            cx.notify();
+                                        }))
+                                        .child(icon("trash-2", 13.5, p.danger)),
+                                )
+                            }),
                     ),
             );
         }

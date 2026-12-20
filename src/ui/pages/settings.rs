@@ -1,5 +1,5 @@
 use crate::core::config::{self, ServicePortConfig};
-use crate::core::{open_url, services, sites};
+use crate::core::{mcp, open_url, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
 use crate::ui::theme::THEMES;
 use crate::ui::widgets::{
@@ -22,6 +22,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         (SettingsTab::SslHosts, "HTTPS & Hosts"),
         (SettingsTab::Apache, "Apache & VHosts"),
         (SettingsTab::Profiles, "Profiles"),
+        (SettingsTab::Mcp, "AI & MCP"),
         (SettingsTab::About, "About & Updates"),
     ];
 
@@ -801,6 +802,221 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 );
             }
             root = root.child(pr_card);
+        }
+        SettingsTab::Mcp => {
+            let cfg_json = mcp::mcp_client_config_json();
+            let cli_cmd = format!("\"{}\" --mcp", mcp::current_binary_path());
+            let cfg_copy = cfg_json.clone();
+            let cli_copy = cli_cmd.clone();
+
+            let mut intro = card(p)
+                .p(px(18.))
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .flex_wrap()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(11.))
+                                .child(
+                                    div()
+                                        .w(px(36.))
+                                        .h(px(36.))
+                                        .rounded(px(9.))
+                                        .bg(p.accent_soft)
+                                        .border_1()
+                                        .border_color(p.accent)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon("sparkles", 18., p.accent)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(15.))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(p.text)
+                                                        .child("Built-in MCP Server for AI Agents"),
+                                                )
+                                                .child(pill(
+                                                    SharedString::from(format!(
+                                                        "stdio • {} tools",
+                                                        mcp::tool_catalog_summary().len()
+                                                    )),
+                                                    p.success_soft,
+                                                    p.success,
+                                                    p.success,
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(p.muted)
+                                                .child("Let Antigravity, Claude Desktop, Claude Code, Cursor, or VS Code inspect services, switch PHP, query MariaDB, read error logs, and manage .test sites directly."),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    btn_surface_icon("mcp-test-btn", "play", "Test Handshake", p)
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.test_mcp_async(cx);
+                                        })),
+                                )
+                                .child(
+                                    btn_primary_icon("mcp-copy-json", "copy", "Copy MCP JSON", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.copy_text(cfg_copy.clone(), "MCP JSON config", cx);
+                                        })),
+                                ),
+                        ),
+                );
+
+            if let Some((ok, ref msg)) = app.mcp_test_status {
+                intro = intro.child(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .bg(if ok { p.success_soft } else { p.danger_soft })
+                        .border_1()
+                        .border_color(if ok { p.success } else { p.danger })
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(
+                            if ok { "circle-check" } else { "triangle-alert" },
+                            14.,
+                            if ok { p.success } else { p.danger },
+                        ))
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .text_color(if ok { p.success } else { p.danger })
+                                .child(SharedString::from(msg.clone())),
+                        ),
+                );
+            }
+
+            intro = intro
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.muted)
+                                        .child("CLIENT CONFIGURATION (MCP.JSON / CLAUDE_DESKTOP_CONFIG.JSON)"),
+                                )
+                                .child(
+                                    btn_small_icon("mcp-copy-cli", "terminal", "Copy CLI Command", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.copy_text(cli_copy.clone(), "MCP CLI command", cx);
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .p(px(12.))
+                                .rounded(px(9.))
+                                .bg(p.input_bg)
+                                .border_1()
+                                .border_color(p.border)
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .line_height(px(17.5))
+                                .text_color(p.text)
+                                .child(SharedString::from(cfg_json)),
+                        ),
+                );
+
+            let mut tools_card = card(p)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px(px(16.))
+                        .py(px(9.))
+                        .bg(p.elevated)
+                        .border_b_1()
+                        .border_color(p.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.muted)
+                        .child(SharedString::from(format!(
+                            "EXPOSED MCP TOOLS ({})",
+                            mcp::tool_catalog_summary().len()
+                        )))
+                        .child("PROTOCOL 2024-11-05 (STDIO)"),
+                );
+
+            for (t_name, t_desc) in mcp::tool_catalog_summary() {
+                tools_card = tools_card.child(
+                    div()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .border_b_1()
+                        .border_color(p.border)
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(14.))
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.accent)
+                                .flex_shrink_0()
+                                .child(*t_name),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(px(12.))
+                                .text_color(p.text_secondary)
+                                .child(*t_desc),
+                        ),
+                );
+            }
+
+            root = root.child(intro).child(tools_card);
         }
         SettingsTab::About => {
             root = root.child(

@@ -4,7 +4,7 @@ use crate::ui::widgets::{
     brand_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon, icon_btn,
     icon_btn_danger, pill, site_avatar, stack_badge,
 };
-use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
@@ -349,35 +349,46 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
 
     if app.sites_view_grid {
-        let mut grid = div().flex().flex_wrap().gap(px(12.));
-        for site in filtered {
-            let live_tunnel = app
-                .tunnel_status
-                .active_tunnels
-                .iter()
-                .find(|t| t.site_name == site.name);
-            let open_target = if site.ssl_enabled {
-                site.url_https.clone()
-            } else {
-                site.url_http.clone()
-            };
-            let s_name_t = site.name.clone();
-            let s_dom_t = site.domain.clone();
-            let s_name_vh = site.name.clone();
-            let s_name_qr = site.name.clone();
-            let s_dom_qr = site.domain.clone();
-            let s_http_qr = site.url_http.clone();
-            let s_https_qr = site.url_https.clone();
-            let s_path_dir = site.path.clone();
-            let s_path_term = site.path.clone();
-            let s_name_compat = site.name.clone();
-            let s_name_del = site.name.clone();
+        let cw = app.content_width();
+        let cols = if cw >= 1260.0 {
+            4
+        } else if cw >= 880.0 {
+            3
+        } else if cw >= 560.0 {
+            2
+        } else {
+            1
+        };
+        let mut grid = div().flex().flex_col().gap(px(12.));
+        for chunk in filtered.chunks(cols) {
+            let mut row = div().w_full().flex().gap(px(12.));
+            for site in chunk {
+                let live_tunnel = app
+                    .tunnel_status
+                    .active_tunnels
+                    .iter()
+                    .find(|t| t.site_name == site.name);
+                let open_target = if site.ssl_enabled {
+                    site.url_https.clone()
+                } else {
+                    site.url_http.clone()
+                };
+                let s_name_t = site.name.clone();
+                let s_dom_t = site.domain.clone();
+                let s_name_vh = site.name.clone();
+                let s_name_qr = site.name.clone();
+                let s_dom_qr = site.domain.clone();
+                let s_http_qr = site.url_http.clone();
+                let s_https_qr = site.url_https.clone();
+                let s_path_dir = site.path.clone();
+                let s_path_term = site.path.clone();
+                let s_name_compat = site.name.clone();
+                let s_name_del = site.name.clone();
 
-            let mut c = card(p)
-                .w(px(310.))
-                .flex_grow()
-                .min_w(px(280.))
-                .p(px(14.))
+                let mut c = card(p)
+                    .flex_1()
+                    .min_w(px(0.))
+                    .p(px(14.))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -602,7 +613,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             if live_tunnel.is_some() {
                 c = c.border_color(p.success);
             }
-            grid = grid.child(c);
+            row = row.child(c);
+            }
+            for _ in chunk.len()..cols {
+                row = row.child(div().flex_1().min_w(px(0.)));
+            }
+            grid = grid.child(row);
         }
         root = root.child(grid);
     } else {
@@ -730,11 +746,27 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     SharedString::from(php_label),
                                     p,
                                 )
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    this.open_dropdown =
-                                        Some(TopDropdown::SitePhp(s_name_php.clone()));
-                                    cx.notify();
-                                })),
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                        cx.stop_propagation();
+                                        let already_open = matches!(
+                                            &this.open_dropdown,
+                                            Some(TopDropdown::SitePhp { site_name, .. })
+                                                if site_name == &s_name_php
+                                        );
+                                        if already_open {
+                                            this.open_dropdown = None;
+                                        } else {
+                                            this.open_dropdown = Some(TopDropdown::SitePhp {
+                                                site_name: s_name_php.clone(),
+                                                x: ev.position.x.into(),
+                                                y: ev.position.y.into(),
+                                            });
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
                             ),
                     )
                     .child(

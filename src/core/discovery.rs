@@ -397,11 +397,10 @@ pub fn discover_all_with_pma(
     for d in pma_dirs {
         let fnm = folder_name(&d);
         let ver = detect_phpmyadmin_version(&d, &fnm);
-        let is_active = active_pma.as_deref() == Some(fnm.as_str());
         res.phpmyadmin.push(RuntimeEntry {
             category: "phpmyadmin".into(),
             version: ver,
-            is_active,
+            is_active: false,
             folder_name: fnm.clone(),
             path: d.to_string_lossy().into_owned(),
             executable: d.join("index.php").to_string_lossy().into_owned(),
@@ -411,9 +410,26 @@ pub fn discover_all_with_pma(
             has_xdebug: false,
         });
     }
-    if res.phpmyadmin.iter().all(|p| !p.is_active) {
-        if let Some(last) = res.phpmyadmin.last_mut() {
-            last.is_active = true;
+    // Guarantee strictly at most ONE phpMyAdmin entry is marked active (match exact path first,
+    // slash- and case-insensitive, then fall back to folder name for legacy configs).
+    if !res.phpmyadmin.is_empty() {
+        let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+        let mut selected_idx = active_pma.as_deref().and_then(|sel| {
+            let sel_norm = norm(sel);
+            res.phpmyadmin
+                .iter()
+                .position(|p| norm(&p.path) == sel_norm)
+                .or_else(|| {
+                    res.phpmyadmin
+                        .iter()
+                        .position(|p| p.folder_name.eq_ignore_ascii_case(sel))
+                })
+        });
+        if selected_idx.is_none() {
+            selected_idx = Some(res.phpmyadmin.len() - 1);
+        }
+        if let Some(i) = selected_idx {
+            res.phpmyadmin[i].is_active = true;
         }
     }
 
@@ -724,20 +740,71 @@ pub fn auto_select_defaults(profile: &mut Profile, disc: &DiscoveryResult) {
     let pma_valid = profile
         .active_phpmyadmin
         .as_deref()
-        .map(|c| disc.phpmyadmin.iter().any(|r| r.folder_name == c))
+        .map(|c| {
+            let cn = c.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+            disc.phpmyadmin.iter().any(|r| {
+                r.path.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase() == cn
+                    || r.folder_name.eq_ignore_ascii_case(c)
+            })
+        })
         .unwrap_or(false);
     if !pma_valid {
         profile.active_phpmyadmin = disc
             .phpmyadmin
             .iter()
             .max_by(|a, b| cmp_versions(&a.version, &b.version))
-            .map(|r| r.folder_name.clone());
+            .map(|r| r.path.clone());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_active_phpmyadmin_when_duplicate_folder_names() {
+        let root = std::env::temp_dir().join(format!("nls_pma_dup_{}", uuid::Uuid::new_v4()));
+        for rel in [
+            "bin/phpmyadmin/index.php",
+            "etc/apps/phpmyadmin/index.php",
+            "etc/apps/phpmyadmin6/index.php",
+        ] {
+            let p = root.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, b"<?php").unwrap();
+        }
+        // Legacy folder-name selector must still activate strictly 1 entry
+        let disc_legacy = discover_all_with_pma(
+            &root,
+            &ActiveVersions::default(),
+            &Some("phpmyadmin".to_string()),
+        );
+        assert_eq!(disc_legacy.phpmyadmin.len(), 3);
+        assert_eq!(
+            disc_legacy.phpmyadmin.iter().filter(|p| p.is_active).count(),
+            1
+        );
+
+        // Full-path selector (even with mixed slashes, e.g. from MCP) activates the exact copy requested
+        let target_slash = root.join("etc/apps/phpmyadmin").to_string_lossy().into_owned();
+        let target_win = root.join("etc").join("apps").join("phpmyadmin").to_string_lossy().into_owned();
+        let disc_exact =
+            discover_all_with_pma(&root, &ActiveVersions::default(), &Some(target_slash));
+        assert_eq!(
+            disc_exact.phpmyadmin.iter().filter(|p| p.is_active).count(),
+            1
+        );
+        assert_eq!(
+            disc_exact
+                .phpmyadmin
+                .iter()
+                .find(|p| p.is_active)
+                .map(|p| p.path.as_str()),
+            Some(target_win.as_str())
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn discovers_mock_laragon_bin_tree() {

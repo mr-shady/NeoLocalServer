@@ -38,9 +38,17 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
         ActiveModal::Updates => render_updates_modal(app, cx),
         ActiveModal::ConfirmDeleteSite(name) => render_confirm_delete_site(app, &name, cx),
         ActiveModal::ConfirmDeleteDb(db) => render_confirm_delete_db(app, &db, cx),
+        ActiveModal::ConfirmDeleteRuntime {
+            category,
+            folder_name,
+            path,
+        } => render_confirm_delete_runtime(app, &category, &folder_name, &path, cx),
         ActiveModal::NewProfile => render_new_profile(app, cx),
         ActiveModal::NewBug => render_new_bug(app, cx),
     };
+
+    let modal_w = (app.viewport_w - 40.0).max(320.0).min(spec.width_px);
+    let modal_max_h = (app.viewport_h - 44.0).clamp(320.0, 680.0);
 
     Some(
         div()
@@ -51,7 +59,7 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
             .flex()
             .items_center()
             .justify_center()
-            .p(px(24.))
+            .p(px(20.))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _w, cx| {
@@ -64,8 +72,8 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
             .child(
                 div()
                     .id("modal-panel")
-                    .w(px(spec.width_px))
-                    .max_h(px(640.))
+                    .w(px(modal_w))
+                    .max_h(px(modal_max_h))
                     .bg(p.card)
                     .border_1()
                     .border_color(p.border_strong)
@@ -1464,9 +1472,12 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
         .unwrap_or_else(|| "Select a config file".into());
     let syntax_mode = app.vhost_syntax_view;
 
+    let left_w = if app.viewport_w < 1020.0 { 205.0 } else { 262.0 };
+    let split_h = (app.viewport_h - 210.0).clamp(280.0, 500.0);
+
     // Fixed-height split-pane so left file list scrolls independently while right editor stays strictly pinned!
     let left_pane = div()
-        .w(px(262.))
+        .w(px(left_w))
         .h_full()
         .flex_shrink_0()
         .flex()
@@ -1736,7 +1747,7 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
         });
 
     let body = div()
-        .h(px(475.))
+        .h(px(split_h))
         .flex()
         .gap(px(12.))
         .child(left_pane)
@@ -2009,6 +2020,76 @@ fn render_confirm_delete_db(app: &NeoApp, db_name: &str, cx: &mut Context<NeoApp
                                 Ok(m) => {
                                     this.active_modal = None;
                                     this.load_databases_async();
+                                    this.push_toast(ToastKind::Info, m, cx);
+                                }
+                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                            }
+                        }),
+                    ),
+                )
+                .into_any_element(),
+        ),
+    }
+}
+
+fn render_confirm_delete_runtime(
+    app: &NeoApp,
+    category: &str,
+    folder_name: &str,
+    path: &str,
+    cx: &mut Context<NeoApp>,
+) -> ModalSpec {
+    let p = app.palette();
+    let cat_owned = category.to_string();
+    let path_owned = path.to_string();
+    ModalSpec {
+        icon_name: "triangle-alert",
+        title: format!("Delete \"{folder_name}\"?"),
+        width_px: 480.0,
+        body: div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text_secondary)
+                    .child(SharedString::from(format!(
+                        "This permanently deletes the {category} runtime folder from disk. This action cannot be undone."
+                    ))),
+            )
+            .child(
+                div()
+                    .px(px(11.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.input_bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .font_family("JetBrains Mono")
+                    .text_size(px(11.5))
+                    .text_color(p.text)
+                    .child(SharedString::from(path.to_string())),
+            )
+            .into_any_element(),
+        footer: Some(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(btn_surface("cd-rt-no", "Cancel", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        this.active_modal = None;
+                        cx.notify();
+                    },
+                )))
+                .child(
+                    btn_danger_icon("cd-rt-yes", "trash-2", "Delete Folder", p).on_click(
+                        cx.listener(move |this, _ev, _w, cx| {
+                            match this.core.delete_runtime_version(&cat_owned, &path_owned) {
+                                Ok(m) => {
+                                    this.active_modal = None;
+                                    this.refresh_all(cx);
                                     this.push_toast(ToastKind::Info, m, cx);
                                 }
                                 Err(e) => this.push_toast(ToastKind::Error, e, cx),

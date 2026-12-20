@@ -4,6 +4,7 @@ pub mod database;
 pub mod debug;
 pub mod discovery;
 pub mod hosts;
+pub mod mcp;
 pub mod migration;
 pub mod monitor;
 pub mod runtime_installer;
@@ -237,10 +238,31 @@ impl CoreState {
         Ok(self.get_config())
     }
 
-    pub fn set_active_phpmyadmin(&self, folder_name: &str) -> Result<AppConfig, String> {
+    pub fn set_active_phpmyadmin(&self, selector: &str) -> Result<AppConfig, String> {
+        // Resolve selector (full path or folder name) to exact path so duplicates stay distinct.
+        let resolved_path = {
+            let prof = self.active_profile();
+            let disc = discovery::discover_all_with_pma(
+                Path::new(&prof.root_dir),
+                &prof.active_versions,
+                &prof.active_phpmyadmin,
+            );
+            let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+            let sel_n = norm(selector);
+            disc.phpmyadmin
+                .iter()
+                .find(|p| norm(&p.path) == sel_n)
+                .or_else(|| {
+                    disc.phpmyadmin
+                        .iter()
+                        .find(|p| p.folder_name.eq_ignore_ascii_case(selector))
+                })
+                .map(|p| p.path.clone())
+                .unwrap_or_else(|| selector.to_string())
+        };
         let prof = {
             let mut cfg = self.config.lock().unwrap();
-            cfg.active_profile_mut().active_phpmyadmin = Some(folder_name.to_string());
+            cfg.active_profile_mut().active_phpmyadmin = Some(resolved_path);
             cfg.save()?;
             cfg.active_profile().clone()
         };
@@ -261,6 +283,89 @@ impl CoreState {
             let _ = services::generate_nginx_config(&prof, ng);
         }
         Ok(self.get_config())
+    }
+
+    pub fn delete_runtime_version(
+        &self,
+        category: &str,
+        target_path: &str,
+    ) -> Result<String, String> {
+        let prof = self.active_profile();
+        let disc = discovery::discover_all_with_pma(
+            Path::new(&prof.root_dir),
+            &prof.active_versions,
+            &prof.active_phpmyadmin,
+        );
+        let entries = match category {
+            "apache" => &disc.apache,
+            "nginx" => &disc.nginx,
+            "php" => &disc.php,
+            "mysql" => &disc.mysql,
+            "redis" => &disc.redis,
+            "memcached" => &disc.memcached,
+            "mailpit" => &disc.mailpit,
+            "postgresql" => &disc.postgresql,
+            "mongodb" => &disc.mongodb,
+            "nodejs" => &disc.nodejs,
+            "python" => &disc.python,
+            "phpmyadmin" => &disc.phpmyadmin,
+            _ => return Err(format!("Unsupported runtime category: {category}")),
+        };
+        let target_entry = entries
+            .iter()
+            .find(|e| e.path.eq_ignore_ascii_case(target_path))
+            .ok_or_else(|| "Selected runtime version was not found on disk.".to_string())?;
+
+        if target_entry.is_active && entries.len() > 1 {
+            return Err("Switch to another version first before deleting the active version.".into());
+        }
+        if target_entry.is_active {
+            let mut running = self.services.lock().unwrap();
+            let statuses = services::collect_statuses(&prof, &mut running);
+            if statuses.iter().any(|s| s.id == category && s.running) {
+                return Err(format!(
+                    "Stop {category} first before deleting its active version."
+                ));
+            }
+        }
+
+        let msg = runtime_installer::delete_runtime_version(&prof, category, &target_entry.path)?;
+
+        // Refresh defaults & web server aliases if active version was removed
+        let updated_prof = {
+            let mut cfg = self.config.lock().unwrap();
+            {
+                let p = cfg.active_profile_mut();
+                let disc_after = discovery::discover_all_with_pma(
+                    Path::new(&p.root_dir),
+                    &p.active_versions,
+                    &p.active_phpmyadmin,
+                );
+                discovery::auto_select_defaults(p, &disc_after);
+            }
+            let _ = cfg.save();
+            cfg.active_profile().clone()
+        };
+        if matches!(category, "phpmyadmin" | "php" | "apache" | "nginx") {
+            let disc_after = discovery::discover_all_with_pma(
+                Path::new(&updated_prof.root_dir),
+                &updated_prof.active_versions,
+                &updated_prof.active_phpmyadmin,
+            );
+            if let Some(ap) =
+                services::find_active_runtime(&disc_after.apache, &updated_prof.active_versions.apache)
+            {
+                let php =
+                    services::find_active_runtime(&disc_after.php, &updated_prof.active_versions.php);
+                let _ = services::generate_apache_config(&updated_prof, ap, php);
+            }
+            if let Some(ng) =
+                services::find_active_runtime(&disc_after.nginx, &updated_prof.active_versions.nginx)
+            {
+                let _ = services::generate_nginx_config(&updated_prof, ng);
+            }
+        }
+        Ok(msg)
     }
 
     pub fn configure_phpmyadmin_now(&self) -> Result<String, String> {
@@ -403,9 +508,10 @@ impl CoreState {
 
     pub fn phpmyadmin_url(&self, db_name: Option<&str>) -> String {
         let base = format!("{}/phpmyadmin/", self.localhost_url().trim_end_matches('/'));
-        match db_name {
+        match db_name.map(str::trim) {
             Some(db) if !db.is_empty() => {
-                format!("{base}index.php?route=/database/structure&db={db}")
+                let encoded = encode_uri_component(db);
+                format!("{base}index.php?route=/database/structure&server=1&db={encoded}")
             }
             _ => base,
         }
@@ -505,10 +611,55 @@ impl CoreState {
     }
 }
 
+fn encode_uri_component(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for b in input.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Opens a URL directly via Win32 ShellExecuteW so query parameters (`&db=...`) are never
+/// split or mangled by `cmd.exe /C start`.
 pub fn open_url(url: &str) {
     #[cfg(windows)]
     {
-        let _ = util::silent_cmd("cmd").args(["/C", "start", "", url]).spawn();
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr;
+
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                lp_operation: *const u16,
+                lp_file: *const u16,
+                lp_parameters: *const u16,
+                lp_directory: *const u16,
+                n_show_cmd: i32,
+            ) -> isize;
+        }
+
+        let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
+        let target: Vec<u16> = OsStr::new(url).encode_wide().chain(Some(0)).collect();
+        unsafe {
+            ShellExecuteW(
+                ptr::null_mut(),
+                op.as_ptr(),
+                target.as_ptr(),
+                ptr::null(),
+                ptr::null(),
+                1, // SW_SHOWNORMAL
+            );
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
     }
 }
 

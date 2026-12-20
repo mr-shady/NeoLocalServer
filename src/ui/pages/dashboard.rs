@@ -1,16 +1,26 @@
 use crate::core::{open_in_explorer, open_url, services};
-use crate::ui::app::{ActiveModal, NeoApp, Page, ToastKind, TopDropdown};
+use crate::ui::app::{ActiveModal, NeoApp, Page, SettingsTab, ToastKind, TopDropdown};
 use crate::ui::widgets::{
     brand_icon, btn_primary_icon, btn_small_icon, btn_surface, btn_surface_icon, card, icon,
     icon_btn, pill, status_dot, toggle_switch,
 };
-use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
     let profile = app.config.active_profile();
+    let cw = app.content_width();
     let running_count = app.services.iter().filter(|s| s.running).count();
-    let php_ver = app
+    let installed_count = app.services.iter().filter(|s| s.installed).count();
+    let web_up = app
+        .services
+        .iter()
+        .any(|s| (s.id == "apache" || s.id == "nginx") && s.running);
+    let db_up = app.services.iter().any(|s| s.id == "mysql" && s.running);
+    let has_php = !app.discovery.php.is_empty();
+    let stack_ready = web_up && db_up && has_php;
+
+    let php_short = app
         .discovery
         .php
         .iter()
@@ -23,22 +33,28 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 None => "",
             };
             if mode.is_empty() {
-                format!("PHP {}", r.version)
+                format!("v{}", r.version)
             } else {
-                format!("PHP {} ({mode})", r.version)
+                format!("v{} ({mode})", r.version)
             }
         })
-        .unwrap_or_else(|| "PHP not installed".into());
+        .unwrap_or_else(|| "Not installed".into());
+
+    let total_stack_mb: f64 = app
+        .metrics
+        .as_ref()
+        .map(|m| m.service_metrics.iter().map(|s| s.memory_mb).sum())
+        .unwrap_or(0.0);
     let active_tunnels = app.tunnel_status.active_tunnels.len();
 
     let mut root = div().flex().flex_col().gap(px(14.));
 
-    // 1. Untrusted Local Root CA banner
+    // 1. Untrusted Local Root CA banner (only shown when action needed)
     if !app.ssl_status.ca_trusted {
         root = root.child(
             div()
-                .px(px(16.))
-                .py(px(12.))
+                .px(px(15.))
+                .py(px(11.))
                 .rounded(px(11.))
                 .bg(p.warning_soft)
                 .border_1()
@@ -46,22 +62,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.))
+                .flex_wrap()
+                .gap(px(10.))
                 .child(
                     div()
                         .flex()
-                        .items_start()
+                        .items_center()
                         .gap(px(10.))
                         .flex_1()
-                        .min_w(px(0.))
-                        .child(div().pt(px(2.)).child(icon("shield-alert", 18., p.warning)))
+                        .min_w(px(220.))
+                        .child(icon("shield-alert", 17., p.warning))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.))
-                                .flex_1()
-                                .min_w(px(0.))
+                                .gap(px(1.5))
                                 .child(
                                     div()
                                         .text_size(px(13.))
@@ -71,22 +86,23 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(px(11.5))
                                         .text_color(p.text_secondary)
-                                        .child("Trust NeoLocalServer's shared Root CA once so https://localhost and *.test work without browser warnings."),
+                                        .child("Trust once so https://localhost and *.test load with zero browser warnings."),
                                 ),
                         ),
                 )
                 .child(
-                    btn_primary_icon("dash-trust-ca", "shield-check", "Trust Root CA & Reload", p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                    btn_primary_icon("dash-trust-ca", "shield-check", "Trust Root CA", p).on_click(
+                        cx.listener(|this, _ev, _w, cx| {
                             this.trust_root_ca_async(cx);
-                        })),
+                        }),
+                    ),
                 ),
         );
     }
 
-    // 2. Laragon Zero-Copy Link banner
+    // 2. Laragon Zero-Copy Link banner (only when unlinked Laragon exists)
     if let Some(ref laragon_path) = app.laragon_detected {
         if profile.linked_from.is_none()
             && !profile.root_dir.eq_ignore_ascii_case(laragon_path)
@@ -94,7 +110,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             let lpath = laragon_path.clone();
             root = root.child(
                 div()
-                    .px(px(16.))
+                    .px(px(15.))
                     .py(px(11.))
                     .rounded(px(11.))
                     .bg(p.accent_soft)
@@ -103,36 +119,35 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(12.))
+                    .flex_wrap()
+                    .gap(px(10.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(11.))
+                            .gap(px(10.))
                             .flex_1()
-                            .min_w(px(0.))
-                            .child(icon("link", 17., p.accent))
+                            .min_w(px(220.))
+                            .child(icon("link", 16., p.accent))
                             .child(
                                 div()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.))
-                                    .flex_1()
-                                    .min_w(px(0.))
+                                    .gap(px(1.5))
                                     .child(
                                         div()
                                             .text_size(px(13.))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(p.text)
                                             .child(SharedString::from(format!(
-                                                "Laragon workspace detected at {laragon_path}"
+                                                "Laragon detected at {laragon_path}"
                                             ))),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.))
+                                            .text_size(px(11.5))
                                             .text_color(p.text_secondary)
-                                            .child("Link directly in zero-copy mode or open the Migration Wizard to copy sites, runtimes & databases safely."),
+                                            .child("Link directly in zero-copy mode or migrate sites, runtimes & databases."),
                                     ),
                             ),
                     )
@@ -140,14 +155,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(7.))
                             .flex_shrink_0()
                             .child(
-                                btn_surface("dash-mig-wiz", "Migration Wizard", p).on_click(
-                                    cx.listener(|this, _ev, _w, cx| {
+                                btn_surface("dash-mig-wiz", "Migrate", p).on_click(cx.listener(
+                                    |this, _ev, _w, cx| {
                                         this.navigate(Page::Migration, cx);
-                                    }),
-                                ),
+                                    },
+                                )),
                             )
                             .child(
                                 btn_primary_icon("dash-link-laragon", "link", "Link Zero-Copy", p)
@@ -170,58 +185,62 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         }
     }
 
-    // 3. Hero Control Bar
-    let summary_text = if active_tunnels > 0 {
-        format!(
-            "{}  •  {} running  •  {} site(s)  •  {}  •  {} tunnel(s)",
-            profile.root_dir,
-            running_count,
-            app.sites.len(),
-            php_ver,
-            active_tunnels
+    // 3. Sleek Workspace Command Hero (wraps cleanly at any window width)
+    let hero_status_pill = if stack_ready {
+        pill("Stack Ready", p.success_soft, p.success, p.success)
+    } else if running_count > 0 {
+        pill(
+            SharedString::from(format!("{running_count} Running")),
+            p.warning_soft,
+            p.warning,
+            p.warning,
         )
     } else {
-        format!(
-            "{}  •  {} running  •  {} site(s)  •  {}",
-            profile.root_dir,
-            running_count,
-            app.sites.len(),
-            php_ver
-        )
+        pill("Stopped", p.elevated, p.muted, p.border)
     };
 
     root = root.child(
         card(p)
-            .px(px(20.))
-            .py(px(16.))
+            .px(px(18.))
+            .py(px(14.))
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(16.))
+            .flex_wrap()
+            .gap(px(12.))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(5.))
+                    .gap(px(4.))
+                    .min_w(px(200.))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.))
+                            .flex_wrap()
+                            .gap(px(8.))
                             .child(status_dot(
-                                if running_count > 0 { p.success } else { p.muted },
-                                10.,
+                                if stack_ready {
+                                    p.success
+                                } else if running_count > 0 {
+                                    p.warning
+                                } else {
+                                    p.muted
+                                },
+                                9.,
                             ))
                             .child(
                                 div()
-                                    .text_size(px(18.))
+                                    .text_size(px(17.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(p.text)
                                     .child(SharedString::from(profile.name.clone())),
                             )
+                            .child(hero_status_pill)
                             .when_some(profile.linked_from.clone(), |el, lf| {
                                 el.child(pill(
-                                    SharedString::from(format!("Linked: {}", lf.to_uppercase())),
+                                    SharedString::from(lf.to_uppercase()),
                                     p.accent_soft,
                                     p.accent,
                                     p.accent,
@@ -230,17 +249,30 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     )
                     .child(
                         div()
+                            .flex()
+                            .items_center()
+                            .flex_wrap()
+                            .gap(px(8.))
                             .font_family("JetBrains Mono")
-                            .text_size(px(12.))
+                            .text_size(px(11.5))
                             .text_color(p.muted)
-                            .child(SharedString::from(summary_text)),
+                            .child(SharedString::from(profile.root_dir.clone()))
+                            .when(active_tunnels > 0, |el| {
+                                el.child(pill(
+                                    SharedString::from(format!("{active_tunnels} Live Tunnel")),
+                                    p.success_soft,
+                                    p.success,
+                                    p.success,
+                                ))
+                            }),
                     ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(7.))
+                    .flex_shrink_0()
                     .child(
                         btn_primary_icon("hero-start-all", "play", "Start All", p).on_click(
                             cx.listener(|this, _ev, _w, cx| {
@@ -265,7 +297,141 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             ),
     );
 
-    // 4. Services & Stack Section Header
+    // 4. Compact Responsive Overview KPI Strip (4 equal cards on wide, 2x2 on narrow)
+    let kpi_cols = if cw >= 740.0 { 4 } else { 2 };
+    let kpi_cards: Vec<_> = vec![
+        (
+            "kpi-services",
+            "activity",
+            if stack_ready { p.success } else { p.accent },
+            "SERVICES",
+            format!("{running_count} / {installed_count}"),
+            if total_stack_mb > 0.1 {
+                format!("{total_stack_mb:.0} MB RAM")
+            } else {
+                "Idle".into()
+            },
+            Page::Monitor,
+            None::<SettingsTab>,
+        ),
+        (
+            "kpi-sites",
+            "globe",
+            p.accent,
+            "LOCAL SITES",
+            app.sites.len().to_string(),
+            profile.hostname_template.replace("{name}", "*"),
+            Page::Sites,
+            None,
+        ),
+        (
+            "kpi-php",
+            "layers",
+            p.accent,
+            "ACTIVE PHP",
+            php_short,
+            format!("{} build(s)", app.discovery.php.len()),
+            Page::Runtimes,
+            None,
+        ),
+        (
+            "kpi-mcp",
+            "sparkles",
+            p.success,
+            "AI MCP SERVER",
+            "Ready".into(),
+            "17 stdio tools".into(),
+            Page::Settings,
+            Some(SettingsTab::Mcp),
+        ),
+    ];
+
+    let mut kpi_grid = div().flex().flex_col().gap(px(10.));
+    for row in kpi_cards.chunks(kpi_cols) {
+        let mut r = div().w_full().flex().gap(px(10.));
+        for (id, ico, accent_col, label, value, sub, target_page, target_set_tab) in row {
+            let pg = *target_page;
+            let st = *target_set_tab;
+            let is_php = *id == "kpi-php";
+            r = r.child(
+                card(p)
+                    .id(*id)
+                    .flex_1()
+                    .min_w(px(0.))
+                    .px(px(13.))
+                    .py(px(10.))
+                    .cursor_pointer()
+                    .hover(move |s| s.border_color(p.border_strong).bg(p.elevated))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        if is_php {
+                            this.runtime_category = "php".into();
+                        }
+                        if let Some(tab) = st {
+                            this.settings_tab = tab;
+                        }
+                        this.navigate(pg, cx);
+                    }))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.))
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(10.))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.muted)
+                                    .child(*label),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_baseline()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.5))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(p.text)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(SharedString::from(value.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(10.5))
+                                            .text_color(p.muted)
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .child(SharedString::from(sub.clone())),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(30.))
+                            .h(px(30.))
+                            .rounded(px(8.))
+                            .bg(p.elevated)
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(ico, 14.5, *accent_col)),
+                    ),
+            );
+        }
+        kpi_grid = kpi_grid.child(r);
+    }
+    root = root.child(kpi_grid);
+
+    // 5. Services & Stack Section
     let primary_ids = ["apache", "mysql", "nginx", "redis", "memcached", "mailpit"];
     let (primary_svcs, optional_svcs): (Vec<_>, Vec<_>) = app
         .services
@@ -274,63 +440,55 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
     root = root.child(
         div()
+            .mt(px(2.))
             .flex()
             .items_center()
             .justify_between()
+            .flex_wrap()
+            .gap(px(8.))
             .child(
                 div()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(p.muted)
-                    .child("SERVICES & STACK"),
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(p.muted)
+                            .child("SERVICES & STACK"),
+                    )
+                    .child(pill(
+                        SharedString::from(format!("{running_count} active")),
+                        if running_count > 0 { p.success_soft } else { p.elevated },
+                        if running_count > 0 { p.success } else { p.muted },
+                        if running_count > 0 { p.success } else { p.border },
+                    )),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
+                    .gap(px(8.))
                     .child(
-                        div()
-                            .id("dash-vhosts-link")
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.accent)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.accent_soft))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                        btn_small_icon("dash-vhosts-link", "file-code", "VHosts", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::Vhost);
                                 this.load_apache_files_async(None);
                                 cx.notify();
-                            }))
-                            .child(icon("file-code", 13., p.accent))
-                            .child("Apache sites-enabled"),
+                            }),
+                        ),
                     )
                     .child(
-                        div()
-                            .id("dash-add-rt-link")
-                            .px(px(8.))
-                            .py(px(4.))
-                            .rounded(px(6.))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.text)
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(p.hover))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                        btn_small_icon("dash-add-rt-link", "plus", "Add Runtime", p).on_click(
+                            cx.listener(|this, _ev, _w, cx| {
                                 this.active_modal = Some(ActiveModal::AddRuntime);
+                                if this.catalog_live_sources.is_none() {
+                                    this.fetch_live_catalog_async(cx);
+                                }
                                 cx.notify();
-                            }))
-                            .child(icon("plus", 13., p.text_secondary))
-                            .child("Add Runtime"),
+                            }),
+                        ),
                     ),
             ),
     );
@@ -341,240 +499,301 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         primary_svcs
     };
 
-    // Services Grid: strictly top-aligned icons (items_start) so EVERY card icon aligns cleanly!
-    let mut grid = div().flex().flex_wrap().gap(px(12.));
-    for svc in visible_svcs {
-        let svc_id = svc.id.clone();
-        let metric = app
-            .metrics
-            .as_ref()
-            .and_then(|m| m.service_metrics.iter().find(|sm| sm.id == svc.id));
-        let ram_cpu = if !svc.installed && !svc.running {
-            "Not installed".into()
-        } else if !svc.running {
-            "Stopped".into()
-        } else if let Some(sm) = metric {
-            format!("{:.1} MB • {:.1}%", sm.memory_mb, sm.cpu_percent)
-        } else {
-            "Active".into()
-        };
+    // Balanced equal-column responsive grid (3 cols wide -> 2 cols medium -> 1 col narrow)
+    let svc_cols = if cw >= 900.0 {
+        3
+    } else if cw >= 580.0 {
+        2
+    } else {
+        1
+    };
 
-        let port_label = if let Some(sp) = svc.ssl_port {
-            format!(":{}/{sp}", svc.port)
-        } else if let Some(ui) = svc.ui_port {
-            format!(":{}/{ui}", svc.port)
-        } else {
-            format!(":{}", svc.port)
-        };
+    let mut grid = div().flex().flex_col().gap(px(12.));
+    for chunk in visible_svcs.chunks(svc_cols) {
+        let mut row = div().w_full().flex().gap(px(12.));
+        for svc in chunk {
+            let svc_id = svc.id.clone();
+            let metric = app
+                .metrics
+                .as_ref()
+                .and_then(|m| m.service_metrics.iter().find(|sm| sm.id == svc.id));
+            let ram_cpu = if !svc.installed && !svc.running {
+                "Not installed".into()
+            } else if !svc.running {
+                "Stopped".into()
+            } else if let Some(sm) = metric {
+                format!("{:.1} MB • {:.1}%", sm.memory_mb, sm.cpu_percent)
+            } else {
+                "Running".into()
+            };
 
-        let versions_count = match svc.id.as_str() {
-            "apache" => app.discovery.apache.len(),
-            "nginx" => app.discovery.nginx.len(),
-            "mysql" => app.discovery.mysql.len(),
-            "redis" => app.discovery.redis.len(),
-            "memcached" => app.discovery.memcached.len(),
-            "mailpit" => app.discovery.mailpit.len(),
-            "postgresql" => app.discovery.postgresql.len(),
-            "mongodb" => app.discovery.mongodb.len(),
-            _ => 0,
-        };
+            let port_label = if let Some(sp) = svc.ssl_port {
+                format!(":{}/{sp}", svc.port)
+            } else if let Some(ui) = svc.ui_port {
+                format!(":{}/{ui}", svc.port)
+            } else {
+                format!(":{}", svc.port)
+            };
 
-        let mut footer_actions = div().flex().items_center().gap(px(5.));
-        if svc.id == "apache" {
-            footer_actions = footer_actions.child(
-                btn_small_icon("svc-vhost-ap", "file-code", "VHosts", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
-                        this.active_modal = Some(ActiveModal::Vhost);
-                        this.load_apache_files_async(None);
-                        cx.notify();
-                    },
-                )),
-            );
-        }
-        if svc.id == "mailpit" {
-            let ui_port = svc.ui_port.unwrap_or(8025);
-            footer_actions = footer_actions.child(
-                btn_small_icon("svc-mailpit-ui", "external-link", "Inbox", p).on_click(
-                    cx.listener(move |_this, _ev, _w, _cx| {
-                        open_url(&format!("http://localhost:{ui_port}"));
-                    }),
-                ),
-            );
-        }
-        if svc.running {
-            let sid_rel = svc_id.clone();
-            footer_actions = footer_actions.child(
-                icon_btn(SharedString::from(format!("svc-rel-{svc_id}")), "refresh-cw", p)
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.reload_service_async(sid_rel.clone(), cx);
-                    })),
-            );
-        }
-        let sid_cfg = svc_id.clone();
-        footer_actions = footer_actions.child(
-            icon_btn(
-                SharedString::from(format!("svc-cfg-{svc_id}")),
-                "sliders-horizontal",
-                p,
-            )
-            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                this.runtime_category = sid_cfg.clone();
-                this.navigate(Page::Runtimes, cx);
-            })),
-        );
+            let short_mode = svc.php_mode.as_deref().map(|m| {
+                m.replace("mod_fcgid", "fcgid")
+                    .replace("FastCGI (:9000)", "FastCGI")
+            });
+            let meta_line = match (short_mode, svc.external) {
+                (Some(mode), true) => format!("{port_label} • {mode} • Ext"),
+                (Some(mode), false) => format!("{port_label} • {mode}"),
+                (None, true) => format!("{port_label} • External"),
+                (None, false) => port_label,
+            };
 
-        let sid_toggle = svc_id.clone();
-        let sid_ver = svc_id.clone();
+            let versions_count = match svc.id.as_str() {
+                "apache" => app.discovery.apache.len(),
+                "nginx" => app.discovery.nginx.len(),
+                "mysql" => app.discovery.mysql.len(),
+                "redis" => app.discovery.redis.len(),
+                "memcached" => app.discovery.memcached.len(),
+                "mailpit" => app.discovery.mailpit.len(),
+                "postgresql" => app.discovery.postgresql.len(),
+                "mongodb" => app.discovery.mongodb.len(),
+                _ => 0,
+            };
 
-        // Top section (Brand icon strictly pinned to top-left with items_start!)
-        let header_row = div()
-            .flex()
-            .items_start()
-            .justify_between()
-            .gap(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(11.))
-                    .flex_1()
-                    .min_w(px(0.))
-                    .child(brand_icon(&svc.id, svc.engine.as_deref(), 40., p))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(4.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(status_dot(
-                                        if svc.running { p.success } else { p.muted },
-                                        7.5,
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_size(px(13.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(p.text)
-                                            .overflow_hidden()
-                                            .whitespace_nowrap()
-                                            .child(SharedString::from(svc.name.clone())),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .gap(px(5.))
-                                    .child(
-                                        div()
-                                            .font_family("JetBrains Mono")
-                                            .text_size(px(11.))
-                                            .text_color(p.muted)
-                                            .child(SharedString::from(port_label)),
-                                    )
-                                    .when_some(svc.php_mode.clone(), |el, mode| {
-                                        el.child(pill(
-                                            SharedString::from(mode),
-                                            p.accent_soft,
-                                            p.accent,
-                                            p.accent,
-                                        ))
-                                    })
-                                    .when(svc.external, |el| {
-                                        el.child(pill(
-                                            "External",
-                                            p.warning_soft,
-                                            p.warning,
-                                            p.warning,
-                                        ))
-                                    }),
-                            ),
+            let mut footer_actions = div().flex().items_center().gap(px(5.)).flex_shrink_0();
+            if svc.id == "apache" {
+                footer_actions = footer_actions.child(
+                    btn_small_icon("svc-vhost-ap", "file-code", "VHosts", p).on_click(
+                        cx.listener(|this, _ev, _w, cx| {
+                            this.active_modal = Some(ActiveModal::Vhost);
+                            this.load_apache_files_async(None);
+                            cx.notify();
+                        }),
                     ),
-            )
-            .child(
-                toggle_switch(
-                    SharedString::from(format!("svc-tog-{svc_id}")),
-                    svc.running,
+                );
+            }
+            if svc.id == "mailpit" && svc.installed {
+                let ui_port = svc.ui_port.unwrap_or(8025);
+                footer_actions = footer_actions.child(
+                    btn_small_icon("svc-mailpit-ui", "external-link", "Inbox", p).on_click(
+                        cx.listener(move |_this, _ev, _w, _cx| {
+                            open_url(&format!("http://localhost:{ui_port}"));
+                        }),
+                    ),
+                );
+            }
+            if svc.running {
+                let sid_rel = svc_id.clone();
+                footer_actions = footer_actions.child(
+                    icon_btn(SharedString::from(format!("svc-rel-{svc_id}")), "refresh-cw", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.reload_service_async(sid_rel.clone(), cx);
+                        })),
+                );
+            }
+            let sid_cfg = svc_id.clone();
+            footer_actions = footer_actions.child(
+                icon_btn(
+                    SharedString::from(format!("svc-cfg-{svc_id}")),
+                    "sliders-horizontal",
                     p,
                 )
                 .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.toggle_service_async(sid_toggle.clone(), cx);
+                    this.runtime_category = sid_cfg.clone();
+                    this.navigate(Page::Runtimes, cx);
                 })),
             );
 
-        let mut bottom_group = div().flex().flex_col().gap(px(9.));
-        if let Some(ref ver) = svc.active_version {
+            let sid_toggle = svc_id.clone();
+            let sid_ver = svc_id.clone();
+            let sid_inst = svc_id.clone();
+
+            let header_row = div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_start()
+                        .gap(px(10.))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(brand_icon(&svc.id, svc.engine.as_deref(), 36., p))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .gap(px(3.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.))
+                                        .child(status_dot(
+                                            if svc.running { p.success } else { p.muted },
+                                            7.,
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .overflow_hidden()
+                                                .whitespace_nowrap()
+                                                .child(SharedString::from(svc.name.clone())),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(11.))
+                                        .text_color(if svc.external { p.warning } else { p.muted })
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(SharedString::from(meta_line)),
+                                ),
+                        ),
+                )
+                .child(
+                    toggle_switch(
+                        SharedString::from(format!("svc-tog-{svc_id}")),
+                        svc.running,
+                        p,
+                    )
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.toggle_service_async(sid_toggle.clone(), cx);
+                    })),
+                );
+
+            let mut bottom_group = div().flex().flex_col().gap(px(9.));
+            if let Some(ref ver) = svc.active_version {
+                // Uses on_mouse_down to capture exact cursor position so dropdown anchors directly below this box!
+                bottom_group = bottom_group.child(
+                    div()
+                        .id(SharedString::from(format!("svc-ver-{svc_id}")))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(7.))
+                        .bg(p.input_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .hover(move |s| s.border_color(p.border_strong).bg(p.elevated))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                cx.stop_propagation();
+                                if versions_count > 1 {
+                                    let already_open = matches!(
+                                        &this.open_dropdown,
+                                        Some(TopDropdown::ServiceVersion { service_id, .. })
+                                            if service_id == &sid_ver
+                                    );
+                                    if already_open {
+                                        this.open_dropdown = None;
+                                    } else {
+                                        this.open_dropdown = Some(TopDropdown::ServiceVersion {
+                                            service_id: sid_ver.clone(),
+                                            x: ev.position.x.into(),
+                                            y: ev.position.y.into(),
+                                        });
+                                    }
+                                } else {
+                                    this.runtime_category = sid_ver.clone();
+                                    this.navigate(Page::Runtimes, cx);
+                                }
+                                cx.notify();
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .text_color(p.text_secondary)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(ver.clone())),
+                        )
+                        .child(icon(
+                            if versions_count > 1 { "chevron-down" } else { "sliders-horizontal" },
+                            12.5,
+                            p.muted,
+                        )),
+                );
+            } else {
+                bottom_group = bottom_group.child(
+                    div()
+                        .id(SharedString::from(format!("svc-inst-{svc_id}")))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(px(7.))
+                        .bg(p.elevated)
+                        .border_1()
+                        .border_color(p.border)
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .hover(move |s| s.border_color(p.accent).bg(p.accent_soft))
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.runtime_category = sid_inst.clone();
+                            this.navigate(Page::Runtimes, cx);
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(p.muted)
+                                .child("Not installed — Manage in Runtimes"),
+                        )
+                        .child(icon("plus", 12.5, p.accent)),
+                );
+            }
+
             bottom_group = bottom_group.child(
                 div()
-                    .id(SharedString::from(format!("svc-ver-{svc_id}")))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .rounded(px(7.))
-                    .bg(p.input_bg)
-                    .border_1()
-                    .border_color(p.border)
-                    .cursor_pointer()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .hover(move |s| s.border_color(p.border_strong).bg(p.elevated))
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        if versions_count > 1 {
-                            this.open_dropdown = Some(TopDropdown::ServiceVersion(sid_ver.clone()));
-                        } else {
-                            this.runtime_category = sid_ver.clone();
-                            this.navigate(Page::Runtimes, cx);
-                        }
-                        cx.notify();
-                    }))
+                    .gap(px(8.))
                     .child(
                         div()
                             .font_family("JetBrains Mono")
-                            .text_size(px(11.5))
-                            .text_color(p.text_secondary)
+                            .text_size(px(11.))
+                            .text_color(if svc.running { p.text_secondary } else { p.muted })
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(SharedString::from(ver.clone())),
+                            .child(SharedString::from(ram_cpu)),
                     )
-                    .child(icon("chevron-down", 13., p.muted)),
+                    .child(footer_actions),
             );
-        }
-        bottom_group = bottom_group.child(
-            div()
+
+            let svc_card = card(p)
+                .flex_1()
+                .min_w(px(0.))
+                .p(px(14.))
+                .border_color(if svc.running { p.success } else { p.border })
                 .flex()
-                .items_center()
+                .flex_col()
                 .justify_between()
-                .child(
-                    div()
-                        .font_family("JetBrains Mono")
-                        .text_size(px(11.))
-                        .text_color(p.muted)
-                        .child(SharedString::from(ram_cpu)),
-                )
-                .child(footer_actions),
-        );
+                .gap(px(11.))
+                .child(header_row)
+                .child(bottom_group);
 
-        let svc_card = card(p)
-            .w(px(302.))
-            .flex_grow()
-            .min_w(px(270.))
-            .p(px(14.))
-            .border_color(if svc.running { p.success } else { p.border })
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap(px(12.))
-            .child(header_row)
-            .child(bottom_group);
-
-        grid = grid.child(svc_card);
+            row = row.child(svc_card);
+        }
+        // Pad incomplete final row with invisible equal spacers so cards never stretch unevenly
+        for _ in chunk.len()..svc_cols {
+            row = row.child(div().flex_1().min_w(px(0.)));
+        }
+        grid = grid.child(row);
     }
     root = root.child(grid);
 
@@ -607,7 +826,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         );
     }
 
-    // 5. Quick Tools Bar (all Lucide & official brand icons!)
+    // 6. Clean Quick Tools Dock
     let mailpit_ui = profile
         .services
         .get("mailpit")
@@ -617,7 +836,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     root = root
         .child(
             div()
-                .mt(px(4.))
+                .mt(px(2.))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::BOLD)
                 .text_color(p.muted)
@@ -627,7 +846,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(9.))
+                .gap(px(8.))
                 .child(
                     btn_surface_icon("qt-localhost", "globe", "Localhost", p).on_click(cx.listener(
                         |this, _ev, _w, _cx| {
@@ -654,7 +873,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .on_click(cx.listener(|this, _ev, _w, cx| {
                             this.open_or_prompt_phpmyadmin(None, cx);
                         }))
-                        .child(brand_icon("phpmyadmin", None, 20., p))
+                        .child(brand_icon("phpmyadmin", None, 18., p))
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -728,14 +947,14 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 this.navigate(Page::Runtimes, cx);
                                 this.push_toast(
                                     ToastKind::Error,
-                                    "Mailpit is not installed in this profile. Install it from Runtimes → Mailpit.",
+                                    "Mailpit is not installed. Install it from Runtimes → Mailpit.",
                                     cx,
                                 );
                             } else {
                                 open_url(&format!("http://localhost:{mailpit_ui}"));
                             }
                         }))
-                        .child(brand_icon("mailpit", None, 20., p))
+                        .child(brand_icon("mailpit", None, 18., p))
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -746,7 +965,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .when(!mailpit_installed, |el| {
                             el.child(pill("Not installed", p.warning_soft, p.warning, p.warning))
                         })
-                }),
+                })
+                .child(
+                    btn_surface_icon("qt-mcp", "sparkles", "AI MCP", p).on_click(cx.listener(
+                        |this, _ev, _w, cx| {
+                            this.settings_tab = SettingsTab::Mcp;
+                            this.navigate(Page::Settings, cx);
+                        },
+                    )),
+                ),
         );
 
     root

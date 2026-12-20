@@ -4,13 +4,13 @@
   <p><strong>Precision local development server manager for Windows — 100% Pure Rust &amp; GPUI (Zero WebView2, Zero Node.js).</strong></p>
   <p>
     <a href="https://mr-shady.github.io/NeoLocalServer/"><strong>Live Bilingual Website (EN / فارسی)</strong></a> •
-    <a href="https://github.com/mr-shady/NeoLocalServer/releases">Releases (v2.0.4)</a> •
+    <a href="https://github.com/mr-shady/NeoLocalServer/releases">Releases (v2.0.5)</a> •
     <a href="#feature-matrix">Features</a> •
     <a href="#quick-install">Quick Install</a> •
     <a href="#build-from-source">Build From Source</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/release-v2.0.4-2563eb?style=flat-square" alt="Release v2.0.4" />
+    <img src="https://img.shields.io/badge/release-v2.0.5-2563eb?style=flat-square" alt="Release v2.0.5" />
     <img src="https://img.shields.io/badge/engine-100%25_Pure_Rust_%2B_GPUI-0f172a?style=flat-square" alt="Pure Rust + GPUI" />
     <img src="https://img.shields.io/badge/platform-Windows_x64-1e293b?style=flat-square" alt="Windows x64" />
     <img src="https://img.shields.io/badge/setup-4.29_MB_NSIS-3b82f6?style=flat-square" alt="4.29 MB NSIS Setup" />
@@ -32,7 +32,7 @@ Everything lives cleanly inside **`C:\NeoLocalServer`** (`bin/`, `www/`, `data/`
 
 ## Feature Matrix
 
-| Area | What NeoLocalServer v2.0.4 Ships |
+| Area | What NeoLocalServer v2.0.5 Ships |
 | --- | --- |
 | **100% Pure Rust + GPUI Engine** | Hardware-accelerated DirectX UI (`gpui 0.2.2`), **0 WebView2 child processes**, bundled **Inter Variable** + **JetBrains Mono Variable** fonts, 53 cohesive **Lucide** vector icons + 15 native 2× Retina official brand SVGs (`resvg`), sticky modal footers, and **4.26 MB** compressed Windows Setup. |
 | **Default Stack & Full Services** | Auto-starts ready-to-use **Apache 2.4** (`mod_php` TS & `mod_fcgid` NTS) + **MariaDB** (default) + multi-version **PHP**, plus **Nginx**, **MySQL**, **PostgreSQL**, **MongoDB**, **Redis**, **Memcached**, **Mailpit**, **Node.js**, and **Python**. |
@@ -44,13 +44,14 @@ Everything lives cleanly inside **`C:\NeoLocalServer`** (`bin/`, `www/`, `data/`
 | **One-Click Migration Wizard** | Migrate from **Laragon**, **WAMP**, or **XAMPP** using **Zero-Copy In-Place Link** (100% non-destructive) or **Safe Full Copy** with automatic `my.ini` `datadir` rewriting for sites, PHP builds, and databases. |
 | **GPU Monitoring, Debug & Bug Tracker** | Live 1.5s GPU-rendered CPU/RAM sparklines (`gpui::canvas`), per-service PID/CPU/RAM/uptime table, TCP **Port Conflict Inspector** with Safe Kill, structured error logs with stack traces, `php -l` compatibility scanner, and per-site **Bug Tracker**. |
 | **Seamless In-Place Updates & System Tray** | Custom NSIS installer targeting `C:\NeoLocalServer` that upgrades in place without uninstalling or touching `www/`, `bin/`, or `data/`. Includes a color-coded **Dynamic System Tray** beacon, full pro right-click menu, and **GitHub Auto-Updater**. |
+| **Built-in MCP Server for AI Agents** | Native stdio MCP server (`neo-local-server.exe --mcp`, JSON-RPC 2.0 `2024-11-05`) exposing **17 tools** for Antigravity, Claude Desktop, Cursor, and VS Code — control services, switch PHP, query MariaDB, read error logs, manage `.test` sites, and log bugs directly from AI agents (**Settings → AI & MCP**). |
 | **6 Studio Themes** | **Obsidian Cobalt**, **Graphite Amber**, **Nord Frost**, **Tokyo Indigo**, **Studio Light**, and **Alabaster Slate**. |
 
 ---
 
 ## Quick Install
 
-1. Download `NeoLocalServer_2.0.4_x64-setup.exe` (`4.29 MB`) from [**GitHub Releases**](https://github.com/mr-shady/NeoLocalServer/releases).
+1. Download `NeoLocalServer_2.0.5_x64-setup.exe` from [**GitHub Releases**](https://github.com/mr-shady/NeoLocalServer/releases).
 2. Run the NSIS installer — default workspace installs cleanly to **`C:\NeoLocalServer`**:
    ```text
    C:\NeoLocalServer\
@@ -81,7 +82,7 @@ cargo build --release
 makensis installer\setup.nsi
 ```
 
-The standalone installer is written to `installer\NeoLocalServer_2.0.4_x64-setup.exe`.
+The standalone installer is written to `installer\NeoLocalServer_2.0.5_x64-setup.exe`.
 
 ---
 

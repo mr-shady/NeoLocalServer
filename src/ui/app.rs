@@ -6,6 +6,7 @@ use crate::core::debug::{
 };
 use crate::core::discovery::{self, DiscoveryResult, SystemRecommendations};
 use crate::core::hosts::{self, HostsInfo};
+use crate::core::mcp;
 use crate::core::migration::{
     self, MigrationInventory, MigrationProgress, MigrationRequest, MigrationSource,
     MigrationSummary,
@@ -23,7 +24,7 @@ use crate::ui::modals;
 use crate::ui::pages;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
-use crate::ui::widgets::{brand_icon, btn_accent_soft, btn_small_icon, icon, status_dot};
+use crate::ui::widgets::{brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, status_dot};
 use gpui::{
     div, prelude::*, px, rgba, ClipboardItem, Context, Entity, FontWeight, MouseButton,
     SharedString, Window,
@@ -63,15 +64,16 @@ pub enum SettingsTab {
     SslHosts,
     Apache,
     Profiles,
+    Mcp,
     About,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum TopDropdown {
-    Profile,
-    Php,
-    ServiceVersion(String),
-    SitePhp(String),
+    Profile { x: f32, y: f32 },
+    Php { x: f32, y: f32 },
+    ServiceVersion { service_id: String, x: f32, y: f32 },
+    SitePhp { site_name: String, x: f32, y: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -86,6 +88,7 @@ pub enum ActiveModal {
     Updates,
     ConfirmDeleteSite(String),
     ConfirmDeleteDb(String),
+    ConfirmDeleteRuntime { category: String, folder_name: String, path: String },
     NewProfile,
     NewBug,
 }
@@ -125,6 +128,7 @@ pub enum BgMsg {
     ApacheFilesLoaded(Vec<ApacheConfigFile>, Option<(String, String)>),
     MigrationInventoryLoaded(Result<MigrationInventory, String>),
     LiveCatalogLoaded(Result<(Vec<CatalogItem>, usize), String>),
+    McpTestResult(Result<String, String>),
     ClearBusy,
 }
 
@@ -175,6 +179,11 @@ pub struct NeoApp {
     pub update_info: Option<UpdateCheckResult>,
     pub changelog: Vec<ReleaseEntry>,
     pub laragon_detected: Option<String>,
+    pub mcp_test_status: Option<(bool, String)>,
+
+    // Live viewport dimensions updated every render for true resize responsiveness
+    pub viewport_w: f32,
+    pub viewport_h: f32,
 
     // Navigation & UI toggles
     pub active_page: Page,
@@ -476,6 +485,9 @@ impl NeoApp {
             update_info: None,
             changelog,
             laragon_detected,
+            mcp_test_status: None,
+            viewport_w: 1260.0,
+            viewport_h: 800.0,
             active_page: Page::Dashboard,
             sites_view_grid: true,
             runtime_category: "apache".into(),
@@ -598,6 +610,29 @@ impl NeoApp {
     pub fn copy_text(&mut self, text: String, label: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         self.push_toast(ToastKind::Info, format!("Copied {label}"), cx);
+    }
+
+    pub fn sidebar_width(&self) -> f32 {
+        if self.viewport_w < 1040.0 {
+            188.0
+        } else {
+            220.0
+        }
+    }
+
+    pub fn content_width(&self) -> f32 {
+        let pad = if self.viewport_w < 1020.0 { 28.0 } else { 44.0 };
+        (self.viewport_w - self.sidebar_width() - pad).max(320.0)
+    }
+
+    pub fn test_mcp_async(&mut self, cx: &mut Context<Self>) {
+        self.mcp_test_status = Some((true, "Running live stdio MCP handshake...".into()));
+        cx.notify();
+        let q = Arc::clone(&self.bg_queue);
+        std::thread::spawn(move || {
+            let res = mcp::run_mcp_self_test();
+            q.lock().unwrap().push(BgMsg::McpTestResult(res));
+        });
     }
 
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -949,6 +984,19 @@ impl NeoApp {
                             );
                         }
                         Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    cx.notify();
+                }
+                BgMsg::McpTestResult(res) => {
+                    match res {
+                        Ok(msg) => {
+                            self.mcp_test_status = Some((true, msg.clone()));
+                            self.push_toast(ToastKind::Success, msg, cx);
+                        }
+                        Err(e) => {
+                            self.mcp_test_status = Some((false, e.clone()));
+                            self.push_toast(ToastKind::Error, e, cx);
+                        }
                     }
                     cx.notify();
                 }
@@ -1716,8 +1764,9 @@ impl NeoApp {
             (Page::Settings, "settings", "Settings", None),
         ];
 
+        let sb_w = self.sidebar_width();
         div()
-            .w(px(224.))
+            .w(px(sb_w))
             .h_full()
             .flex_shrink_0()
             .bg(p.sidebar)
@@ -1923,7 +1972,11 @@ impl NeoApp {
             .map(|u| u.latest_version.clone())
             .unwrap_or_default();
 
-        let mut right = div().flex().items_center().gap(px(7.));
+        let compact_top = self.viewport_w < 1140.0;
+        let pma_installed = self.is_phpmyadmin_installed();
+        let pma_ready = self.is_phpmyadmin_ready();
+
+        let mut right = div().flex().items_center().gap(px(6.)).flex_shrink_0();
 
         // Show Updates button ONLY when a newer GitHub release is available
         if has_update {
@@ -1941,7 +1994,7 @@ impl NeoApp {
             );
         }
 
-        // 1-click Localhost shortcut + clean full-word toolbar buttons with Lucide icons
+        // 1-click Localhost + phpMyAdmin shortcuts right beside each other, plus responsive quick actions
         right = right
             .child(
                 btn_accent_soft("top-localhost", "external-link", "localhost", p).on_click(
@@ -1950,66 +2003,127 @@ impl NeoApp {
                     }),
                 ),
             )
-            .child({
-                let ip_copy = lan_ip.clone();
-                btn_small_icon("top-lan-ip", "copy", SharedString::from(lan_ip), p)
-                    .font_family("JetBrains Mono")
-                    .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.copy_text(ip_copy.clone(), "LAN IP", cx);
-                    }))
-            })
             .child(
-                btn_small_icon("top-hosts", "file-text", "Hosts", p).on_click(cx.listener(
+                div()
+                    .id("top-phpmyadmin")
+                    .px(px(9.5))
+                    .py(px(5.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .bg(if pma_ready { p.elevated } else { p.warning_soft })
+                    .border_1()
+                    .border_color(if pma_ready { p.border } else { p.warning })
+                    .text_color(if pma_ready { p.text } else { p.warning })
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .hover(move |s| {
+                        if pma_ready {
+                            s.bg(p.hover).border_color(p.border_strong)
+                        } else {
+                            s.bg(p.warning_soft)
+                        }
+                    })
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.open_or_prompt_phpmyadmin(None, cx);
+                    }))
+                    .child(brand_icon("phpmyadmin", None, 16., p))
+                    .child(if pma_installed { "phpMyAdmin" } else { "Install pMA" }),
+            );
+
+        if !compact_top {
+            let ip_copy = lan_ip.clone();
+            right = right
+                .child(
+                    btn_small_icon("top-lan-ip", "copy", SharedString::from(lan_ip), p)
+                        .font_family("JetBrains Mono")
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.copy_text(ip_copy.clone(), "LAN IP", cx);
+                        })),
+                )
+                .child(
+                    btn_small_icon("top-hosts", "file-text", "Hosts", p).on_click(cx.listener(
+                        |this, _ev, _w, cx| {
+                            this.active_modal = Some(ActiveModal::Hosts);
+                            this.load_hosts_async();
+                            cx.notify();
+                        },
+                    )),
+                )
+                .child(
+                    btn_small_icon("top-term", "terminal", "Terminal", p).on_click(cx.listener(
+                        |this, _ev, _w, cx| {
+                            let prof = this.core.active_profile();
+                            if let Err(e) = services::open_terminal_with_env(&prof, None) {
+                                this.push_toast(ToastKind::Error, e, cx);
+                            }
+                        },
+                    )),
+                )
+                .child(
+                    btn_small_icon("top-www", "folder-open", "WWW", p).on_click(cx.listener(
+                        |this, _ev, _w, cx| {
+                            let prof = this.core.active_profile();
+                            if let Err(e) = open_in_explorer(&prof.document_root) {
+                                this.push_toast(ToastKind::Error, e, cx);
+                            }
+                        },
+                    )),
+                );
+        } else {
+            // Compact icon-only secondary triggers on narrow windows so nothing ever clips
+            right = right
+                .child(icon_btn("top-hosts", "file-text", p).on_click(cx.listener(
                     |this, _ev, _w, cx| {
                         this.active_modal = Some(ActiveModal::Hosts);
                         this.load_hosts_async();
                         cx.notify();
                     },
-                )),
-            )
-            .child(
-                btn_small_icon("top-term", "terminal", "Terminal", p).on_click(cx.listener(
+                )))
+                .child(icon_btn("top-term", "terminal", p).on_click(cx.listener(
                     |this, _ev, _w, cx| {
                         let prof = this.core.active_profile();
                         if let Err(e) = services::open_terminal_with_env(&prof, None) {
                             this.push_toast(ToastKind::Error, e, cx);
                         }
                     },
-                )),
-            )
-            .child(
-                btn_small_icon("top-www", "folder-open", "WWW", p).on_click(cx.listener(
+                )))
+                .child(icon_btn("top-www", "folder-open", p).on_click(cx.listener(
                     |this, _ev, _w, cx| {
                         let prof = this.core.active_profile();
                         if let Err(e) = open_in_explorer(&prof.document_root) {
                             this.push_toast(ToastKind::Error, e, cx);
                         }
                     },
-                )),
-            );
+                )));
+        }
 
         div()
             .h(px(54.))
             .w_full()
             .flex_shrink_0()
-            .px(px(20.))
+            .px(px(if compact_top { 14. } else { 20. }))
             .bg(p.sidebar)
             .border_b_1()
             .border_color(p.border)
             .flex()
             .items_center()
             .justify_between()
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
+                    .gap(px(7.))
+                    .min_w(px(0.))
                     .child(
-                        // Profile dropdown trigger
+                        // Profile dropdown trigger (captures click position for exact anchoring)
                         div()
                             .id("dd-profile-btn")
-                            .px(px(11.))
-                            .py(px(6.))
+                            .px(px(10.))
+                            .py(px(5.5))
                             .rounded(px(8.))
                             .bg(p.elevated)
                             .border_1()
@@ -2020,24 +2134,39 @@ impl NeoApp {
                             .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(6.))
                             .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.open_dropdown = if this.open_dropdown == Some(TopDropdown::Profile) {
-                                    None
-                                } else {
-                                    Some(TopDropdown::Profile)
-                                };
-                                cx.notify();
-                            }))
-                            .child(SharedString::from(profile.name.clone()))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                    cx.stop_propagation();
+                                    let x: f32 = ev.position.x.into();
+                                    let y: f32 = ev.position.y.into();
+                                    this.open_dropdown = if matches!(
+                                        this.open_dropdown,
+                                        Some(TopDropdown::Profile { .. })
+                                    ) {
+                                        None
+                                    } else {
+                                        Some(TopDropdown::Profile { x, y })
+                                    };
+                                    cx.notify();
+                                }),
+                            )
+                            .child(
+                                div()
+                                    .max_w(px(if compact_top { 120. } else { 180. }))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(profile.name.clone())),
+                            )
                             .child(icon("chevron-down", 13., p.muted)),
                     )
                     .child(
                         // PHP quick switcher trigger
                         div()
                             .id("dd-php-btn")
-                            .px(px(10.))
+                            .px(px(9.5))
                             .py(px(5.5))
                             .rounded(px(8.))
                             .bg(p.elevated)
@@ -2049,17 +2178,26 @@ impl NeoApp {
                             .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap(px(7.))
+                            .gap(px(6.))
                             .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-                            .on_click(cx.listener(|this, _ev, _w, cx| {
-                                this.open_dropdown = if this.open_dropdown == Some(TopDropdown::Php) {
-                                    None
-                                } else {
-                                    Some(TopDropdown::Php)
-                                };
-                                cx.notify();
-                            }))
-                            .child(brand_icon("php", None, 20., p))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {
+                                    cx.stop_propagation();
+                                    let x: f32 = ev.position.x.into();
+                                    let y: f32 = ev.position.y.into();
+                                    this.open_dropdown = if matches!(
+                                        this.open_dropdown,
+                                        Some(TopDropdown::Php { .. })
+                                    ) {
+                                        None
+                                    } else {
+                                        Some(TopDropdown::Php { x, y })
+                                    };
+                                    cx.notify();
+                                }),
+                            )
+                            .child(brand_icon("php", None, 19., p))
                             .child(SharedString::from(php_label))
                             .child(icon("chevron-down", 13., p.muted)),
                     )
@@ -2083,140 +2221,170 @@ impl NeoApp {
     fn render_dropdown_overlay(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let dd = self.open_dropdown.clone()?;
         let p = self.palette();
+        let sb_w = self.sidebar_width();
 
-        let (left_px, top_px, items): (f32, f32, Vec<(String, bool, Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>)>) =
-            match dd {
-                TopDropdown::Profile => {
-                    let cur = self.config.active_profile_id.clone();
-                    let list = self
-                        .config
-                        .profiles
-                        .iter()
-                        .map(|pr| {
-                            let id = pr.id.clone();
-                            let active = id == cur;
-                            let label = format!("{}  ({})", pr.name, pr.root_dir);
-                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
-                                Box::new(move |app, cx| {
-                                    if let Err(e) = app.core.switch_profile(&id) {
-                                        app.push_toast(ToastKind::Error, e, cx);
-                                    } else {
+        let (raw_x, raw_y, anchor_below_topbar, items): (
+            f32,
+            f32,
+            bool,
+            Vec<(String, bool, Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>)>,
+        ) = match dd {
+            TopDropdown::Profile { x, y } => {
+                let cur = self.config.active_profile_id.clone();
+                let list = self
+                    .config
+                    .profiles
+                    .iter()
+                    .map(|pr| {
+                        let id = pr.id.clone();
+                        let active = id == cur;
+                        let label = format!("{}  ({})", pr.name, pr.root_dir);
+                        let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                            Box::new(move |app, cx| {
+                                if let Err(e) = app.core.switch_profile(&id) {
+                                    app.push_toast(ToastKind::Error, e, cx);
+                                } else {
+                                    app.refresh_all(cx);
+                                }
+                            });
+                        (label, active, cb)
+                    })
+                    .collect();
+                (x, y, true, list)
+            }
+            TopDropdown::Php { x, y } => {
+                let list = self
+                    .discovery
+                    .php
+                    .iter()
+                    .map(|r| {
+                        let fname = r.folder_name.clone();
+                        let ts = match r.thread_safe {
+                            Some(true) => " [TS]",
+                            Some(false) => " [NTS]",
+                            None => "",
+                        };
+                        let label = format!("PHP {}{ts} — {}", r.version, r.folder_name);
+                        let active = r.is_active;
+                        let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                            Box::new(move |app, cx| {
+                                match app.core.set_active_version("php", &fname) {
+                                    Ok(_) => {
                                         app.refresh_all(cx);
+                                        app.push_toast(
+                                            ToastKind::Success,
+                                            format!(
+                                                "Switched PHP to {fname}. Reload web server to apply."
+                                            ),
+                                            cx,
+                                        );
                                     }
-                                });
-                            (label, active, cb)
-                        })
-                        .collect();
-                    (244.0, 52.0, list)
-                }
-                TopDropdown::Php => {
-                    let list = self
-                        .discovery
-                        .php
-                        .iter()
-                        .map(|r| {
-                            let fname = r.folder_name.clone();
-                            let ts = match r.thread_safe {
-                                Some(true) => " [TS]",
-                                Some(false) => " [NTS]",
-                                None => "",
-                            };
-                            let label = format!("PHP {}{ts} — {}", r.version, r.folder_name);
-                            let active = r.is_active;
-                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
-                                Box::new(move |app, cx| {
-                                    match app.core.set_active_version("php", &fname) {
-                                        Ok(_) => {
-                                            app.refresh_all(cx);
-                                            app.push_toast(
-                                                ToastKind::Success,
-                                                format!("Switched PHP to {fname}. Reload web server to apply."),
-                                                cx,
-                                            );
-                                        }
-                                        Err(e) => app.push_toast(ToastKind::Error, e, cx),
+                                    Err(e) => app.push_toast(ToastKind::Error, e, cx),
+                                }
+                            });
+                        (label, active, cb)
+                    })
+                    .collect();
+                (x, y, true, list)
+            }
+            TopDropdown::ServiceVersion { ref service_id, x, y } => {
+                let entries = match service_id.as_str() {
+                    "apache" => &self.discovery.apache,
+                    "nginx" => &self.discovery.nginx,
+                    "mysql" => &self.discovery.mysql,
+                    "redis" => &self.discovery.redis,
+                    "memcached" => &self.discovery.memcached,
+                    "mailpit" => &self.discovery.mailpit,
+                    "postgresql" => &self.discovery.postgresql,
+                    "mongodb" => &self.discovery.mongodb,
+                    _ => return None,
+                };
+                let sid = service_id.clone();
+                let list = entries
+                    .iter()
+                    .map(|r| {
+                        let fname = r.folder_name.clone();
+                        let s_clone = sid.clone();
+                        let active = r.is_active;
+                        let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
+                            Box::new(move |app, cx| {
+                                match app.core.set_active_version(&s_clone, &fname) {
+                                    Ok(_) => {
+                                        app.refresh_all(cx);
+                                        app.push_toast(
+                                            ToastKind::Success,
+                                            format!("Selected {fname} for {s_clone}."),
+                                            cx,
+                                        );
                                     }
-                                });
-                            (label, active, cb)
-                        })
-                        .collect();
-                    (400.0, 52.0, list)
-                }
-                TopDropdown::ServiceVersion(ref svc_id) => {
-                    let entries = match svc_id.as_str() {
-                        "apache" => &self.discovery.apache,
-                        "nginx" => &self.discovery.nginx,
-                        "mysql" => &self.discovery.mysql,
-                        "redis" => &self.discovery.redis,
-                        "memcached" => &self.discovery.memcached,
-                        "mailpit" => &self.discovery.mailpit,
-                        "postgresql" => &self.discovery.postgresql,
-                        "mongodb" => &self.discovery.mongodb,
-                        _ => return None,
-                    };
-                    let sid = svc_id.clone();
-                    let list = entries
-                        .iter()
-                        .map(|r| {
-                            let fname = r.folder_name.clone();
-                            let s_clone = sid.clone();
-                            let active = r.is_active;
-                            let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
-                                Box::new(move |app, cx| {
-                                    match app.core.set_active_version(&s_clone, &fname) {
-                                        Ok(_) => {
-                                            app.refresh_all(cx);
-                                            app.push_toast(
-                                                ToastKind::Success,
-                                                format!("Selected {fname} for {s_clone}."),
-                                                cx,
-                                            );
-                                        }
-                                        Err(e) => app.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                });
-                            (r.folder_name.clone(), active, cb)
-                        })
-                        .collect();
-                    (320.0, 140.0, list)
-                }
-                TopDropdown::SitePhp(ref site_name) => {
-                    let current = self
-                        .sites
-                        .iter()
-                        .find(|s| s.name == *site_name)
-                        .and_then(|s| s.php_version.clone());
-                    let ssl_on = self
-                        .sites
-                        .iter()
-                        .find(|s| s.name == *site_name)
-                        .map(|s| s.ssl_enabled)
-                        .unwrap_or(true);
-                    let mut list: Vec<(String, bool, Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>)> =
-                        Vec::new();
-                    let sn0 = site_name.clone();
+                                    Err(e) => app.push_toast(ToastKind::Error, e, cx),
+                                }
+                            });
+                        (r.folder_name.clone(), active, cb)
+                    })
+                    .collect();
+                (x, y, false, list)
+            }
+            TopDropdown::SitePhp { ref site_name, x, y } => {
+                let current = self
+                    .sites
+                    .iter()
+                    .find(|s| s.name == *site_name)
+                    .and_then(|s| s.php_version.clone());
+                let ssl_on = self
+                    .sites
+                    .iter()
+                    .find(|s| s.name == *site_name)
+                    .map(|s| s.ssl_enabled)
+                    .unwrap_or(true);
+                let mut list: Vec<(
+                    String,
+                    bool,
+                    Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)>,
+                )> = Vec::new();
+                let sn0 = site_name.clone();
+                list.push((
+                    "Default PHP (Workspace)".into(),
+                    current.is_none(),
+                    Box::new(move |app, cx| {
+                        app.update_site_php_override(&sn0, None, ssl_on, cx);
+                    }),
+                ));
+                for r in &self.discovery.php {
+                    let sn = site_name.clone();
+                    let fname = r.folder_name.clone();
+                    let active = current.as_deref() == Some(fname.as_str());
                     list.push((
-                        "Default PHP (Workspace)".into(),
-                        current.is_none(),
+                        format!("PHP {} ({})", r.version, r.folder_name),
+                        active,
                         Box::new(move |app, cx| {
-                            app.update_site_php_override(&sn0, None, ssl_on, cx);
+                            app.update_site_php_override(&sn, Some(fname.clone()), ssl_on, cx);
                         }),
                     ));
-                    for r in &self.discovery.php {
-                        let sn = site_name.clone();
-                        let fname = r.folder_name.clone();
-                        let active = current.as_deref() == Some(fname.as_str());
-                        list.push((
-                            format!("PHP {} ({})", r.version, r.folder_name),
-                            active,
-                            Box::new(move |app, cx| {
-                                app.update_site_php_override(&sn, Some(fname.clone()), ssl_on, cx);
-                            }),
-                        ));
-                    }
-                    (420.0, 180.0, list)
                 }
-            };
+                (x, y, false, list)
+            }
+        };
+
+        // Compute anchored viewport-safe coordinates directly under the clicked box
+        let menu_w: f32 = 280.0_f32.min((self.viewport_w - 24.0).max(200.0));
+        let est_h: f32 = ((items.len() as f32) * 34.0 + 16.0).min(300.0);
+        let max_left = (self.viewport_w - menu_w - 14.0).max(12.0);
+        let left_px = if anchor_below_topbar {
+            (raw_x - 42.0).clamp(sb_w + 10.0, max_left)
+        } else {
+            (raw_x - menu_w * 0.5).clamp(sb_w + 10.0, max_left)
+        };
+        let top_px = if anchor_below_topbar {
+            50.0
+        } else {
+            let below = raw_y + 18.0;
+            if below + est_h <= self.viewport_h - 14.0 {
+                below.max(56.0)
+            } else {
+                (raw_y - est_h - 14.0).clamp(56.0, (self.viewport_h - est_h - 12.0).max(56.0))
+            }
+        };
 
         Some(
             div()
@@ -2236,18 +2404,21 @@ impl NeoApp {
                         .absolute()
                         .left(px(left_px))
                         .top(px(top_px))
-                        .min_w(px(260.))
-                        .max_w(px(380.))
-                        .max_h(px(320.))
+                        .w(px(menu_w))
+                        .max_h(px(300.))
                         .overflow_y_scroll()
                         .p(px(6.))
                         .rounded(px(10.))
                         .bg(p.card)
                         .border_1()
                         .border_color(p.border_strong)
+                        .shadow_lg()
                         .flex()
                         .flex_col()
                         .gap(px(2.))
+                        .on_mouse_down(MouseButton::Left, |_ev, _w, cx| {
+                            cx.stop_propagation();
+                        })
                         .children(items.into_iter().enumerate().map(|(idx, (label, active, cb))| {
                             div()
                                 .id(SharedString::from(format!("dd-item-{idx}")))
@@ -2337,8 +2508,8 @@ impl NeoApp {
                 .child(
                     div()
                         .absolute()
-                        .left(px(x.clamp(8.0, 960.0)))
-                        .top(px(y.clamp(8.0, 520.0)))
+                        .left(px(x.clamp(8.0, (self.viewport_w - 246.0).max(8.0))))
+                        .top(px(y.clamp(8.0, (self.viewport_h - 250.0).max(8.0))))
                         .w(px(236.))
                         .p(px(5.))
                         .rounded(px(10.))
@@ -2461,8 +2632,12 @@ impl NeoApp {
 }
 
 impl Render for NeoApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let vp = window.viewport_size();
+        self.viewport_w = f32::from(vp.width).max(320.0);
+        self.viewport_h = f32::from(vp.height).max(320.0);
         let p = self.palette();
+        let pad_px = if self.viewport_w < 1020.0 { 14. } else { 22. };
 
         let content = match self.active_page {
             Page::Dashboard => pages::dashboard::render(self, cx).into_any_element(),
@@ -2509,7 +2684,7 @@ impl Render for NeoApp {
                             .min_h(px(0.))
                             .w_full()
                             .overflow_y_scroll()
-                            .p(px(22.))
+                            .p(px(pad_px))
                             .child(content),
                     ),
             )

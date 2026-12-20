@@ -782,7 +782,7 @@ pub fn auto_configure_after_install(
             let port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
             let _ = configure_phpmyadmin_ready(&pma_dir, port, false);
             profile.phpmyadmin_enabled = true;
-            profile.active_phpmyadmin = Some(folder_name.to_string());
+            profile.active_phpmyadmin = Some(pma_dir.to_string_lossy().into_owned());
         }
         _ => {}
     }
@@ -1280,9 +1280,108 @@ where
     Ok(imported)
 }
 
+/// Safely deletes an installed runtime version directory after verifying strict containment
+/// inside the active workspace's `bin/<category>` (or `bin/phpmyadmin*` / `etc/apps/phpmyadmin*`).
+pub fn delete_runtime_version(
+    profile: &Profile,
+    category: &str,
+    target_path: &str,
+) -> Result<String, String> {
+    let target = PathBuf::from(target_path);
+    if !target.is_dir() {
+        return Err(format!("Runtime folder not found: {}", target.display()));
+    }
+    let root = fs::canonicalize(&profile.root_dir)
+        .map_err(|e| format!("Workspace root inaccessible: {e}"))?;
+    let target_canon = fs::canonicalize(&target)
+        .map_err(|e| format!("Failed to resolve target folder: {e}"))?;
+
+    if target_canon == root {
+        return Err("Refusing to delete workspace root directory.".into());
+    }
+
+    let allowed = if category == "phpmyadmin" {
+        let mut ok = false;
+        for base in [root.join("bin"), root.join("etc").join("apps")] {
+            if let Ok(base_canon) = fs::canonicalize(&base) {
+                if target_canon != base_canon && target_canon.starts_with(&base_canon) {
+                    if let Ok(rel) = target_canon.strip_prefix(&base_canon) {
+                        if let Some(first) = rel.components().next() {
+                            if first
+                                .as_os_str()
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .starts_with("phpmyadmin")
+                            {
+                                ok = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ok
+    } else {
+        let cat_dir = root.join("bin").join(category);
+        fs::canonicalize(&cat_dir)
+            .map(|cat_canon| target_canon != cat_canon && target_canon.starts_with(&cat_canon))
+            .unwrap_or(false)
+    };
+
+    if !allowed {
+        return Err(format!(
+            "Refusing to delete path outside managed runtime directory: {}",
+            target.display()
+        ));
+    }
+
+    let label = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(category)
+        .to_string();
+    fs::remove_dir_all(&target_canon).map_err(|e| {
+        format!(
+            "Could not delete '{label}' (ensure no running service or editor locks files inside it): {e}"
+        )
+    })?;
+    Ok(format!("Deleted {category} runtime '{label}'."))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_runtime_version_enforces_strict_containment() {
+        let root = std::env::temp_dir().join(format!("nls_del_rt_{}", uuid::Uuid::new_v4()));
+        let mut prof = Profile::default_standalone();
+        prof.root_dir = root.to_string_lossy().into_owned();
+        let old_pma = root.join("etc/apps/phpmyadmin6");
+        let old_php = root.join("bin/php/php-8.2.0");
+        let www = root.join("www/mysite");
+        fs::create_dir_all(&old_pma).unwrap();
+        fs::create_dir_all(&old_php).unwrap();
+        fs::create_dir_all(&www).unwrap();
+        fs::write(old_pma.join("index.php"), b"<?php").unwrap();
+        fs::write(old_php.join("php.exe"), b"stub").unwrap();
+
+        // Must refuse www, bin, and category parent folders
+        assert!(delete_runtime_version(&prof, "php", &www.to_string_lossy()).is_err());
+        assert!(delete_runtime_version(&prof, "php", &root.join("bin/php").to_string_lossy()).is_err());
+        assert!(delete_runtime_version(&prof, "phpmyadmin", &root.join("bin/php").to_string_lossy()).is_err());
+        assert!(delete_runtime_version(&prof, "phpmyadmin", &root.join("etc/apps").to_string_lossy()).is_err());
+
+        // Must delete legitimate runtime folders cleanly
+        assert!(delete_runtime_version(&prof, "phpmyadmin", &old_pma.to_string_lossy()).is_ok());
+        assert!(!old_pma.exists());
+        assert!(delete_runtime_version(&prof, "php", &old_php.to_string_lossy()).is_ok());
+        assert!(!old_php.exists());
+        assert!(www.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn extracts_zip_and_strips_single_top_folder() {

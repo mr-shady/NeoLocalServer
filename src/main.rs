@@ -4,7 +4,7 @@ mod core;
 mod ui;
 
 pub use crate::core::{
-    bugs, config, database, debug, discovery, hosts, migration, monitor, runtime_installer,
+    bugs, config, database, debug, discovery, hosts, mcp, migration, monitor, runtime_installer,
     services, sites, ssl, tray, tunnel, updater, util,
 };
 
@@ -76,6 +76,13 @@ mod single_instance {
 }
 
 fn main() {
+    // Embedded MCP stdio server mode for AI agents (`neo-local-server.exe --mcp`).
+    // Runs headless before single-instance locking or GPUI window initialization.
+    if std::env::args().any(|a| a == "--mcp") {
+        core::mcp::run_mcp_stdio_server();
+        return;
+    }
+
     #[cfg(windows)]
     let _instance_guard = match single_instance::acquire_or_focus_existing() {
         Some(g) => g,
@@ -95,7 +102,7 @@ fn main() {
             let _ = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(980.), px(640.))),
+                    window_min_size: Some(size(px(860.), px(580.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("NeoLocalServer".into()),
                         appears_transparent: false,

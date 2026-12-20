@@ -184,6 +184,67 @@ pub fn create_database(profile: &Profile, db_name: &str) -> Result<String, Strin
     Ok(format!("Created database '{db_name}'."))
 }
 
+/// Executes an SQL query against the active MariaDB/MySQL instance and returns tabular output.
+/// Used by the built-in MCP server so AI agents can inspect schemas or run queries safely.
+pub fn run_sql_query(
+    profile: &Profile,
+    db_name: Option<&str>,
+    sql: &str,
+) -> Result<String, String> {
+    let sql_trimmed = sql.trim();
+    if sql_trimmed.is_empty() {
+        return Err("SQL statement cannot be empty.".into());
+    }
+    if let Some(db) = db_name {
+        if !db.trim().is_empty() {
+            validate_safe_name(db.trim())?;
+        }
+    }
+    let (client, _, port) = mysql_cli_paths(profile)?;
+    let mut args = vec![
+        "-u".to_string(),
+        "root".into(),
+        "-h".into(),
+        "127.0.0.1".into(),
+        "-P".into(),
+        port.to_string(),
+        "--batch".into(),
+    ];
+    push_auth_args(&mut args, profile);
+    if let Some(db) = db_name {
+        let d = db.trim();
+        if !d.is_empty() {
+            args.push(d.to_string());
+        }
+    }
+    args.push("-e".into());
+    args.push(sql_trimmed.to_string());
+
+    let out = silent_cmd(&client)
+        .args(&args)
+        .output()
+        .map_err(|e| format!("Failed to execute SQL query: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "SQL query failed (is MySQL/MariaDB running?)".into()
+        } else {
+            err
+        });
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    const MAX_BYTES: usize = 64 * 1024;
+    if text.len() > MAX_BYTES {
+        text.truncate(MAX_BYTES);
+        text.push_str("\n... [output truncated at 64 KB]");
+    }
+    if text.trim().is_empty() {
+        Ok("Query executed successfully (0 rows returned).".into())
+    } else {
+        Ok(text)
+    }
+}
+
 pub fn drop_database(profile: &Profile, db_name: &str) -> Result<String, String> {
     validate_safe_name(db_name)?;
     if matches!(
