@@ -387,7 +387,29 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             root = root.child(grid);
         }
         SettingsTab::Services => {
-            let mut list = card(p).overflow_hidden().flex().flex_col();
+            let mut list = card(p).overflow_hidden().flex().flex_col().child(
+                div()
+                    .px(px(16.))
+                    .py(px(9.5))
+                    .bg(p.elevated)
+                    .border_b_1()
+                    .border_color(p.border)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.muted)
+                    .child("SERVICE")
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(28.))
+                            .child(div().w(px(116.)).child("PORT"))
+                            .child(div().w(px(82.)).flex().justify_end().child("AUTO-START")),
+                    ),
+            );
             for (sid, sname) in services::SERVICE_ORDER {
                 let scfg = prof.services.get(*sid).cloned().unwrap_or(ServicePortConfig {
                     enabled: false,
@@ -396,6 +418,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     ssl_enabled: false,
                     ui_port: None,
                 });
+                let is_running = app
+                    .services
+                    .iter()
+                    .find(|s| s.id == *sid)
+                    .map(|s| s.running)
+                    .unwrap_or(false);
                 let sid_en = (*sid).to_string();
                 let sid_dec = (*sid).to_string();
                 let sid_inc = (*sid).to_string();
@@ -420,7 +448,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(p.text)
                                         .child(*sname),
-                                ),
+                                )
+                                .when(is_running, |el| {
+                                    el.child(pill("Running", p.success_soft, p.success, p.success))
+                                }),
                         )
                         .child(
                             div()
@@ -466,24 +497,30 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         })),
                                 )
                                 .child(
-                                    toggle_switch(SharedString::from(format!("sp-en-{sid}")), scfg.enabled, p)
-                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            let mut c = this.core.get_config();
-                                            let e = c
-                                                .active_profile_mut()
-                                                .services
-                                                .entry(sid_en.clone())
-                                                .or_insert(ServicePortConfig {
-                                                    enabled: false,
-                                                    port: 8080,
-                                                    ssl_port: None,
-                                                    ssl_enabled: false,
-                                                    ui_port: None,
-                                                });
-                                            e.enabled = !e.enabled;
-                                            let _ = this.core.save_config(c);
-                                            this.refresh_all(cx);
-                                        })),
+                                    div()
+                                        .w(px(82.))
+                                        .flex()
+                                        .justify_end()
+                                        .child(
+                                            toggle_switch(SharedString::from(format!("sp-en-{sid}")), scfg.enabled, p)
+                                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                                    let mut c = this.core.get_config();
+                                                    let e = c
+                                                        .active_profile_mut()
+                                                        .services
+                                                        .entry(sid_en.clone())
+                                                        .or_insert(ServicePortConfig {
+                                                            enabled: false,
+                                                            port: 8080,
+                                                            ssl_port: None,
+                                                            ssl_enabled: false,
+                                                            ui_port: None,
+                                                        });
+                                                    e.enabled = !e.enabled;
+                                                    let _ = this.core.save_config(c);
+                                                    this.refresh_all(cx);
+                                                })),
+                                        ),
                                 ),
                         ),
                 );

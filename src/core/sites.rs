@@ -253,7 +253,20 @@ pub fn regenerate_vhosts(profile: &Profile, sites: &[SiteInfo]) -> Result<usize,
                     fastcgi_pass php_upstream;\n\
                     fastcgi_index index.php;\n\
                     fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;\n\
-                    include fastcgi_params;\n\
+                    fastcgi_param HTTPS $https if_not_empty;\n\
+                    fastcgi_param QUERY_STRING $query_string;\n\
+                    fastcgi_param REQUEST_METHOD $request_method;\n\
+                    fastcgi_param CONTENT_TYPE $content_type;\n\
+                    fastcgi_param CONTENT_LENGTH $content_length;\n\
+                    fastcgi_param REQUEST_URI $request_uri;\n\
+                    fastcgi_param DOCUMENT_URI $document_uri;\n\
+                    fastcgi_param DOCUMENT_ROOT $document_root;\n\
+                    fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
+                    fastcgi_param REMOTE_ADDR $remote_addr;\n\
+                    fastcgi_param REMOTE_PORT $remote_port;\n\
+                    fastcgi_param SERVER_ADDR $server_addr;\n\
+                    fastcgi_param SERVER_PORT $server_port;\n\
+                    fastcgi_param SERVER_NAME $server_name;\n\
                 }}\n\
             }}\n",
             domain = site.domain

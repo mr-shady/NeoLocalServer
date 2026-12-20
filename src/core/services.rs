@@ -209,11 +209,15 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         let php_unix = to_unix_slashes(&php_dir);
         let is_ts = php_rt.thread_safe.unwrap_or(false);
         if is_ts {
-            let dll = if php_dir.join("php8apache2_4.dll").is_file() {
-                "php8apache2_4.dll"
+            let (ts_dll, dll) = if php_dir.join("php8apache2_4.dll").is_file() {
+                ("php8ts.dll", "php8apache2_4.dll")
             } else {
-                "php7apache2_4.dll"
+                ("php7ts.dll", "php7apache2_4.dll")
             };
+            // LoadFile forces Apache to load the exact selected PHP version's ts DLL instead of another PHP on Windows PATH.
+            if php_dir.join(ts_dll).is_file() {
+                conf.push_str(&format!("\nLoadFile \"{php_unix}/{ts_dll}\""));
+            }
             conf.push_str(&format!(
                 "\nLoadModule php_module \"{php_unix}/{dll}\"\n\
                 PHPIniDir \"{php_unix}\"\n\
@@ -245,7 +249,7 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         let ssl_port = svc.ssl_port.unwrap_or(443);
         conf.push_str(&format!(
             "\nListen {ssl_port}\n\
-            SSLProtocol TLSv1.2 TLSv1.3\n\
+            SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1\n\
             SSLCipherSuite HIGH:!aNULL:!MD5:!RC4\n\
             SSLHonorCipherOrder on\n\
             SSLSessionCache \"shmcb:{sc}(512000)\"\n\
@@ -335,6 +339,12 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
     let nginx_dir = PathBuf::from(&nginx.path);
     let doc_root = PathBuf::from(&profile.document_root);
     let mime = nginx_dir.join("conf").join("mime.types");
+    // Ensure etc/nginx/fastcgi_params exists so any existing/custom site vhost with `include fastcgi_params;` works.
+    let src_fcgi = nginx_dir.join("conf").join("fastcgi_params");
+    let dst_fcgi = etc_dir.join("fastcgi_params");
+    if src_fcgi.is_file() && !dst_fcgi.is_file() {
+        let _ = fs::copy(&src_fcgi, &dst_fcgi);
+    }
     let ssl_dir = profile.resolved_ssl_dir();
     let (site_crt, site_key) = site_cert_paths(&ssl_dir);
 
@@ -712,6 +722,39 @@ pub fn start_service(
     let active_php = find_active_runtime(&disc.php, &profile.active_versions.php);
     let mut aux_child: Option<Child> = None;
 
+    // Pre-flight port conflict check so we report exact blocker instead of silent crash.
+    let mut check_ports = vec![cfg.port];
+    if cfg.ssl_enabled {
+        if let Some(sp) = cfg.ssl_port {
+            if sp > 0 && sp != cfg.port {
+                check_ports.push(sp);
+            }
+        }
+    }
+    let port_holders = crate::monitor::get_listening_pids_for_ports(&check_ports);
+    if !port_holders.is_empty() {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing(),
+        );
+        for (p, pid) in &port_holders {
+            let pname = sys
+                .process(sysinfo::Pid::from_u32(*pid))
+                .map(|pr| pr.name().to_string_lossy().into_owned())
+                .unwrap_or_else(|| "another process".into());
+            if external_process_matches_service(service_id, &pname) {
+                return Ok(format!(
+                    "{service_id} is already running externally ({pname}, PID {pid} on :{p})."
+                ));
+            }
+            return Err(format!(
+                "Port {p} is in use by {pname} (PID {pid}). Stop it or kill PID {pid} in Monitoring first."
+            ));
+        }
+    }
+
     let mut child = match service_id {
         "apache" => {
             let rt = find_active_runtime(&disc.apache, &profile.active_versions.apache)
@@ -738,11 +781,16 @@ pub fn start_service(
             }
             let conf = generate_apache_config(profile, rt, active_php)?;
             test_apache_config(&rt.executable, &conf)?;
-            silent_cmd(&rt.executable)
-                .args(["-f", &conf.to_string_lossy()])
+            let mut cmd = silent_cmd(&rt.executable);
+            cmd.args(["-f", &conf.to_string_lossy()])
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
+                .stderr(Stdio::null());
+            // Prepend active PHP dir to PATH so Apache resolves matching PHP DLLs (never stale Laragon PHP on global PATH).
+            if let Some(php_rt) = active_php {
+                let cur_path = std::env::var("PATH").unwrap_or_default();
+                cmd.env("PATH", format!("{};{cur_path}", php_rt.path));
+            }
+            cmd.spawn()
                 .map_err(|e| format!("Failed to start Apache: {e}"))?
         }
         "nginx" => {
@@ -932,14 +980,35 @@ pub fn start_service(
         _ => return Err(format!("Unsupported service: {service_id}")),
     };
 
-    // Short check to see if the process immediately crashed (e.g. port in use)
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    // Verify startup up to 1.4s: wait until the listening port binds or the process exits immediately.
+    let mut port_bound = false;
+    for _ in 0..14 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        if let Ok(Some(status)) = child.try_wait() {
+            if let Some(mut aux) = aux_child {
+                let _ = crate::monitor::kill_pid_safely(aux.id());
+                let _ = aux.wait();
+            }
+            return Err(format!(
+                "{service_id} exited on startup ({status}). Check port {} or error logs.",
+                cfg.port
+            ));
+        }
+        if cfg.port > 0 && !crate::monitor::get_listening_pids_for_ports(&[cfg.port]).is_empty() {
+            port_bound = true;
+            break;
+        }
+    }
+    if port_bound {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+    }
     if let Ok(Some(status)) = child.try_wait() {
         if let Some(mut aux) = aux_child {
-            let _ = aux.kill();
+            let _ = crate::monitor::kill_pid_safely(aux.id());
+            let _ = aux.wait();
         }
         return Err(format!(
-            "{service_id} exited immediately ({status}). Check port {} or error logs.",
+            "{service_id} exited right after startup ({status}). Check port {} or error logs.",
             cfg.port
         ));
     }
@@ -962,7 +1031,9 @@ pub fn stop_service(
     profile: &Profile,
     running: &mut HashMap<String, RunningService>,
 ) -> Result<String, String> {
+    let mut stopped_any = false;
     if let Some(mut svc) = running.remove(service_id) {
+        stopped_any = true;
         if service_id == "mysql" {
             let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
             if let Some(rt) = find_active_runtime(&disc.mysql, &profile.active_versions.mysql) {
@@ -979,6 +1050,17 @@ pub fn stop_service(
                     std::thread::sleep(std::time::Duration::from_millis(300));
                 }
             }
+        } else if service_id == "nginx" {
+            let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
+            let conf = profile.resolved_etc_dir().join("nginx/nginx.conf");
+            if let Some(rt) = find_active_runtime(&disc.nginx, &profile.active_versions.nginx) {
+                if conf.is_file() {
+                    let _ = silent_cmd(&rt.executable)
+                        .args(["-p", &rt.path, "-c", &conf.to_string_lossy(), "-s", "quit"])
+                        .output();
+                    std::thread::sleep(std::time::Duration::from_millis(180));
+                }
+            }
         } else if service_id == "postgresql" {
             let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
             if let Some(rt) = find_active_runtime(&disc.postgresql, &profile.active_versions.postgresql) {
@@ -992,24 +1074,67 @@ pub fn stop_service(
                 }
             }
         }
+        // Tree-kill (/T) so child workers (Apache httpd worker & Nginx worker) NEVER stay behind as zombies holding :80/:443!
+        let _ = crate::monitor::kill_pid_safely(svc.pid);
         let _ = svc.child.kill();
         let _ = svc.child.wait();
         if let Some(mut aux) = svc.aux_child {
+            let _ = crate::monitor::kill_pid_safely(aux.id());
             let _ = aux.kill();
             let _ = aux.wait();
         }
-        return Ok(format!("Stopped {service_id}."));
     }
 
-    // If running externally (e.g. started by Laragon), terminate by listening port
+    // Sweep any remaining matching worker or external processes still holding the service's ports.
     if let Some(cfg) = profile.services.get(service_id) {
-        let port_map = get_listening_port_map();
-        if let Some((pid, _)) = port_map.get(&cfg.port) {
-            return crate::monitor::kill_pid_safely(*pid)
-                .map(|m| format!("Stopped external {service_id}: {m}"));
+        let mut ports = vec![cfg.port];
+        if cfg.ssl_enabled {
+            if let Some(sp) = cfg.ssl_port {
+                if sp > 0 {
+                    ports.push(sp);
+                }
+            }
+        }
+        if service_id == "nginx" {
+            ports.push(9000);
+        }
+        let holders = crate::monitor::get_listening_pids_for_ports(&ports);
+        if !holders.is_empty() {
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes_specifics(
+                sysinfo::ProcessesToUpdate::All,
+                true,
+                sysinfo::ProcessRefreshKind::nothing(),
+            );
+            let mut killed_pids = std::collections::HashSet::new();
+            for (port, pid) in holders {
+                if !killed_pids.insert(pid) {
+                    continue;
+                }
+                let pname = sys
+                    .process(sysinfo::Pid::from_u32(pid))
+                    .map(|p| p.name().to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let is_aux_cgi = service_id == "nginx"
+                    && port == 9000
+                    && pname.to_ascii_lowercase().contains("php-cgi");
+                if is_aux_cgi || (!pname.is_empty() && external_process_matches_service(service_id, &pname)) {
+                    if crate::monitor::kill_pid_safely(pid).is_ok() {
+                        stopped_any = true;
+                    }
+                }
+            }
+            if stopped_any {
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
         }
     }
-    Ok(format!("{service_id} was not running."))
+
+    if stopped_any {
+        Ok(format!("Stopped {service_id}."))
+    } else {
+        Ok(format!("{service_id} was not running."))
+    }
 }
 
 pub fn reload_service(

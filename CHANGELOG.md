@@ -2,6 +2,13 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.2] - 2026-12-20
+- **Zero-Zombie Service Stop (Fixes `502 Bad Gateway` & Stuck Toggles)**: `stop_service` now terminates full process trees (`/F /T`) for Apache (`httpd.exe` parent + child workers) and Nginx (`nginx.exe` master + workers + `php-cgi.exe`), sweeps any remaining matching workers on HTTP/HTTPS/:9000 ports, and makes **Stop All** stop both managed and external services cleanly.
+- **Verified Service Startup & Exact Port Conflict Diagnostics**: `start_service` now checks ports before launching and verifies actual listening socket bind (up to 1.4s) so Apache/Nginx/Mailpit never report a false "Started" toast when a port conflict occurs; instead they immediately report the exact blocking process and PID.
+- **Fixed Nginx Per-Site `fastcgi_params` Crash**: Generated Nginx site vhosts inline standard FastCGI parameters directly and `generate_nginx_config` auto-seeds `etc/nginx/fastcgi_params` so starting Nginx works seamlessly on profiles with existing sites (including Linked Laragon profiles).
+- **Fixed Apache PHP DLL Isolation**: Emits `LoadFile ".../php8ts.dll"` and prepends the active PHP folder to Apache's `PATH` so Apache never loads a mismatched `php8ts.dll` from another PHP installation on Windows `PATH` (preventing worker crashes on `https://localhost/`).
+- **Native System Tray Checkmarks & Clear Settings Headers**: System Tray **Services** menu now uses native Windows `CheckMenuItem` checkmarks that refresh on every individual service change, and **Settings → Services & Ports** displays live `Running` badges plus clear `PORT` / `AUTO-START` column headers.
+
 ## [2.0.1] - 2026-12-20
 - **Cohesive Lucide Icon System**: Replaced all UI symbols across navigation, top bar, buttons, modals, context menu, and all 8 pages with 53 crisp vector **Lucide** icons rendered natively at exact device pixels via GPUI.
 - **Razor-Sharp Brand Logos & Aligned Service Cards**: Normalized all 15 official full-color brand SVGs to native 2× Retina textures (`72×72` with `ObjectFit::Contain`), cutting GPU atlas memory dramatically and aligning every Dashboard service card icon cleanly at the top row.

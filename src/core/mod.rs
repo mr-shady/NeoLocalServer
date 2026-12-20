@@ -315,10 +315,11 @@ impl CoreState {
     pub fn stop_all_services(&self) -> Vec<String> {
         let profile = self.active_profile();
         let mut running = self.services.lock().unwrap();
+        let statuses = services::collect_statuses(&profile, &mut running);
         let mut msgs = Vec::new();
-        for (id, _) in services::SERVICE_ORDER {
-            if running.contains_key(*id) {
-                if let Ok(m) = services::stop_service(id, &profile, &mut running) {
+        for st in statuses {
+            if st.running || running.contains_key(&st.id) {
+                if let Ok(m) = services::stop_service(&st.id, &profile, &mut running) {
                     msgs.push(m);
                 }
             }
@@ -327,7 +328,13 @@ impl CoreState {
     }
 
     pub fn shutdown_everything(&self) {
-        let _ = self.stop_all_services();
+        let profile = self.active_profile();
+        let mut running = self.services.lock().unwrap();
+        let ids: Vec<String> = running.keys().cloned().collect();
+        for id in ids {
+            let _ = services::stop_service(&id, &profile, &mut running);
+        }
+        drop(running);
         tunnel::stop_all_tunnels(&self.tunnels);
     }
 

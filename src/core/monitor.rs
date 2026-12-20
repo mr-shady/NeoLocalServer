@@ -93,6 +93,23 @@ pub fn get_listening_port_map() -> HashMap<u16, (u32, String)> {
     map
 }
 
+/// Returns all distinct (port, pid) pairs listening on any of `ports` (catches multi-worker Nginx/Apache).
+pub fn get_listening_pids_for_ports(ports: &[u16]) -> Vec<(u16, u32)> {
+    let mut out = Vec::new();
+    #[cfg(windows)]
+    {
+        if let Ok(out_cmd) = silent_cmd("netstat").args(["-ano", "-p", "tcp"]).output() {
+            let text = String::from_utf8_lossy(&out_cmd.stdout);
+            for (_, port, pid, _) in parse_netstat_listening(&text) {
+                if ports.contains(&port) && pid > 4 {
+                    out.push((port, pid));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn get_active_ports(sys: &mut System, profile: &Profile) -> Vec<ActivePort> {
     sys.refresh_processes_specifics(
         sysinfo::ProcessesToUpdate::All,

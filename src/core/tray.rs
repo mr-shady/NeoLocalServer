@@ -1,7 +1,7 @@
 use crate::config::Profile;
 use crate::services::ServiceStatus;
 use crate::sites::SiteInfo;
-use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -215,15 +215,14 @@ pub fn build_tray_menu(
     let _ = sites_menu.append(&MenuItem::with_id("tool::www", "Open WWW Folder", true, None));
     let _ = sites_menu.append(&MenuItem::with_id("tool::sync", "Sync Hosts & SSL", true, None));
 
-    // Services submenu
+    // Services submenu with native Windows checkmarks (CheckMenuItem)
     let services_menu = Submenu::new("Services", true);
     for svc in services {
         if !svc.installed && !svc.running {
             continue;
         }
-        let dot = if svc.running { "●" } else { "○" };
-        let label = format!("{dot} {}  (:{})", svc.name, svc.port);
-        let item = MenuItem::with_id(format!("svc::{}", svc.id), label, true, None);
+        let label = format!("{}  (:{})", svc.name, svc.port);
+        let item = CheckMenuItem::with_id(format!("svc::{}", svc.id), label, true, svc.running, None);
         let _ = services_menu.append(&item);
     }
 
@@ -262,7 +261,7 @@ pub fn build_tray_menu(
 pub struct TrayController {
     icon: TrayIcon,
     last_health: TrayHealth,
-    last_running: usize,
+    last_running_ids: Vec<String>,
     last_site_count: usize,
     last_profile_id: String,
 }
@@ -274,7 +273,12 @@ impl TrayController {
         sites: &[SiteInfo],
     ) -> Result<Self, String> {
         let health = TrayHealth::from_services(services);
-        let running = services.iter().filter(|s| s.running).count();
+        let running_ids: Vec<String> = services
+            .iter()
+            .filter(|s| s.running)
+            .map(|s| s.id.clone())
+            .collect();
+        let running = running_ids.len();
         let icon_img = render_tray_icon(health)?;
         let menu = build_tray_menu(profile, services, sites)?;
         let tray = TrayIconBuilder::new()
@@ -292,7 +296,7 @@ impl TrayController {
         Ok(Self {
             icon: tray,
             last_health: health,
-            last_running: running,
+            last_running_ids: running_ids,
             last_site_count: sites.len(),
             last_profile_id: profile.id.clone(),
         })
@@ -306,17 +310,22 @@ impl TrayController {
         force: bool,
     ) {
         let health = TrayHealth::from_services(services);
-        let running = services.iter().filter(|s| s.running).count();
+        let running_ids: Vec<String> = services
+            .iter()
+            .filter(|s| s.running)
+            .map(|s| s.id.clone())
+            .collect();
+        let running = running_ids.len();
         if !force
             && health == self.last_health
-            && running == self.last_running
+            && running_ids == self.last_running_ids
             && sites.len() == self.last_site_count
             && profile.id == self.last_profile_id
         {
             return;
         }
         self.last_health = health;
-        self.last_running = running;
+        self.last_running_ids = running_ids;
         self.last_site_count = sites.len();
         self.last_profile_id = profile.id.clone();
 
