@@ -2,35 +2,65 @@ use crate::core::config::ServicePortConfig;
 use crate::core::{debug, open_in_explorer, open_url, runtime_installer};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon, icon_btn, pill,
-    toggle_switch,
+    brand_icon, btn_accent_soft, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
+    icon_btn, pill, status_dot, toggle_switch,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 use std::path::Path;
 
-const CATEGORIES: &[(&str, &str)] = &[
-    ("apache", "Apache"),
-    ("php", "PHP"),
-    ("mysql", "MariaDB / MySQL"),
-    ("phpmyadmin", "phpMyAdmin"),
-    ("nginx", "Nginx"),
-    ("postgresql", "PostgreSQL"),
-    ("mongodb", "MongoDB"),
-    ("redis", "Redis"),
-    ("memcached", "Memcached"),
-    ("mailpit", "Mailpit"),
-    ("nodejs", "Node.js"),
-    ("python", "Python"),
+const ENGINE_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "CORE STACK",
+        &[
+            ("apache", "Apache"),
+            ("php", "PHP"),
+            ("mysql", "MariaDB / MySQL"),
+            ("phpmyadmin", "phpMyAdmin"),
+        ],
+    ),
+    (
+        "SERVICES",
+        &[
+            ("nginx", "Nginx"),
+            ("mailpit", "Mailpit"),
+            ("redis", "Redis"),
+            ("memcached", "Memcached"),
+            ("postgresql", "PostgreSQL"),
+            ("mongodb", "MongoDB"),
+        ],
+    ),
+    ("LANGUAGES", &[("nodejs", "Node.js"), ("python", "Python")]),
 ];
+
+fn engine_display_name(cat: &str) -> &'static str {
+    for (_, items) in ENGINE_GROUPS {
+        for (id, label) in *items {
+            if *id == cat {
+                return label;
+            }
+        }
+    }
+    "Runtime"
+}
+
+fn catalog_group_for_category(cat: &str) -> &'static str {
+    match cat {
+        "php" => "php",
+        "apache" | "nginx" => "web",
+        "mysql" | "postgresql" | "mongodb" | "phpmyadmin" => "db",
+        _ => "tools",
+    }
+}
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
     let profile = app.config.active_profile().clone();
     let cat = app.runtime_category.as_str();
 
-    let mut root = div().flex().flex_col().gap(px(16.));
+    let mut root = div().flex().flex_col().gap(px(14.));
 
-    // Header
+    // Clean Top Header
+    let cat_for_add = cat.to_string();
     root = root.child(
         div()
             .flex()
@@ -41,19 +71,19 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(3.))
+                    .gap(px(2.))
                     .child(
                         div()
                             .text_size(px(19.))
                             .font_weight(FontWeight::BOLD)
                             .text_color(p.text)
-                            .child("Runtimes & Services"),
+                            .child("Runtimes & Engines"),
                     )
                     .child(
                         div()
                             .text_size(px(12.))
                             .text_color(p.muted)
-                            .child("Install, switch, and configure every engine ready to use."),
+                            .child("Select an engine on the left to switch versions, adjust ports, or fetch new releases online."),
                     ),
             )
             .child(
@@ -70,9 +100,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         ),
                     )
                     .child(
-                        btn_primary_icon("rt-add-btn", "plus", "Add Runtime / Module", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                        btn_primary_icon("rt-add-btn", "plus", "Add / Fetch Online", p).on_click(
+                            cx.listener(move |this, _ev, _w, cx| {
+                                this.catalog_filter =
+                                    catalog_group_for_category(&cat_for_add).into();
+                                this.add_runtime_tab = "catalog".into();
                                 this.active_modal = Some(ActiveModal::AddRuntime);
+                                if this.catalog_live_sources.is_none() {
+                                    this.fetch_live_catalog_async(cx);
+                                }
                                 cx.notify();
                             }),
                         ),
@@ -80,138 +116,456 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             ),
     );
 
-    // Category Tabs with Official Brand SVGs
-    let mut tabs = div().flex().flex_wrap().gap(px(7.));
-    for (cid, label) in CATEGORIES {
-        let active = cat == *cid;
-        let count = match *cid {
-            "apache" => app.discovery.apache.len(),
-            "php" => app.discovery.php.len(),
-            "mysql" => app.discovery.mysql.len(),
-            "phpmyadmin" => app.discovery.phpmyadmin.len(),
-            "nginx" => app.discovery.nginx.len(),
-            "postgresql" => app.discovery.postgresql.len(),
-            "mongodb" => app.discovery.mongodb.len(),
-            "redis" => app.discovery.redis.len(),
-            "memcached" => app.discovery.memcached.len(),
-            "mailpit" => app.discovery.mailpit.len(),
-            "nodejs" => app.discovery.nodejs.len(),
-            "python" => app.discovery.python.len(),
-            _ => 0,
-        };
-        let cid_owned = (*cid).to_string();
-        tabs = tabs.child(
-            div()
-                .id(SharedString::from(format!("rt-tab-{cid}")))
-                .px(px(10.))
-                .py(px(6.5))
-                .rounded(px(9.))
-                .cursor_pointer()
-                .bg(if active { p.accent_soft } else { p.card })
-                .border_1()
-                .border_color(if active { p.accent } else { p.border })
-                .flex()
-                .items_center()
-                .gap(px(7.))
-                .hover(move |s| {
-                    if active {
-                        s.bg(p.accent_soft_hover)
-                    } else {
-                        s.bg(p.hover).border_color(p.border_strong)
-                    }
-                })
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    this.runtime_category = cid_owned.clone();
-                    cx.notify();
-                }))
-                .child(brand_icon(cid, None, 22., p))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(if active {
-                            FontWeight::SEMIBOLD
-                        } else {
-                            FontWeight::MEDIUM
-                        })
-                        .text_color(if active { p.accent } else { p.text })
-                        .child(*label),
-                )
-                .child(
-                    div()
-                        .font_family("JetBrains Mono")
-                        .text_size(px(10.5))
-                        .text_color(p.muted)
-                        .child(SharedString::from(count.to_string())),
-                ),
-        );
-    }
-    root = root.child(tabs);
+    // Left Master Rail (grouped cleanly into Core Stack / Services / Languages)
+    let mut rail = card(p)
+        .w(px(222.))
+        .flex_shrink_0()
+        .p(px(10.))
+        .flex()
+        .flex_col()
+        .gap(px(10.));
 
-    // Smart System Advisor
-    if let Some(guide) = app.recs.guidance.iter().find(|g| g.category == cat) {
-        let url = guide.official_url.clone();
-        root = root.child(
-            card(p)
-                .px(px(16.))
-                .py(px(12.))
+    for (group_title, items) in ENGINE_GROUPS {
+        let mut grp = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(
+                div()
+                    .px(px(8.))
+                    .pb(px(3.))
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.muted)
+                    .child(*group_title),
+            );
+
+        for (cid, label) in *items {
+            let active = cat == *cid;
+            let count = match *cid {
+                "apache" => app.discovery.apache.len(),
+                "php" => app.discovery.php.len(),
+                "mysql" => app.discovery.mysql.len(),
+                "phpmyadmin" => app.discovery.phpmyadmin.len(),
+                "nginx" => app.discovery.nginx.len(),
+                "postgresql" => app.discovery.postgresql.len(),
+                "mongodb" => app.discovery.mongodb.len(),
+                "redis" => app.discovery.redis.len(),
+                "memcached" => app.discovery.memcached.len(),
+                "mailpit" => app.discovery.mailpit.len(),
+                "nodejs" => app.discovery.nodejs.len(),
+                "python" => app.discovery.python.len(),
+                _ => 0,
+            };
+            let is_running = app
+                .services
+                .iter()
+                .find(|s| s.id == *cid)
+                .map(|s| s.running)
+                .unwrap_or(false);
+            let cid_owned = (*cid).to_string();
+
+            grp = grp.child(
+                div()
+                    .id(SharedString::from(format!("rt-tab-{cid}")))
+                    .px(px(8.5))
+                    .py(px(6.5))
+                    .rounded(px(8.))
+                    .cursor_pointer()
+                    .bg(if active { p.accent_soft } else { gpui::rgba(0x00000000).into() })
+                    .border_1()
+                    .border_color(if active { p.accent } else { gpui::rgba(0x00000000).into() })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .hover(move |s| {
+                        if active {
+                            s.bg(p.accent_soft_hover)
+                        } else {
+                            s.bg(p.hover)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.runtime_category = cid_owned.clone();
+                        this.php_subtab = "versions".into();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .min_w(px(0.))
+                            .child(brand_icon(cid, None, 22., p))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(if active { p.accent } else { p.text })
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(*label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.))
+                            .flex_shrink_0()
+                            .when(is_running, |el| el.child(status_dot(p.success, 6.5)))
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(10.5))
+                                    .text_color(if count > 0 { p.text_secondary } else { p.muted })
+                                    .child(SharedString::from(if count > 0 {
+                                        count.to_string()
+                                    } else {
+                                        "—".into()
+                                    })),
+                            ),
+                    ),
+            );
+        }
+        rail = rail.child(grp);
+    }
+
+    // Right Detail Workspace
+    let mut detail = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap(px(12.));
+
+    let is_daemon = matches!(
+        cat,
+        "apache" | "nginx" | "mysql" | "postgresql" | "mongodb" | "redis" | "memcached" | "mailpit"
+    );
+    let svc_status = app.services.iter().find(|s| s.id == cat);
+    let is_running = svc_status.map(|s| s.running).unwrap_or(false);
+    let default_port: u16 = match cat {
+        "apache" => 80,
+        "nginx" => 8080,
+        "mysql" => 3306,
+        "postgresql" => 5432,
+        "mongodb" => 27017,
+        "redis" => 6379,
+        "memcached" => 11211,
+        "mailpit" => 1025,
+        _ => 8080,
+    };
+    let svc_cfg = profile.services.get(cat).cloned().unwrap_or(ServicePortConfig {
+        enabled: false,
+        port: default_port,
+        ssl_port: None,
+        ssl_enabled: false,
+        ui_port: if cat == "mailpit" { Some(8025) } else { None },
+    });
+
+    // Unified Engine Control Header Card
+    let mut engine_card = card(p)
+        .p(px(15.))
+        .flex()
+        .flex_col()
+        .gap(px(11.));
+
+    let mut top_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap(px(10.))
+        .child(
+            div()
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(px(12.))
+                .gap(px(11.))
+                .child(brand_icon(cat, None, 36., p))
                 .child(
                     div()
                         .flex()
-                        .items_start()
-                        .gap(px(12.))
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(brand_icon(cat, None, 36., p))
+                        .flex_col()
+                        .gap(px(3.))
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(engine_display_name(cat)),
+                                )
+                                .when(is_daemon, |el| {
+                                    el.child(if is_running {
+                                        pill("Running", p.success_soft, p.success, p.success)
+                                    } else {
+                                        pill("Stopped", p.elevated, p.muted, p.border)
+                                    })
+                                })
+                                .when(cat == "phpmyadmin", |el| {
+                                    let pma_inst = app.is_phpmyadmin_installed();
+                                    let pma_en = profile.phpmyadmin_enabled;
+                                    el.child(if !pma_inst {
+                                        pill("Not installed", p.warning_soft, p.warning, p.warning)
+                                    } else if pma_en {
+                                        pill("Ready", p.success_soft, p.success, p.success)
+                                    } else {
+                                        pill("Disabled", p.elevated, p.muted, p.border)
+                                    })
+                                }),
+                        )
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(SharedString::from(match cat {
+                                    "apache" => format!("{}\\etc\\apache2\\sites-enabled", profile.root_dir),
+                                    "nginx" => format!("{}\\etc\\nginx\\sites-enabled", profile.root_dir),
+                                    "mysql" => format!("Data: {}", profile.data_dir),
+                                    "postgresql" => format!("Data: {}\\data\\postgresql", profile.root_dir),
+                                    "mongodb" => format!("Data: {}\\data\\mongodb", profile.root_dir),
+                                    "phpmyadmin" => "Web Alias: /phpmyadmin (Apache & Nginx)".into(),
+                                    _ => format!("{}\\bin\\{cat}", profile.root_dir),
+                                })),
+                        ),
+                ),
+        );
+
+    // Right controls inside Unified Engine Card
+    if is_daemon {
+        let cat_port_dec = cat.to_string();
+        let cat_port_inc = cat.to_string();
+        let cat_tog_en = cat.to_string();
+        let cat_tog_run = cat.to_string();
+        top_row = top_row.child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(div().text_size(px(11.5)).text_color(p.muted).child("Port"))
+                        .child(icon_btn("rt-port-dec", "minus", p).on_click(cx.listener(
+                            move |this, _ev, _w, cx| {
+                                let mut cfg = this.core.get_config();
+                                let entry = cfg
+                                    .active_profile_mut()
+                                    .services
+                                    .entry(cat_port_dec.clone())
+                                    .or_insert(ServicePortConfig {
+                                        enabled: true,
+                                        port: default_port,
+                                        ssl_port: None,
+                                        ssl_enabled: false,
+                                        ui_port: None,
+                                    });
+                                if entry.port > 1 {
+                                    entry.port -= 1;
+                                }
+                                let _ = this.core.save_config(cfg);
+                                this.refresh_all(cx);
+                            },
+                        )))
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .px(px(8.))
+                                .py(px(3.5))
+                                .rounded(px(6.))
+                                .bg(p.input_bg)
+                                .border_1()
+                                .border_color(p.border)
+                                .text_size(px(12.))
+                                .text_color(p.text)
+                                .child(SharedString::from(svc_cfg.port.to_string())),
+                        )
+                        .child(icon_btn("rt-port-inc", "plus", p).on_click(cx.listener(
+                            move |this, _ev, _w, cx| {
+                                let mut cfg = this.core.get_config();
+                                let entry = cfg
+                                    .active_profile_mut()
+                                    .services
+                                    .entry(cat_port_inc.clone())
+                                    .or_insert(ServicePortConfig {
+                                        enabled: true,
+                                        port: default_port,
+                                        ssl_port: None,
+                                        ssl_enabled: false,
+                                        ui_port: None,
+                                    });
+                                if entry.port < 65534 {
+                                    entry.port += 1;
+                                }
+                                let _ = this.core.save_config(cfg);
+                                this.refresh_all(cx);
+                            },
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(div().text_size(px(11.5)).text_color(p.muted).child("Auto-Start"))
+                        .child(toggle_switch("rt-svc-enable", svc_cfg.enabled, p).on_click(
+                            cx.listener(move |this, _ev, _w, cx| {
+                                let mut cfg = this.core.get_config();
+                                let entry = cfg
+                                    .active_profile_mut()
+                                    .services
+                                    .entry(cat_tog_en.clone())
+                                    .or_insert(ServicePortConfig {
+                                        enabled: false,
+                                        port: default_port,
+                                        ssl_port: None,
+                                        ssl_enabled: false,
+                                        ui_port: None,
+                                    });
+                                entry.enabled = !entry.enabled;
+                                let _ = this.core.save_config(cfg);
+                                this.refresh_all(cx);
+                            }),
+                        )),
+                )
+                .child(
+                    btn_primary_icon(
+                        "rt-svc-run",
+                        if is_running { "square" } else { "play" },
+                        if is_running { "Stop" } else { "Start" },
+                        p,
+                    )
+                    .py(px(5.5))
+                    .px(px(11.))
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.toggle_service_async(cat_tog_run.clone(), cx);
+                    })),
+                ),
+        );
+    } else if cat == "phpmyadmin" {
+        let pma_installed = app.is_phpmyadmin_installed();
+        let pma_enabled = profile.phpmyadmin_enabled;
+        top_row = top_row.child(if !pma_installed {
+            div().child(
+                btn_primary_icon("pma-install", "download", "Install phpMyAdmin", p)
+                    .py(px(5.5))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        if let Some(pma_cat) =
+                            this.catalog.iter().find(|c| c.category == "phpmyadmin")
+                        {
+                            this.selected_catalog_ids.insert(pma_cat.id.clone());
+                        }
+                        this.catalog_filter = "db".into();
+                        this.add_runtime_tab = "catalog".into();
+                        this.active_modal = Some(ActiveModal::AddRuntime);
+                        cx.notify();
+                    })),
+            )
+        } else {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(toggle_switch("pma-toggle", pma_enabled, p).on_click(cx.listener(
+                    move |this, _ev, _w, cx| {
+                        if let Err(e) = this.core.toggle_phpmyadmin(!pma_enabled) {
+                            this.push_toast(ToastKind::Error, e, cx);
+                        } else {
+                            this.refresh_all(cx);
+                            this.push_toast(
+                                ToastKind::Success,
+                                "Updated phpMyAdmin alias. Reload web server to apply.",
+                                cx,
+                            );
+                        }
+                    },
+                )))
+                .child(
+                    btn_surface_icon("pma-regen", "rotate-ccw", "Regenerate Config", p)
+                        .py(px(5.5))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            match this.core.configure_phpmyadmin_now() {
+                                Ok(m) => this.push_toast(ToastKind::Success, m, cx),
+                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                            }
+                        })),
+                )
+                .child(
+                    btn_primary_icon("pma-open", "external-link", "Open", p)
+                        .py(px(5.5))
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.open_or_prompt_phpmyadmin(None, cx);
+                        })),
+                )
+        });
+    } else {
+        let cat_add = cat.to_string();
+        top_row = top_row.child(
+            btn_accent_soft("rt-cat-fetch", "download", "Fetch New Versions", p)
+                .py(px(5.5))
+                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                    this.catalog_filter = catalog_group_for_category(&cat_add).into();
+                    this.add_runtime_tab = "catalog".into();
+                    this.active_modal = Some(ActiveModal::AddRuntime);
+                    this.fetch_live_catalog_async(cx);
+                    cx.notify();
+                })),
+        );
+    }
+
+    engine_card = engine_card.child(top_row);
+
+    // Compact 1-line System Advisor footer inside the unified engine card
+    if let Some(guide) = app.recs.guidance.iter().find(|g| g.category == cat) {
+        let url = guide.official_url.clone();
+        engine_card = engine_card.child(
+            div()
+                .pt(px(9.))
+                .border_t_1()
+                .border_color(p.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(icon("info", 13., p.accent))
+                        .child(
+                            div()
                                 .flex_1()
                                 .min_w(px(0.))
-                                .gap(px(3.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .flex_wrap()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .child(SharedString::from(format!(
-                                                    "Recommended: {}",
-                                                    guide.recommended_build
-                                                ))),
-                                        )
-                                        .child(pill(
-                                            SharedString::from(format!(
-                                                "{} • {}",
-                                                app.recs.os_arch, app.recs.vc_runtime
-                                            )),
-                                            p.accent_soft,
-                                            p.accent,
-                                            p.accent,
-                                        )),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(p.muted)
-                                        .child(SharedString::from(guide.reason.clone())),
-                                ),
+                                .text_size(px(11.5))
+                                .text_color(p.muted)
+                                .child(SharedString::from(format!(
+                                    "Recommended: {} ({} • {})",
+                                    guide.recommended_build, app.recs.os_arch, app.recs.vc_runtime
+                                ))),
                         ),
                 )
                 .child(
-                    btn_surface_icon(
+                    btn_small_icon(
                         "rt-official-link",
                         "external-link",
-                        SharedString::from(format!("Official: {}", guide.official_label)),
+                        SharedString::from(guide.official_label.clone()),
                         p,
                     )
                     .on_click(cx.listener(move |_this, _ev, _w, _cx| {
@@ -221,313 +575,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         );
     }
 
-    // Service Configuration Card for daemon categories
-    let is_daemon = matches!(
-        cat,
-        "apache" | "nginx" | "mysql" | "postgresql" | "mongodb" | "redis" | "memcached" | "mailpit"
-    );
-    if is_daemon {
-        let default_port: u16 = match cat {
-            "apache" => 80,
-            "nginx" => 8080,
-            "mysql" => 3306,
-            "postgresql" => 5432,
-            "mongodb" => 27017,
-            "redis" => 6379,
-            "memcached" => 11211,
-            "mailpit" => 1025,
-            _ => 8080,
-        };
-        let svc_cfg = profile.services.get(cat).cloned().unwrap_or(ServicePortConfig {
-            enabled: false,
-            port: default_port,
-            ssl_port: None,
-            ssl_enabled: false,
-            ui_port: if cat == "mailpit" { Some(8025) } else { None },
-        });
-        let svc_status = app.services.iter().find(|s| s.id == cat);
-        let is_running = svc_status.map(|s| s.running).unwrap_or(false);
-        let cat_tog_en = cat.to_string();
-        let cat_tog_run = cat.to_string();
-        let cat_port_dec = cat.to_string();
-        let cat_port_inc = cat.to_string();
-        let data_hint = match cat {
-            "postgresql" => Some(format!("Data dir: {}\\data\\postgresql  (auto initdb on first start)", profile.root_dir)),
-            "mongodb" => Some(format!("Data dir: {}\\data\\mongodb  (auto dbpath on first start)", profile.root_dir)),
-            "mysql" => Some(format!("Data dir: {}  (MariaDB preferred by default)", profile.data_dir)),
-            "apache" => Some(format!("Config dir: {}\\etc\\apache2\\sites-enabled", profile.root_dir)),
-            "nginx" => Some(format!("Config dir: {}\\etc\\nginx\\sites-enabled", profile.root_dir)),
-            _ => None,
-        };
+    detail = detail.child(engine_card);
 
-        root = root.child(
-            card(p)
-                .px(px(16.))
-                .py(px(14.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(10.))
-                                .child(
-                                    div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text)
-                                        .child("Service Configuration"),
-                                )
-                                .child(if is_running {
-                                    pill("Running", p.success_soft, p.success, p.success)
-                                } else {
-                                    pill("Stopped", p.elevated, p.muted, p.border)
-                                }),
-                        )
-                        .when_some(data_hint, |el, h| {
-                            el.child(
-                                div()
-                                    .font_family("JetBrains Mono")
-                                    .text_size(px(11.5))
-                                    .text_color(p.muted)
-                                    .child(SharedString::from(h)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .flex_shrink_0()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .child(div().text_size(px(12.)).text_color(p.muted).child("Port"))
-                                .child(icon_btn("rt-port-dec", "minus", p).on_click(cx.listener(
-                                    move |this, _ev, _w, cx| {
-                                        let mut cfg = this.core.get_config();
-                                        let entry = cfg
-                                            .active_profile_mut()
-                                            .services
-                                            .entry(cat_port_dec.clone())
-                                            .or_insert(ServicePortConfig {
-                                                enabled: true,
-                                                port: default_port,
-                                                ssl_port: None,
-                                                ssl_enabled: false,
-                                                ui_port: None,
-                                            });
-                                        if entry.port > 1 {
-                                            entry.port -= 1;
-                                        }
-                                        let _ = this.core.save_config(cfg);
-                                        this.refresh_all(cx);
-                                    },
-                                )))
-                                .child(
-                                    div()
-                                        .font_family("JetBrains Mono")
-                                        .px(px(9.))
-                                        .py(px(4.))
-                                        .rounded(px(6.))
-                                        .bg(p.input_bg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .text_size(px(12.))
-                                        .text_color(p.text)
-                                        .child(SharedString::from(svc_cfg.port.to_string())),
-                                )
-                                .child(icon_btn("rt-port-inc", "plus", p).on_click(cx.listener(
-                                    move |this, _ev, _w, cx| {
-                                        let mut cfg = this.core.get_config();
-                                        let entry = cfg
-                                            .active_profile_mut()
-                                            .services
-                                            .entry(cat_port_inc.clone())
-                                            .or_insert(ServicePortConfig {
-                                                enabled: true,
-                                                port: default_port,
-                                                ssl_port: None,
-                                                ssl_enabled: false,
-                                                ui_port: None,
-                                            });
-                                        if entry.port < 65534 {
-                                            entry.port += 1;
-                                        }
-                                        let _ = this.core.save_config(cfg);
-                                        this.refresh_all(cx);
-                                    },
-                                ))),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(div().text_size(px(12.)).text_color(p.muted).child("Auto-Start"))
-                                .child(
-                                    toggle_switch("rt-svc-enable", svc_cfg.enabled, p).on_click(
-                                        cx.listener(move |this, _ev, _w, cx| {
-                                            let mut cfg = this.core.get_config();
-                                            let entry = cfg
-                                                .active_profile_mut()
-                                                .services
-                                                .entry(cat_tog_en.clone())
-                                                .or_insert(ServicePortConfig {
-                                                    enabled: false,
-                                                    port: default_port,
-                                                    ssl_port: None,
-                                                    ssl_enabled: false,
-                                                    ui_port: None,
-                                                });
-                                            entry.enabled = !entry.enabled;
-                                            let _ = this.core.save_config(cfg);
-                                            this.refresh_all(cx);
-                                        }),
-                                    ),
-                                ),
-                        )
-                        .child(
-                            btn_primary_icon(
-                                "rt-svc-run",
-                                if is_running { "square" } else { "play" },
-                                if is_running { "Stop" } else { "Start" },
-                                p,
-                            )
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.toggle_service_async(cat_tog_run.clone(), cx);
-                            })),
-                        ),
-                ),
-        );
-    }
-
-    // phpMyAdmin special controls
-    if cat == "phpmyadmin" {
-        let pma_installed = app.is_phpmyadmin_installed();
-        let pma_enabled = profile.phpmyadmin_enabled;
-        root = root.child(
-            card(p)
-                .px(px(16.))
-                .py(px(14.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(brand_icon("phpmyadmin", None, 36., p))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(8.))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .child("phpMyAdmin Web Alias (/phpmyadmin)"),
-                                        )
-                                        .child(if !pma_installed {
-                                            pill("Not installed", p.warning_soft, p.warning, p.warning)
-                                        } else if pma_enabled {
-                                            pill("Ready", p.success_soft, p.success, p.success)
-                                        } else {
-                                            pill("Disabled", p.elevated, p.muted, p.border)
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(p.muted)
-                                        .child(if pma_installed {
-                                            "Auto-mounted on Apache & Nginx with PHP 8.4 deprecation guard & local root login."
-                                        } else {
-                                            "Not installed in this workspace yet. Install phpMyAdmin to enable /phpmyadmin on Apache & Nginx."
-                                        }),
-                                ),
-                        ),
-                )
-                .child(if !pma_installed {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            btn_primary_icon("pma-install", "download", "Install phpMyAdmin", p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    if let Some(pma_cat) =
-                                        this.catalog.iter().find(|c| c.category == "phpmyadmin")
-                                    {
-                                        this.selected_catalog_ids.insert(pma_cat.id.clone());
-                                    }
-                                    this.add_runtime_tab = "catalog".into();
-                                    this.active_modal = Some(ActiveModal::AddRuntime);
-                                    cx.notify();
-                                })),
-                        )
-                } else {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            toggle_switch("pma-toggle", pma_enabled, p).on_click(cx.listener(
-                                move |this, _ev, _w, cx| {
-                                    if let Err(e) = this.core.toggle_phpmyadmin(!pma_enabled) {
-                                        this.push_toast(ToastKind::Error, e, cx);
-                                    } else {
-                                        this.refresh_all(cx);
-                                        this.push_toast(
-                                            ToastKind::Success,
-                                            "Updated phpMyAdmin alias. Reload web server to apply.",
-                                            cx,
-                                        );
-                                    }
-                                },
-                            )),
-                        )
-                        .child(
-                            btn_surface_icon("pma-regen", "rotate-ccw", "Regenerate Config", p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    match this.core.configure_phpmyadmin_now() {
-                                        Ok(m) => this.push_toast(ToastKind::Success, m, cx),
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                })),
-                        )
-                        .child(
-                            btn_primary_icon("pma-open", "external-link", "Open phpMyAdmin", p)
-                                .on_click(cx.listener(|this, _ev, _w, cx| {
-                                    this.open_or_prompt_phpmyadmin(None, cx);
-                                })),
-                        )
-                }),
-        );
-    }
-
-    // Installed versions grid
     let entries = match cat {
         "apache" => &app.discovery.apache,
         "php" => &app.discovery.php,
@@ -544,202 +593,90 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         _ => &app.discovery.apache,
     };
 
-    if entries.is_empty() {
-        root = root.child(
-            card(p)
-                .p(px(28.))
+    // Clean 2-tab switcher for PHP so Versions & php.ini/Extensions never crowd each other
+    let show_php_config = cat == "php" && app.php_subtab == "config" && !entries.is_empty();
+    if cat == "php" && !entries.is_empty() {
+        detail = detail.child(
+            div()
                 .flex()
-                .flex_col()
                 .items_center()
-                .gap(px(10.))
-                .child(brand_icon(cat, None, 44., p))
+                .gap(px(6.))
                 .child(
                     div()
-                        .text_size(px(14.))
+                        .id("php-sub-versions")
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .bg(if !show_php_config { p.accent } else { p.card })
+                        .border_1()
+                        .border_color(if !show_php_config { p.accent } else { p.border })
+                        .text_color(if !show_php_config { p.accent_text } else { p.text })
+                        .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(p.text)
-                        .child(SharedString::from(format!("No {cat} versions installed yet"))),
-                )
-                .child(
-                    btn_primary_icon("rt-empty-add", "download", "Download or Install Local ZIP", p)
-                        .on_click(cx.listener(|this, _ev, _w, cx| {
-                            this.active_modal = Some(ActiveModal::AddRuntime);
-                            cx.notify();
-                        })),
-                ),
-        );
-    } else {
-        let mut grid = div().flex().flex_wrap().gap(px(12.));
-        for entry in entries {
-            let fname = entry.folder_name.clone();
-            let path = entry.path.clone();
-            let path_rec = entry.path.clone();
-            let cat_act = cat.to_string();
-            let is_active = entry.is_active;
-
-            let c = card(p)
-                .w(px(300.))
-                .flex_grow()
-                .min_w(px(265.))
-                .p(px(14.))
-                .border_color(if is_active { p.accent } else { p.border })
-                .flex()
-                .flex_col()
-                .justify_between()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_start()
-                        .justify_between()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .items_start()
-                                .gap(px(10.))
-                                .flex_1()
-                                .min_w(px(0.))
-                                .child(brand_icon(cat, entry.engine.as_deref(), 36., p))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_col()
-                                        .min_w(px(0.))
-                                        .gap(px(3.))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(p.text)
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .child(SharedString::from(entry.folder_name.clone())),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .flex_wrap()
-                                                .gap(px(5.))
-                                                .child(
-                                                    div()
-                                                        .font_family("JetBrains Mono")
-                                                        .text_size(px(11.))
-                                                        .text_color(p.muted)
-                                                        .child(SharedString::from(format!(
-                                                            "v{}",
-                                                            entry.version
-                                                        ))),
-                                                )
-                                                .when_some(entry.thread_safe, |el, ts| {
-                                                    el.child(pill(
-                                                        if ts { "TS" } else { "NTS" },
-                                                        p.accent_soft,
-                                                        p.accent,
-                                                        p.accent,
-                                                    ))
-                                                })
-                                                .when_some(entry.engine.clone(), |el, eng| {
-                                                    el.child(pill(
-                                                        SharedString::from(eng.to_uppercase()),
-                                                        p.elevated,
-                                                        p.text_secondary,
-                                                        p.border,
-                                                    ))
-                                                }),
-                                        ),
-                                ),
-                        )
-                        .when(is_active, |el| {
-                            el.child(pill("Active", p.success_soft, p.success, p.success))
-                        }),
-                )
-                .child(
-                    div()
                         .flex()
                         .items_center()
-                        .flex_wrap()
                         .gap(px(6.))
-                        .when(!is_active, |el| {
-                            let f_act = fname.clone();
-                            let c_act = cat_act.clone();
-                            el.child(
-                                btn_primary_icon(
-                                    SharedString::from(format!("rt-use-{fname}")),
-                                    "check",
-                                    "Set Active",
-                                    p,
-                                )
-                                .py(px(4.5))
-                                .px(px(9.))
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    let res = if c_act == "phpmyadmin" {
-                                        this.core.set_active_phpmyadmin(&f_act)
-                                    } else {
-                                        this.core.set_active_version(&c_act, &f_act)
-                                    };
-                                    match res {
-                                        Ok(_) => {
-                                            this.refresh_all(cx);
-                                            this.push_toast(
-                                                ToastKind::Success,
-                                                format!("Activated {f_act}."),
-                                                cx,
-                                            );
-                                        }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                })),
-                            )
+                        .hover(move |s| {
+                            if !show_php_config {
+                                s.bg(p.accent_hover)
+                            } else {
+                                s.bg(p.hover)
+                            }
                         })
-                        .when(cat == "php", |el| {
-                            el.child(
-                                btn_small_icon(
-                                    SharedString::from(format!("rt-phprec-{fname}")),
-                                    "sparkles",
-                                    "Apply Recommended",
-                                    p,
-                                )
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    let prof = this.core.active_profile();
-                                    match runtime_installer::configure_php_ready(
-                                        Path::new(&path_rec),
-                                        Path::new(&prof.root_dir),
-                                    ) {
-                                        Ok(_) => {
-                                            this.selected_php_dir = path_rec.clone();
-                                            this.reload_php_ini(cx);
-                                            this.push_toast(
-                                                ToastKind::Success,
-                                                "Applied recommended php.ini & extensions.",
-                                                cx,
-                                            );
-                                        }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                })),
-                            )
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.php_subtab = "versions".into();
+                            cx.notify();
+                        }))
+                        .child(icon(
+                            "layers",
+                            13.,
+                            if !show_php_config { p.accent_text } else { p.muted },
+                        ))
+                        .child(SharedString::from(format!(
+                            "Installed Versions ({})",
+                            entries.len()
+                        ))),
+                )
+                .child(
+                    div()
+                        .id("php-sub-config")
+                        .px(px(12.))
+                        .py(px(6.))
+                        .rounded(px(8.))
+                        .cursor_pointer()
+                        .bg(if show_php_config { p.accent } else { p.card })
+                        .border_1()
+                        .border_color(if show_php_config { p.accent } else { p.border })
+                        .text_color(if show_php_config { p.accent_text } else { p.text })
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .hover(move |s| {
+                            if show_php_config {
+                                s.bg(p.accent_hover)
+                            } else {
+                                s.bg(p.hover)
+                            }
                         })
-                        .child(
-                            btn_small_icon(
-                                SharedString::from(format!("rt-dir-{fname}")),
-                                "folder-open",
-                                "Open Folder",
-                                p,
-                            )
-                            .on_click(cx.listener(move |_this, _ev, _w, _cx| {
-                                let _ = open_in_explorer(&path);
-                            })),
-                        ),
-                );
-            grid = grid.child(c);
-        }
-        root = root.child(grid);
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.php_subtab = "config".into();
+                            cx.notify();
+                        }))
+                        .child(icon(
+                            "sliders-horizontal",
+                            13.,
+                            if show_php_config { p.accent_text } else { p.muted },
+                        ))
+                        .child("php.ini & Extensions"),
+                ),
+        );
     }
 
-    // PHP INI & Extensions Editor Panel
-    if cat == "php" && !app.discovery.php.is_empty() {
+    if show_php_config {
+        // Focused PHP INI & Extensions panel
         let ext_q = app
             .ext_search_input
             .read(cx)
@@ -764,15 +701,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(icon("sliders-horizontal", 15., p.accent))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(p.text)
-                                    .child("php.ini & Extensions"),
-                            )
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .child(div().text_size(px(12.)).text_color(p.muted).child("Editing:"))
                             .children(app.discovery.php.iter().map(|r| {
                                 let rpath = r.path.clone();
                                 let sel = rpath == php_dir_cur;
@@ -786,13 +717,23 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     .text_color(if sel { p.accent_text } else { p.text })
                                     .text_size(px(11.5))
                                     .font_family("JetBrains Mono")
-                                    .hover(move |s| if sel { s.bg(p.accent_hover) } else { s.bg(p.hover) })
+                                    .hover(move |s| {
+                                        if sel {
+                                            s.bg(p.accent_hover)
+                                        } else {
+                                            s.bg(p.hover)
+                                        }
+                                    })
                                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                                         this.selected_php_dir = rpath.clone();
                                         this.reload_php_ini(cx);
                                         cx.notify();
                                     }))
-                                    .child(SharedString::from(format!("v{}", r.version)))
+                                    .child(SharedString::from(format!(
+                                        "v{} {}",
+                                        r.version,
+                                        if r.thread_safe == Some(true) { "TS" } else { "NTS" }
+                                    )))
                             })),
                     )
                     .child(
@@ -802,32 +743,29 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .gap(px(8.))
                             .child({
                                 let pdir = php_dir_cur.clone();
-                                btn_surface_icon(
-                                    "php-apply-rec",
-                                    "sparkles",
-                                    "Apply Recommended Defaults",
-                                    p,
-                                )
-                                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                    let prof = this.core.active_profile();
-                                    match runtime_installer::configure_php_ready(
-                                        Path::new(&pdir),
-                                        Path::new(&prof.root_dir),
-                                    ) {
-                                        Ok(_) => {
-                                            this.reload_php_ini(cx);
-                                            this.push_toast(
-                                                ToastKind::Success,
-                                                "Applied recommended PHP directives & extensions.",
-                                                cx,
-                                            );
+                                btn_surface_icon("php-apply-rec", "sparkles", "Recommended", p)
+                                    .py(px(5.5))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match runtime_installer::configure_php_ready(
+                                            Path::new(&pdir),
+                                            Path::new(&prof.root_dir),
+                                        ) {
+                                            Ok(_) => {
+                                                this.reload_php_ini(cx);
+                                                this.push_toast(
+                                                    ToastKind::Success,
+                                                    "Applied recommended PHP directives & extensions.",
+                                                    cx,
+                                                );
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                         }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
-                                }))
+                                    }))
                             })
                             .child(
                                 btn_primary_icon("php-save-ini", "save", "Save Directives", p)
+                                    .py(px(5.5))
                                     .on_click(cx.listener(|this, _ev, _w, cx| {
                                         this.save_php_ini_settings(cx);
                                     })),
@@ -900,13 +838,13 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .items_center()
                         .justify_between()
                         .gap(px(10.))
-                        .child(div().w(px(280.)).child(app.ext_search_input.clone()))
+                        .child(div().w(px(260.)).child(app.ext_search_input.clone()))
                         .child(
                             div()
                                 .text_size(px(11.5))
                                 .text_color(p.muted)
                                 .child(SharedString::from(format!(
-                                    "{} / {} enabled",
+                                    "{} / {} extensions enabled",
                                     ini.extensions.iter().filter(|e| e.enabled).count(),
                                     ini.extensions.len()
                                 ))),
@@ -956,8 +894,234 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 );
         }
 
-        root = root.child(php_panel);
+        detail = detail.child(php_panel);
+    } else if entries.is_empty() {
+        let cat_empty = cat.to_string();
+        detail = detail.child(
+            card(p)
+                .p(px(28.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.))
+                .child(brand_icon(cat, None, 40., p))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(SharedString::from(format!(
+                            "No {} versions installed yet",
+                            engine_display_name(cat)
+                        ))),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(p.muted)
+                        .child("Fetch the latest official build online or install from a local ZIP archive."),
+                )
+                .child(
+                    btn_primary_icon("rt-empty-add", "download", "Browse & Fetch Online", p)
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            this.catalog_filter = catalog_group_for_category(&cat_empty).into();
+                            this.add_runtime_tab = "catalog".into();
+                            this.active_modal = Some(ActiveModal::AddRuntime);
+                            if this.catalog_live_sources.is_none() {
+                                this.fetch_live_catalog_async(cx);
+                            }
+                            cx.notify();
+                        })),
+                ),
+        );
+    } else {
+        // Clean Compact Version List (1 calm row per installed build!)
+        let mut list = card(p).overflow_hidden().flex().flex_col().child(
+            div()
+                .px(px(15.))
+                .py(px(8.5))
+                .bg(p.elevated)
+                .border_b_1()
+                .border_color(p.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_size(px(10.5))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child(SharedString::from(format!(
+                    "INSTALLED VERSIONS ({})",
+                    entries.len()
+                )))
+                .child("ACTIONS"),
+        );
+
+        for entry in entries {
+            let fname = entry.folder_name.clone();
+            let path = entry.path.clone();
+            let path_rec = entry.path.clone();
+            let cat_act = cat.to_string();
+            let is_active = entry.is_active;
+
+            list = list.child(
+                div()
+                    .px(px(15.))
+                    .py(px(10.5))
+                    .border_b_1()
+                    .border_color(p.border)
+                    .bg(if is_active { p.accent_soft } else { gpui::rgba(0x00000000).into() })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(brand_icon(cat, entry.engine.as_deref(), 28., p))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .min_w(px(0.))
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(7.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(p.text)
+                                                    .overflow_hidden()
+                                                    .whitespace_nowrap()
+                                                    .child(SharedString::from(entry.folder_name.clone())),
+                                            )
+                                            .when(is_active, |el| {
+                                                el.child(pill("Active", p.success_soft, p.success, p.success))
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(
+                                                div()
+                                                    .font_family("JetBrains Mono")
+                                                    .text_size(px(11.))
+                                                    .text_color(p.muted)
+                                                    .child(SharedString::from(format!("v{}", entry.version))),
+                                            )
+                                            .when_some(entry.thread_safe, |el, ts| {
+                                                el.child(pill(
+                                                    if ts { "TS" } else { "NTS" },
+                                                    p.accent_soft,
+                                                    p.accent,
+                                                    p.accent,
+                                                ))
+                                            })
+                                            .when_some(entry.engine.clone().filter(|_| cat != "php"), |el, eng| {
+                                                el.child(pill(
+                                                    SharedString::from(eng.to_uppercase()),
+                                                    p.elevated,
+                                                    p.text_secondary,
+                                                    p.border,
+                                                ))
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .flex_shrink_0()
+                            .when(!is_active, |el| {
+                                let f_act = fname.clone();
+                                let c_act = cat_act.clone();
+                                el.child(
+                                    btn_primary_icon(
+                                        SharedString::from(format!("rt-use-{fname}")),
+                                        "check",
+                                        "Set Active",
+                                        p,
+                                    )
+                                    .py(px(4.5))
+                                    .px(px(9.5))
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let res = if c_act == "phpmyadmin" {
+                                            this.core.set_active_phpmyadmin(&f_act)
+                                        } else {
+                                            this.core.set_active_version(&c_act, &f_act)
+                                        };
+                                        match res {
+                                            Ok(_) => {
+                                                this.refresh_all(cx);
+                                                this.push_toast(
+                                                    ToastKind::Success,
+                                                    format!("Activated {f_act}."),
+                                                    cx,
+                                                );
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    })),
+                                )
+                            })
+                            .when(cat == "php", |el| {
+                                el.child(
+                                    btn_small_icon(
+                                        SharedString::from(format!("rt-phprec-{fname}")),
+                                        "sparkles",
+                                        "Recommended",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        let prof = this.core.active_profile();
+                                        match runtime_installer::configure_php_ready(
+                                            Path::new(&path_rec),
+                                            Path::new(&prof.root_dir),
+                                        ) {
+                                            Ok(_) => {
+                                                this.selected_php_dir = path_rec.clone();
+                                                this.reload_php_ini(cx);
+                                                this.push_toast(
+                                                    ToastKind::Success,
+                                                    "Applied recommended php.ini & extensions.",
+                                                    cx,
+                                                );
+                                            }
+                                            Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                        }
+                                    })),
+                                )
+                            })
+                            .child(
+                                icon_btn(SharedString::from(format!("rt-dir-{fname}")), "folder-open", p)
+                                    .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                        let _ = open_in_explorer(&path);
+                                    })),
+                            ),
+                    ),
+            );
+        }
+
+        detail = detail.child(list);
     }
 
-    root
+    root.child(
+        div()
+            .flex()
+            .items_start()
+            .gap(px(14.))
+            .child(rail)
+            .child(detail),
+    )
 }

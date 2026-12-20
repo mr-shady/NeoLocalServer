@@ -124,6 +124,7 @@ pub enum BgMsg {
     HostsLoaded(Result<HostsInfo, String>),
     ApacheFilesLoaded(Vec<ApacheConfigFile>, Option<(String, String)>),
     MigrationInventoryLoaded(Result<MigrationInventory, String>),
+    LiveCatalogLoaded(Result<(Vec<CatalogItem>, usize), String>),
     ClearBusy,
 }
 
@@ -169,6 +170,8 @@ pub struct NeoApp {
     pub hosts_info: Option<HostsInfo>,
     pub apache_files: Vec<ApacheConfigFile>,
     pub vhost_selected_path: Option<String>,
+    pub vhost_syntax_view: bool,
+    pub vhost_syntax_status: Option<(bool, String)>,
     pub update_info: Option<UpdateCheckResult>,
     pub changelog: Vec<ReleaseEntry>,
     pub laragon_detected: Option<String>,
@@ -177,6 +180,7 @@ pub struct NeoApp {
     pub active_page: Page,
     pub sites_view_grid: bool,
     pub runtime_category: String,
+    pub php_subtab: String, // "versions" | "config"
     pub selected_php_dir: String,
     pub php_ini: Option<PhpIniState>,
     pub debug_tab: DebugTab,
@@ -190,6 +194,9 @@ pub struct NeoApp {
     pub wizard_tab: String, // "laragon" | "online"
     pub wizard_laragon_cats: HashSet<String>,
     pub selected_catalog_ids: HashSet<String>,
+    pub catalog_filter: String, // "all" | "php" | "web" | "db" | "tools"
+    pub catalog_fetching: bool,
+    pub catalog_live_sources: Option<usize>,
     pub add_runtime_tab: String, // "catalog" | "local"
     pub local_install_category: String,
 
@@ -214,6 +221,7 @@ pub struct NeoApp {
     pub new_db_input: Entity<TextInput>,
     pub hosts_editor_input: Entity<TextInput>,
     pub vhost_editor_input: Entity<TextInput>,
+    pub vhost_search_input: Entity<TextInput>,
     pub bug_title_input: Entity<TextInput>,
     pub bug_desc_input: Entity<TextInput>,
     pub mig_dest_input: Entity<TextInput>,
@@ -299,7 +307,8 @@ impl NeoApp {
         let hosts_editor_input =
             cx.new(|cx| TextInput::new(cx, "Windows hosts content…", "", p).multiline(340.));
         let vhost_editor_input =
-            cx.new(|cx| TextInput::new(cx, "Apache config content…", "", p).multiline(340.));
+            cx.new(|cx| TextInput::new(cx, "Apache config content…", "", p).multiline(430.));
+        let vhost_search_input = cx.new(|cx| TextInput::new(cx, "Filter vhosts…", "", p));
         let bug_title_input = cx.new(|cx| TextInput::new(cx, "Short bug title…", "", p));
         let bug_desc_input =
             cx.new(|cx| TextInput::new(cx, "Reproduction steps / notes…", "", p).multiline(110.));
@@ -361,6 +370,10 @@ impl NeoApp {
         })
         .detach();
         cx.subscribe(&ext_search_input, |_this, _ent, _ev: &TextInputEvent, cx| {
+            cx.notify();
+        })
+        .detach();
+        cx.subscribe(&vhost_search_input, |_this, _ent, _ev: &TextInputEvent, cx| {
             cx.notify();
         })
         .detach();
@@ -458,12 +471,15 @@ impl NeoApp {
             hosts_info: None,
             apache_files: Vec::new(),
             vhost_selected_path: None,
+            vhost_syntax_view: false,
+            vhost_syntax_status: None,
             update_info: None,
             changelog,
             laragon_detected,
             active_page: Page::Dashboard,
             sites_view_grid: true,
             runtime_category: "apache".into(),
+            php_subtab: "versions".into(),
             selected_php_dir,
             php_ini,
             debug_tab: DebugTab::Logs,
@@ -475,6 +491,9 @@ impl NeoApp {
             wizard_tab,
             wizard_laragon_cats,
             selected_catalog_ids,
+            catalog_filter: "all".into(),
+            catalog_fetching: false,
+            catalog_live_sources: None,
             add_runtime_tab: "catalog".into(),
             local_install_category: "php".into(),
             new_site_template: "php".into(),
@@ -493,6 +512,7 @@ impl NeoApp {
             new_db_input,
             hosts_editor_input,
             vhost_editor_input,
+            vhost_search_input,
             bug_title_input,
             bug_desc_input,
             mig_dest_input,
@@ -534,6 +554,7 @@ impl NeoApp {
             &self.new_db_input,
             &self.hosts_editor_input,
             &self.vhost_editor_input,
+            &self.vhost_search_input,
             &self.bug_title_input,
             &self.bug_desc_input,
             &self.mig_dest_input,
@@ -904,6 +925,33 @@ impl NeoApp {
                     }
                     cx.notify();
                 }
+                BgMsg::LiveCatalogLoaded(res) => {
+                    self.catalog_fetching = false;
+                    match res {
+                        Ok((items, sources)) => {
+                            let count = items.len();
+                            self.catalog = items;
+                            self.catalog_live_sources = Some(sources);
+                            // Keep only selections that still exist & aren't already installed
+                            let disc_ref = &self.discovery;
+                            let cat_ref = &self.catalog;
+                            self.selected_catalog_ids.retain(|id| {
+                                cat_ref
+                                    .iter()
+                                    .find(|c| &c.id == id)
+                                    .map(|c| !Self::catalog_item_installed_in(disc_ref, c))
+                                    .unwrap_or(false)
+                            });
+                            self.push_toast(
+                                ToastKind::Success,
+                                format!("Loaded {count} latest builds from {sources} official server(s)."),
+                                cx,
+                            );
+                        }
+                        Err(e) => self.push_toast(ToastKind::Error, e, cx),
+                    }
+                    cx.notify();
+                }
                 BgMsg::ClearBusy => {
                     self.busy_label = None;
                     cx.notify();
@@ -1265,6 +1313,19 @@ impl NeoApp {
                 Err(e) => Err(e),
             };
             q.lock().unwrap().push(BgMsg::MigrationFinished(final_res));
+        });
+    }
+
+    pub fn fetch_live_catalog_async(&mut self, cx: &mut Context<Self>) {
+        if self.catalog_fetching {
+            return;
+        }
+        self.catalog_fetching = true;
+        cx.notify();
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let res = runtime_installer::fetch_live_online_catalog().await;
+            q.lock().unwrap().push(BgMsg::LiveCatalogLoaded(res));
         });
     }
 

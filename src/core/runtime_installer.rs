@@ -41,101 +41,123 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
         CatalogItem {
             id: "apache-2.4".into(),
             category: "apache".into(),
-            label: "Apache 2.4.66 (Win64 VS17)".into(),
-            version: "2.4.66".into(),
-            folder_name: "httpd-2.4.66-251206-win64-VS17".into(),
-            url: "https://www.apachelounge.com/download/VS17/binaries/httpd-2.4.66-251206-win64-VS17.zip".into(),
+            label: "Apache 2.4.72 (Win64 VS18)".into(),
+            version: "2.4.72".into(),
+            folder_name: "httpd-2.4.72-261209-Win64-VS18".into(),
+            url: "https://www.apachelounge.com/download/VS18/binaries/httpd-2.4.72-261209-Win64-VS18.zip".into(),
             note: "Default web server — HTTPS, .htaccess, auto Virtual Hosts & mod_php".into(),
             recommended: true,
             size_hint: "~12 MB".into(),
         },
         CatalogItem {
-            id: "php-8.4-ts".into(),
+            id: "php-8.6-ts".into(),
             category: "php".into(),
-            label: "PHP 8.4.5 (Thread Safe x64 VS17)".into(),
-            version: "8.4.5".into(),
-            folder_name: "php-8.4.5-Win32-vs17-x64".into(),
-            url: "https://windows.php.net/downloads/releases/archives/php-8.4.5-Win32-vs17-x64.zip".into(),
-            note: "Latest PHP — pairs natively with Apache mod_php".into(),
+            label: "PHP 8.6.1 (Thread Safe x64 VS18)".into(),
+            version: "8.6.1".into(),
+            folder_name: "php-8.6.1-Win32-vs18-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.6.1-Win32-vs18-x64.zip".into(),
+            note: "Newest PHP 8.6 — pairs natively with Apache mod_php".into(),
             recommended: true,
-            size_hint: "~31 MB".into(),
+            size_hint: "~34 MB".into(),
         },
         CatalogItem {
-            id: "php-8.3-ts".into(),
+            id: "php-8.6-nts".into(),
             category: "php".into(),
-            label: "PHP 8.3.16 (Thread Safe x64 VS16)".into(),
-            version: "8.3.16".into(),
-            folder_name: "php-8.3.16-Win32-vs16-x64".into(),
-            url: "https://windows.php.net/downloads/releases/archives/php-8.3.16-Win32-vs16-x64.zip".into(),
-            note: "LTS favorite for WordPress & Laravel with Apache".into(),
+            label: "PHP 8.6.1 (NTS x64 VS18)".into(),
+            version: "8.6.1".into(),
+            folder_name: "php-8.6.1-nts-Win32-vs18-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.6.1-nts-Win32-vs18-x64.zip".into(),
+            note: "Newest PHP 8.6 NTS — for Nginx FastCGI & Apache mod_fcgid".into(),
+            recommended: false,
+            size_hint: "~34 MB".into(),
+        },
+        CatalogItem {
+            id: "php-8.5-ts".into(),
+            category: "php".into(),
+            label: "PHP 8.5.14 (Thread Safe x64 VS17)".into(),
+            version: "8.5.14".into(),
+            folder_name: "php-8.5.14-Win32-vs17-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.5.14-Win32-vs17-x64.zip".into(),
+            note: "Stable PHP 8.5 TS — pairs natively with Apache mod_php".into(),
+            recommended: false,
+            size_hint: "~33 MB".into(),
+        },
+        CatalogItem {
+            id: "php-8.4-ts".into(),
+            category: "php".into(),
+            label: "PHP 8.4.29 (Thread Safe x64 VS17)".into(),
+            version: "8.4.29".into(),
+            folder_name: "php-8.4.29-Win32-vs17-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.4.29-Win32-vs17-x64.zip".into(),
+            note: "Widely supported PHP 8.4 TS — WordPress & Laravel ready".into(),
             recommended: true,
-            size_hint: "~30 MB".into(),
+            size_hint: "~33 MB".into(),
         },
         CatalogItem {
             id: "php-8.4-nts".into(),
             category: "php".into(),
-            label: "PHP 8.4.5 (NTS x64 VS17)".into(),
-            version: "8.4.5".into(),
-            folder_name: "php-8.4.5-nts-Win32-vs17-x64".into(),
-            url: "https://windows.php.net/downloads/releases/archives/php-8.4.5-nts-Win32-vs17-x64.zip".into(),
-            note: "Latest PHP NTS — for Nginx FastCGI & Apache mod_fcgid".into(),
+            label: "PHP 8.4.29 (NTS x64 VS17)".into(),
+            version: "8.4.29".into(),
+            folder_name: "php-8.4.29-nts-Win32-vs17-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.4.29-nts-Win32-vs17-x64.zip".into(),
+            note: "PHP 8.4 NTS — for Nginx FastCGI & Apache mod_fcgid".into(),
             recommended: false,
-            size_hint: "~31 MB".into(),
+            size_hint: "~33 MB".into(),
         },
         CatalogItem {
-            id: "php-8.3-nts".into(),
+            id: "php-8.3-ts".into(),
             category: "php".into(),
-            label: "PHP 8.3.16 (NTS x64 VS16)".into(),
-            version: "8.3.16".into(),
-            folder_name: "php-8.3.16-nts-Win32-vs16-x64".into(),
-            url: "https://windows.php.net/downloads/releases/archives/php-8.3.16-nts-Win32-vs16-x64.zip".into(),
-            note: "LTS NTS for Nginx FastCGI & mod_fcgid".into(),
+            label: "PHP 8.3.38 (Thread Safe x64 VS16)".into(),
+            version: "8.3.38".into(),
+            folder_name: "php-8.3.38-Win32-vs16-x64".into(),
+            url: "https://downloads.php.net/~windows/releases/php-8.3.38-Win32-vs16-x64.zip".into(),
+            note: "LTS favorite for legacy WordPress & Laravel projects".into(),
             recommended: false,
-            size_hint: "~30 MB".into(),
+            size_hint: "~33 MB".into(),
         },
         CatalogItem {
-            id: "mariadb-11.4".into(),
+            id: "mariadb-12.3".into(),
             category: "mysql".into(),
-            label: "MariaDB 11.4.5 LTS (WinX64)".into(),
-            version: "11.4.5".into(),
-            folder_name: "mariadb-11.4.5-winx64".into(),
-            url: "https://archive.mariadb.org/mariadb-11.4.5/winx64-packages/mariadb-11.4.5-winx64.zip".into(),
-            note: "Default database engine (LTS, fast, Laragon-compatible)".into(),
+            label: "MariaDB 12.3.4 (WinX64)".into(),
+            version: "12.3.4".into(),
+            folder_name: "mariadb-12.3.4-winx64".into(),
+            url: "https://downloads.mariadb.org/rest-api/mariadb/12.3.4/mariadb-12.3.4-winx64.zip".into(),
+            note: "Default database engine (fast, Laragon-compatible)".into(),
             recommended: true,
             size_hint: "~88 MB".into(),
         },
         CatalogItem {
             id: "phpmyadmin-5.2".into(),
             category: "phpmyadmin".into(),
-            label: "phpMyAdmin 5.2.2 (All Languages)".into(),
-            version: "5.2.2".into(),
+            label: "phpMyAdmin 5.2.3 (All Languages)".into(),
+            version: "5.2.3".into(),
             folder_name: "phpmyadmin".into(),
-            url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.2/phpMyAdmin-5.2.2-all-languages.zip".into(),
+            url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip".into(),
             note: "Web database manager auto-configured at /phpmyadmin".into(),
             recommended: true,
             size_hint: "~14 MB".into(),
         },
         CatalogItem {
-            id: "nginx-1.27".into(),
+            id: "nginx-1.31".into(),
             category: "nginx".into(),
-            label: "Nginx 1.27.4 (Windows)".into(),
-            version: "1.27.4".into(),
-            folder_name: "nginx-1.27.4".into(),
-            url: "https://nginx.org/download/nginx-1.27.4.zip".into(),
-            note: "Optional lightweight web server (pairs with PHP NTS)".into(),
+            label: "Nginx 1.31.9 (Windows)".into(),
+            version: "1.31.9".into(),
+            folder_name: "nginx-1.31.9".into(),
+            url: "https://nginx.org/download/nginx-1.31.9.zip".into(),
+            note: "Lightweight web server (pairs with PHP NTS FastCGI)".into(),
             recommended: false,
-            size_hint: "~2 MB".into(),
+            size_hint: "~3 MB".into(),
         },
         CatalogItem {
-            id: "mailpit-1.22".into(),
+            id: "mailpit-1.35".into(),
             category: "mailpit".into(),
-            label: "Mailpit 1.22.3 (Windows amd64)".into(),
-            version: "1.22.3".into(),
-            folder_name: "1.22.3".into(),
-            url: "https://github.com/axllent/mailpit/releases/download/v1.22.3/mailpit-windows-amd64.zip".into(),
+            label: "Mailpit 1.35.1 (Windows amd64)".into(),
+            version: "1.35.1".into(),
+            folder_name: "1.35.1".into(),
+            url: "https://github.com/axllent/mailpit/releases/download/v1.35.1/mailpit-windows-amd64.zip".into(),
             note: "Local SMTP catcher with Web UI on :8025".into(),
             recommended: false,
-            size_hint: "~11 MB".into(),
+            size_hint: "~12 MB".into(),
         },
         CatalogItem {
             id: "redis-5.0".into(),
@@ -171,6 +193,401 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             size_hint: "~320 MB".into(),
         },
     ]
+}
+
+/// Parses the official `https://downloads.php.net/~windows/releases/` HTML index into sorted x64 TS/NTS PHP builds.
+pub fn parse_php_windows_listing(html: &str) -> Vec<CatalogItem> {
+    let re = regex::Regex::new(r#"href="(php-(8\.\d+\.\d+)(-nts)?-Win32-(vs\d+)-x64\.zip)""#).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let mut found: Vec<(String, String, bool, String)> = Vec::new();
+    for cap in re.captures_iter(html) {
+        let zip_name = cap[1].to_string();
+        if !seen.insert(zip_name.clone()) {
+            continue;
+        }
+        let ver = cap[2].to_string();
+        let is_nts = cap.get(3).is_some();
+        let vs = cap[4].to_ascii_uppercase();
+        found.push((zip_name, ver, is_nts, vs));
+    }
+    // Sort newest PHP version first; within the same version put TS before NTS.
+    found.sort_by(|a, b| {
+        crate::discovery::cmp_versions(&b.1, &a.1).then_with(|| a.2.cmp(&b.2))
+    });
+
+    let newest_ver = found.first().map(|x| x.1.clone()).unwrap_or_default();
+    found
+        .into_iter()
+        .map(|(zip_name, ver, is_nts, vs)| {
+            let folder_name = zip_name.trim_end_matches(".zip").to_string();
+            let mode = if is_nts { "NTS" } else { "Thread Safe" };
+            let id = format!(
+                "php-{}-{}",
+                ver,
+                if is_nts { "nts" } else { "ts" }
+            );
+            CatalogItem {
+                id,
+                category: "php".into(),
+                label: format!("PHP {ver} ({mode} x64 {vs})"),
+                version: ver.clone(),
+                folder_name,
+                url: format!("https://downloads.php.net/~windows/releases/{zip_name}"),
+                note: if is_nts {
+                    "Live from downloads.php.net — Nginx FastCGI & Apache mod_fcgid".into()
+                } else {
+                    "Live from downloads.php.net — native Apache mod_php".into()
+                },
+                recommended: !is_nts && ver == newest_ver,
+                size_hint: "~33 MB".into(),
+            }
+        })
+        .collect()
+}
+
+/// Parses `https://nginx.org/download/` HTML index and returns the top 2 newest Windows ZIP builds.
+pub fn parse_nginx_download_listing(html: &str) -> Vec<CatalogItem> {
+    let re = regex::Regex::new(r#"href="(nginx-(1\.\d+\.\d+)\.zip)""#).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let mut vers: Vec<(String, String)> = Vec::new();
+    for cap in re.captures_iter(html) {
+        let zip_name = cap[1].to_string();
+        let ver = cap[2].to_string();
+        if seen.insert(ver.clone()) {
+            vers.push((zip_name, ver));
+        }
+    }
+    vers.sort_by(|a, b| crate::discovery::cmp_versions(&b.1, &a.1));
+    // Keep latest mainline + latest different minor (stable)
+    let mut picked: Vec<(String, String)> = Vec::new();
+    let mut minors = std::collections::HashSet::new();
+    for item in vers {
+        let minor: String = item.1.split('.').take(2).collect::<Vec<_>>().join(".");
+        if minors.insert(minor) {
+            picked.push(item);
+            if picked.len() >= 2 {
+                break;
+            }
+        }
+    }
+    picked
+        .into_iter()
+        .enumerate()
+        .map(|(idx, (zip_name, ver))| CatalogItem {
+            id: format!("nginx-{ver}"),
+            category: "nginx".into(),
+            label: format!(
+                "Nginx {ver} ({})",
+                if idx == 0 { "Latest" } else { "Stable" }
+            ),
+            version: ver.clone(),
+            folder_name: format!("nginx-{ver}"),
+            url: format!("https://nginx.org/download/{zip_name}"),
+            note: "Live from nginx.org — lightweight HTTP/HTTPS server for PHP NTS".into(),
+            recommended: false,
+            size_hint: "~3 MB".into(),
+        })
+        .collect()
+}
+
+/// Fetches the freshest available Windows builds concurrently from official upstream servers.
+/// Gracefully falls back to built-in entries for any upstream that is unreachable.
+pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(9))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) NeoLocalServer/2.0")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let c_php = client.clone();
+    let f_php = async move {
+        let html = c_php
+            .get("https://downloads.php.net/~windows/releases/")
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let items = parse_php_windows_listing(&html);
+        if items.is_empty() { None } else { Some(items) }
+    };
+
+    let c_ap = client.clone();
+    let f_apache = async move {
+        let html = c_ap
+            .get("https://www.apachelounge.com/download/")
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let re = regex::Regex::new(
+            r#"/download/(VS\d+)/binaries/(httpd-(2\.4\.\d+)-\d+-[Ww]in64-(VS\d+)\.zip)"#,
+        )
+        .ok()?;
+        let cap = re.captures(&html)?;
+        let vs_dir = cap[1].to_string();
+        let zip_name = cap[2].to_string();
+        let ver = cap[3].to_string();
+        let vs_tag = cap[4].to_string();
+        let folder = zip_name.trim_end_matches(".zip").to_string();
+        Some(CatalogItem {
+            id: format!("apache-{ver}"),
+            category: "apache".into(),
+            label: format!("Apache {ver} (Win64 {vs_tag})"),
+            version: ver,
+            folder_name: folder,
+            url: format!("https://www.apachelounge.com/download/{vs_dir}/binaries/{zip_name}"),
+            note: "Live from Apache Lounge — HTTPS, .htaccess, auto Virtual Hosts & mod_php".into(),
+            recommended: true,
+            size_hint: "~12 MB".into(),
+        })
+    };
+
+    let c_ng = client.clone();
+    let f_nginx = async move {
+        let html = c_ng
+            .get("https://nginx.org/download/")
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let items = parse_nginx_download_listing(&html);
+        if items.is_empty() { None } else { Some(items) }
+    };
+
+    let c_pma = client.clone();
+    let f_pma = async move {
+        let v: serde_json::Value = c_pma
+            .get("https://www.phpmyadmin.net/home_page/version.json")
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let ver = v.get("version")?.as_str()?.trim().to_string();
+        if ver.is_empty() {
+            return None;
+        }
+        Some(CatalogItem {
+            id: format!("phpmyadmin-{ver}"),
+            category: "phpmyadmin".into(),
+            label: format!("phpMyAdmin {ver} (All Languages)"),
+            version: ver.clone(),
+            folder_name: "phpmyadmin".into(),
+            url: format!(
+                "https://files.phpmyadmin.net/phpMyAdmin/{ver}/phpMyAdmin-{ver}-all-languages.zip"
+            ),
+            note: "Live from phpmyadmin.net — web database manager auto-mounted at /phpmyadmin".into(),
+            recommended: true,
+            size_hint: "~14 MB".into(),
+        })
+    };
+
+    let c_mdb = client.clone();
+    let f_mariadb = async move {
+        let root_json: serde_json::Value = c_mdb
+            .get("https://downloads.mariadb.org/rest-api/mariadb/")
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let majors = root_json.get("major_releases")?.as_array()?;
+        let stable = majors
+            .iter()
+            .find(|m| m.get("release_status").and_then(|s| s.as_str()) == Some("Stable"))?;
+        let major_id = stable.get("release_id")?.as_str()?;
+        let detail: serde_json::Value = c_mdb
+            .get(format!("https://downloads.mariadb.org/rest-api/mariadb/{major_id}/"))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let releases = detail.get("releases")?.as_object()?;
+        let (ver, rel_obj) = releases.iter().next()?;
+        let files = rel_obj.get("files")?.as_array()?;
+        let win_zip = files.iter().find(|f| {
+            f.get("file_name")
+                .and_then(|n| n.as_str())
+                .map(|n| n.ends_with("winx64.zip"))
+                .unwrap_or(false)
+        })?;
+        let fname = win_zip.get("file_name")?.as_str()?;
+        let raw_url = win_zip.get("file_download_url")?.as_str()?;
+        let https_url = raw_url.replacen("http://", "https://", 1);
+        Some(CatalogItem {
+            id: format!("mariadb-{ver}"),
+            category: "mysql".into(),
+            label: format!("MariaDB {ver} Stable (WinX64)"),
+            version: ver.clone(),
+            folder_name: fname.trim_end_matches(".zip").to_string(),
+            url: https_url,
+            note: "Live from mariadb.org — default Laragon-compatible SQL engine".into(),
+            recommended: true,
+            size_hint: "~88 MB".into(),
+        })
+    };
+
+    let c_mp = client.clone();
+    let f_mailpit = async move {
+        let rel: serde_json::Value = c_mp
+            .get("https://api.github.com/repos/axllent/mailpit/releases/latest")
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let tag = rel.get("tag_name")?.as_str()?;
+        let ver = tag.trim_start_matches('v').to_string();
+        let asset_url = rel
+            .get("assets")?
+            .as_array()?
+            .iter()
+            .find_map(|a| {
+                let n = a.get("name")?.as_str()?;
+                if n.eq_ignore_ascii_case("mailpit-windows-amd64.zip") {
+                    a.get("browser_download_url")?.as_str().map(String::from)
+                } else {
+                    None
+                }
+            })?;
+        Some(CatalogItem {
+            id: format!("mailpit-{ver}"),
+            category: "mailpit".into(),
+            label: format!("Mailpit {ver} (Windows amd64)"),
+            version: ver.clone(),
+            folder_name: ver,
+            url: asset_url,
+            note: "Live from GitHub — local SMTP catcher with Web UI on :8025".into(),
+            recommended: false,
+            size_hint: "~12 MB".into(),
+        })
+    };
+
+    let c_node = client.clone();
+    let f_node = async move {
+        let list: Vec<serde_json::Value> = c_node
+            .get("https://nodejs.org/dist/index.json")
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()?;
+        let mut out = Vec::new();
+        // Latest stable non-prerelease Current + latest LTS
+        let current = list.iter().find(|n| {
+            n.get("version")
+                .and_then(|v| v.as_str())
+                .map(|v| !v.contains('-'))
+                .unwrap_or(false)
+        });
+        let lts = list.iter().find(|n| {
+            n.get("lts").map(|l| l.is_string()).unwrap_or(false)
+                && n.get("version")
+                    .and_then(|v| v.as_str())
+                    .map(|v| !v.contains('-'))
+                    .unwrap_or(false)
+        });
+        for (entry_opt, tag) in [(lts, "LTS"), (current, "Current")] {
+            if let Some(entry) = entry_opt {
+                if let Some(vtag) = entry.get("version").and_then(|v| v.as_str()) {
+                    let ver = vtag.trim_start_matches('v').to_string();
+                    if out.iter().any(|x: &CatalogItem| x.version == ver) {
+                        continue;
+                    }
+                    let folder = format!("node-{vtag}-win-x64");
+                    out.push(CatalogItem {
+                        id: format!("nodejs-{ver}"),
+                        category: "nodejs".into(),
+                        label: format!("Node.js {ver} ({tag} Win64)"),
+                        version: ver,
+                        folder_name: folder.clone(),
+                        url: format!("https://nodejs.org/dist/{vtag}/{folder}.zip"),
+                        note: "Live from nodejs.org — portable Node.js + npm runtime".into(),
+                        recommended: false,
+                        size_hint: "~32 MB".into(),
+                    });
+                }
+            }
+        }
+        if out.is_empty() { None } else { Some(out) }
+    };
+
+    let (php_res, apache_res, nginx_res, pma_res, mdb_res, mailpit_res, node_res) =
+        tokio::join!(f_php, f_apache, f_nginx, f_pma, f_mariadb, f_mailpit, f_node);
+
+    let mut live_sources = 0usize;
+    let mut merged: Vec<CatalogItem> = Vec::new();
+    let fallback = get_runtime_catalog();
+
+    if let Some(ap) = apache_res {
+        live_sources += 1;
+        merged.push(ap);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "apache").cloned());
+    }
+
+    if let Some(phps) = php_res {
+        live_sources += 1;
+        merged.extend(phps);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "php").cloned());
+    }
+
+    if let Some(mdb) = mdb_res {
+        live_sources += 1;
+        merged.push(mdb);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "mysql").cloned());
+    }
+
+    if let Some(pma) = pma_res {
+        live_sources += 1;
+        merged.push(pma);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "phpmyadmin").cloned());
+    }
+
+    if let Some(ngs) = nginx_res {
+        live_sources += 1;
+        merged.extend(ngs);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "nginx").cloned());
+    }
+
+    if let Some(mp) = mailpit_res {
+        live_sources += 1;
+        merged.push(mp);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "mailpit").cloned());
+    }
+
+    if let Some(nodes) = node_res {
+        live_sources += 1;
+        merged.extend(nodes);
+    }
+
+    // Always retain Redis, PostgreSQL, MongoDB from curated catalog
+    for extra_cat in ["redis", "postgresql", "mongodb"] {
+        merged.extend(fallback.iter().filter(|c| c.category == extra_cat).cloned());
+    }
+
+    if live_sources == 0 {
+        return Err("Could not reach upstream servers. Showing built-in catalog.".into());
+    }
+    Ok((merged, live_sources))
 }
 
 /// Configures a newly installed PHP directory to be ready to use out of the box.
@@ -954,5 +1371,33 @@ mod tests {
         assert!(dest.join("conf/httpd.conf").is_file());
         assert!(!dest.join("Apache24").exists());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_live_php_and_nginx_directory_listings() {
+        let php_html = r#"
+            <a href="php-8.3.38-nts-Win32-vs16-x64.zip">php-8.3.38-nts</a>
+            <a href="php-8.6.1-Win32-vs18-x64.zip">php-8.6.1-ts</a>
+            <a href="php-8.6.1-nts-Win32-vs18-x64.zip">php-8.6.1-nts</a>
+            <a href="php-8.5.14-Win32-vs17-x64.zip">php-8.5.14-ts</a>
+        "#;
+        let phps = parse_php_windows_listing(php_html);
+        assert_eq!(phps.len(), 4);
+        assert_eq!(phps[0].version, "8.6.1");
+        assert!(phps[0].label.contains("Thread Safe"));
+        assert!(phps[0].recommended);
+        assert_eq!(phps[1].version, "8.6.1");
+        assert!(phps[1].label.contains("NTS"));
+        assert_eq!(phps[2].version, "8.5.14");
+
+        let ng_html = r#"
+            <a href="nginx-1.30.7.zip">1.30.7</a>
+            <a href="nginx-1.31.8.zip">1.31.8</a>
+            <a href="nginx-1.31.9.zip">1.31.9</a>
+        "#;
+        let ngs = parse_nginx_download_listing(ng_html);
+        assert_eq!(ngs.len(), 2);
+        assert_eq!(ngs[0].version, "1.31.9");
+        assert_eq!(ngs[1].version, "1.30.7");
     }
 }

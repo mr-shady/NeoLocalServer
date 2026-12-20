@@ -2,6 +2,11 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.4] - 2026-12-20
+- **Live Upstream Runtime Catalog (`Fetch Latest Online`)**: Pulls the newest official Windows builds live on demand from `downloads.php.net` (all PHP 8.x TS/NTS including **PHP 8.6.1** & **8.5.14**), `apachelounge.com` (Apache 2.4.72), `nginx.org` (Nginx 1.31.9), `mariadb.org` (MariaDB 12.3.4), `phpmyadmin.net` (5.2.3), GitHub Releases (Mailpit 1.35.1), and `nodejs.org` (LTS & Current), paired with quick category filters (`All | PHP | Web | Database | Tools & Node`).
+- **Upgraded Apache Virtual Hosts & `httpd.conf` Editor**: True split-pane modal with instant filename **search filter**, independently scrollable left file list, **fixed right editor** that stays pinned while browsing 30+ sites, **Syntax View** with line numbers and colorized Apache directives/tags/strings, and inline **`Test Syntax (httpd -t)`** validation badge.
+- **Redesigned Calm Master-Detail Runtimes Page**: Replaced the dense 2-row 12-pill wall with a clean grouped left engine rail (`CORE STACK` / `SERVICES` / `LANGUAGES`), a single unified engine control card, compact version rows, and dedicated PHP sub-tabs (`Installed Versions` vs `php.ini & Extensions`).
+
 ## [2.0.3] - 2026-12-20
 - **Single-Instance Guard (No Duplicate Processes / Tray Icons)**: Launching NeoLocalServer when it is already running now focuses/restores the existing window instead of spawning a second instance or duplicate system tray icon.
 - **Core Stack Green System Tray Beacon**: The system tray beacon now turns **Emerald Green** as soon as the 3 core pillars are active — Web Server (**Apache** or **Nginx**) + Database (**MariaDB/MySQL/PostgreSQL/MongoDB**) + **PHP** — even when optional services like Mailpit or Redis are stopped.

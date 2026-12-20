@@ -1,9 +1,9 @@
 use crate::core::bugs::{self, CreateBugInput};
-use crate::core::{database, hosts, open_url, runtime_installer, sites};
+use crate::core::{database, hosts, open_url, runtime_installer, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface, btn_surface_icon,
-    icon, pill, progress_bar, qr_canvas,
+    brand_icon, btn_accent_soft, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface,
+    btn_surface_icon, icon, pill, progress_bar, qr_canvas,
 };
 use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString};
 use std::path::Path;
@@ -392,13 +392,117 @@ fn render_stack_wizard(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     }
 }
 
+fn catalog_matches_filter(cat: &str, filter: &str) -> bool {
+    match filter {
+        "php" => cat == "php",
+        "web" => matches!(cat, "apache" | "nginx"),
+        "db" => matches!(cat, "mysql" | "postgresql" | "mongodb" | "phpmyadmin"),
+        "tools" => matches!(cat, "mailpit" | "redis" | "memcached" | "nodejs" | "python"),
+        _ => true,
+    }
+}
+
 fn render_catalog_selector(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     let p = app.palette();
+    let cur_filter = app.catalog_filter.clone();
+    let fetching = app.catalog_fetching;
+
+    let toolbar = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap(px(8.))
+        .pb(px(4.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(5.))
+                .children(
+                    [
+                        ("all", "All"),
+                        ("php", "PHP"),
+                        ("web", "Web"),
+                        ("db", "Database"),
+                        ("tools", "Tools & Node"),
+                    ]
+                    .into_iter()
+                    .map(|(fid, label)| {
+                        let active = cur_filter == fid;
+                        let fid_owned = fid.to_string();
+                        div()
+                            .id(SharedString::from(format!("cat-flt-{fid}")))
+                            .px(px(9.))
+                            .py(px(4.5))
+                            .rounded(px(7.))
+                            .cursor_pointer()
+                            .bg(if active { p.accent } else { p.elevated })
+                            .border_1()
+                            .border_color(if active { p.accent } else { p.border })
+                            .text_color(if active { p.accent_text } else { p.text })
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .hover(move |s| {
+                                if active {
+                                    s.bg(p.accent_hover)
+                                } else {
+                                    s.bg(p.hover)
+                                }
+                            })
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.catalog_filter = fid_owned.clone();
+                                cx.notify();
+                            }))
+                            .child(label)
+                    }),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .when_some(app.catalog_live_sources, |el, n| {
+                    el.child(pill(
+                        SharedString::from(format!("Live ({n} sources)")),
+                        p.success_soft,
+                        p.success,
+                        p.success,
+                    ))
+                })
+                .child(
+                    btn_accent_soft(
+                        "cat-fetch-live",
+                        "refresh-cw",
+                        if fetching {
+                            "Fetching Latest…"
+                        } else {
+                            "Fetch Latest Online"
+                        },
+                        p,
+                    )
+                    .py(px(4.5))
+                    .px(px(9.5))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.fetch_live_catalog_async(cx);
+                    })),
+                ),
+        );
+
+    let filtered: Vec<_> = app
+        .catalog
+        .iter()
+        .filter(|item| catalog_matches_filter(&item.category, &cur_filter))
+        .collect();
+
     div()
         .flex()
         .flex_col()
         .gap(px(6.))
-        .children(app.catalog.iter().map(|item| {
+        .child(toolbar)
+        .children(filtered.into_iter().map(|item| {
             let installed = app.is_catalog_item_installed(item);
             let selected = app.selected_catalog_ids.contains(&item.id);
             let id_owned = item.id.clone();
@@ -781,7 +885,7 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     ModalSpec {
         icon_name: "layers",
         title: "Add Runtime or Module".into(),
-        width_px: 700.0,
+        width_px: 760.0,
         body: body.into_any_element(),
         footer: Some(footer_col.child(footer_row).into_any_element()),
     }
@@ -1228,23 +1332,196 @@ fn render_hosts_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     }
 }
 
+fn render_apache_syntax_line(
+    line_no: usize,
+    raw: &str,
+    p: crate::ui::theme::Palette,
+) -> gpui::Div {
+    let trimmed = raw.trim_start();
+    let indent_len = raw.len().saturating_sub(trimmed.len());
+    let indent = &raw[..indent_len];
+
+    let mut content = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .font_family("JetBrains Mono")
+        .text_size(px(12.))
+        .line_height(px(19.));
+
+    if !indent.is_empty() {
+        content = content.child(div().whitespace_nowrap().child(SharedString::from(indent.to_string())));
+    }
+
+    if trimmed.is_empty() {
+        content = content.child(" ");
+    } else if trimmed.starts_with('#') {
+        content = content.child(
+            div()
+                .text_color(p.muted)
+                .child(SharedString::from(trimmed.to_string())),
+        );
+    } else if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        // Highlight <VirtualHost *:80>, <Directory "...">, </VirtualHost>, <IfModule ...>
+        content = content.child(
+            div()
+                .text_color(p.accent)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(trimmed.to_string())),
+        );
+    } else {
+        // Split directive keyword from arguments & colorize quoted strings / ${VARS}
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let kw = parts.next().unwrap_or("");
+        let rest = parts.next().unwrap_or("").trim_start();
+
+        content = content.child(
+            div()
+                .text_color(p.warning)
+                .font_weight(FontWeight::MEDIUM)
+                .mr(px(6.))
+                .child(SharedString::from(kw.to_string())),
+        );
+
+        if !rest.is_empty() {
+            let mut in_quote = false;
+            let mut buf = String::new();
+            let mut segments: Vec<(bool, String)> = Vec::new();
+            for ch in rest.chars() {
+                if ch == '"' {
+                    if in_quote {
+                        buf.push('"');
+                        segments.push((true, std::mem::take(&mut buf)));
+                        in_quote = false;
+                    } else {
+                        if !buf.is_empty() {
+                            segments.push((false, std::mem::take(&mut buf)));
+                        }
+                        buf.push('"');
+                        in_quote = true;
+                    }
+                } else {
+                    buf.push(ch);
+                }
+            }
+            if !buf.is_empty() {
+                segments.push((in_quote, buf));
+            }
+            for (is_str, seg) in segments {
+                let color = if is_str || seg.contains("${") {
+                    p.success
+                } else {
+                    p.text
+                };
+                content = content.child(div().text_color(color).child(SharedString::from(seg)));
+            }
+        }
+    }
+
+    div()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .px(px(10.))
+        .py(px(1.))
+        .hover(move |s| s.bg(p.elevated))
+        .child(
+            div()
+                .w(px(30.))
+                .flex_shrink_0()
+                .font_family("JetBrains Mono")
+                .text_size(px(11.))
+                .line_height(px(19.))
+                .text_color(p.muted)
+                .child(SharedString::from(format!("{line_no:>3}"))),
+        )
+        .child(content)
+}
+
 fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     let p = app.palette();
     let sel_path = app.vhost_selected_path.clone();
+    let query = app
+        .vhost_search_input
+        .read(cx)
+        .value()
+        .trim()
+        .to_ascii_lowercase();
+    let filtered_files: Vec<_> = app
+        .apache_files
+        .iter()
+        .filter(|f| query.is_empty() || f.name.to_ascii_lowercase().contains(&query))
+        .collect();
+    let total_files = app.apache_files.len();
+    let shown_files = filtered_files.len();
+    let sel_name = app
+        .apache_files
+        .iter()
+        .find(|f| sel_path.as_deref() == Some(f.path.as_str()))
+        .map(|f| f.name.clone())
+        .unwrap_or_else(|| "Select a config file".into());
+    let syntax_mode = app.vhost_syntax_view;
 
-    let body = div()
+    // Fixed-height split-pane so left file list scrolls independently while right editor stays strictly pinned!
+    let left_pane = div()
+        .w(px(262.))
+        .h_full()
+        .flex_shrink_0()
         .flex()
-        .gap(px(12.))
+        .flex_col()
+        .gap(px(8.))
         .child(
             div()
-                .w(px(210.))
+                .flex()
+                .flex_col()
+                .gap(px(5.))
                 .flex_shrink_0()
+                .child(app.vhost_search_input.clone())
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(px(2.))
+                        .text_size(px(11.))
+                        .text_color(p.muted)
+                        .child(SharedString::from(if query.is_empty() {
+                            format!("{total_files} config file(s)")
+                        } else {
+                            format!("Showing {shown_files} of {total_files}")
+                        }))
+                        .when(!query.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .id("vh-clear-search")
+                                    .text_color(p.accent)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.vhost_search_input
+                                            .update(cx, |i, cx| i.set_value(String::new(), cx));
+                                        cx.notify();
+                                    }))
+                                    .child("Clear"),
+                            )
+                        }),
+                ),
+        )
+        .child(
+            div()
+                .id("vh-file-list-scroll")
+                .flex_1()
+                .min_h(px(0.))
+                .overflow_y_scroll()
+                .pr(px(3.))
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .children(app.apache_files.iter().map(|f| {
+                .children(filtered_files.into_iter().map(|f| {
                     let active = sel_path.as_deref() == Some(f.path.as_str());
                     let fpath = f.path.clone();
+                    let ico = if f.kind == "main" { "settings" } else { "file-code" };
                     div()
                         .id(SharedString::from(format!("vh-f-{}", f.name)))
                         .px(px(9.))
@@ -1254,11 +1531,9 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                         .bg(if active { p.accent_soft } else { p.elevated })
                         .border_1()
                         .border_color(if active { p.accent } else { p.border })
-                        .font_family("JetBrains Mono")
-                        .text_size(px(11.5))
-                        .text_color(if active { p.accent } else { p.text })
-                        .overflow_hidden()
-                        .whitespace_nowrap()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
                         .hover(move |s| {
                             if active {
                                 s.bg(p.accent_soft_hover)
@@ -1269,15 +1544,203 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             if let Ok(text) = std::fs::read_to_string(&fpath) {
                                 this.vhost_selected_path = Some(fpath.clone());
+                                this.vhost_syntax_status = None;
                                 this.vhost_editor_input
                                     .update(cx, |i, cx| i.set_value(text, cx));
                                 cx.notify();
                             }
                         }))
-                        .child(SharedString::from(f.name.clone()))
+                        .child(icon(ico, 13., if active { p.accent } else { p.muted }))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .text_color(if active { p.accent } else { p.text })
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(f.name.clone())),
+                        )
                 })),
+        );
+
+    let editor_content = app.vhost_editor_input.read(cx).value().to_string();
+    let right_pane = div()
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(
+            // Editor Toolbar (filename + Edit/Syntax toggle + live httpd -t status)
+            div()
+                .flex_shrink_0()
+                .px(px(11.))
+                .py(px(7.))
+                .rounded(px(8.))
+                .bg(p.elevated)
+                .border_1()
+                .border_color(p.border)
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(7.))
+                        .flex_1()
+                        .min_w(px(0.))
+                        .child(icon("file-code", 13.5, p.accent))
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(sel_name)),
+                        )
+                        .when_some(app.vhost_syntax_status.clone(), |el, (ok, msg)| {
+                            let short = if ok {
+                                "Syntax OK".to_string()
+                            } else {
+                                msg.lines().next().unwrap_or("Syntax Error").chars().take(34).collect()
+                            };
+                            el.child(pill(
+                                SharedString::from(short),
+                                if ok { p.success_soft } else { p.danger_soft },
+                                if ok { p.success } else { p.danger },
+                                if ok { p.success } else { p.danger },
+                            ))
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .flex()
+                                .rounded(px(7.))
+                                .p(px(2.))
+                                .bg(p.input_bg)
+                                .border_1()
+                                .border_color(p.border)
+                                .child(
+                                    div()
+                                        .id("vh-mode-edit")
+                                        .px(px(8.))
+                                        .py(px(3.5))
+                                        .rounded(px(5.5))
+                                        .cursor_pointer()
+                                        .bg(if !syntax_mode { p.accent } else { gpui::rgba(0x00000000).into() })
+                                        .text_color(if !syntax_mode { p.accent_text } else { p.muted })
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.vhost_syntax_view = false;
+                                            cx.notify();
+                                        }))
+                                        .child("Edit"),
+                                )
+                                .child(
+                                    div()
+                                        .id("vh-mode-syntax")
+                                        .px(px(8.))
+                                        .py(px(3.5))
+                                        .rounded(px(5.5))
+                                        .cursor_pointer()
+                                        .bg(if syntax_mode { p.accent } else { gpui::rgba(0x00000000).into() })
+                                        .text_color(if syntax_mode { p.accent_text } else { p.muted })
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                                            this.vhost_syntax_view = true;
+                                            cx.notify();
+                                        }))
+                                        .child("Syntax View"),
+                                ),
+                        )
+                        .child(
+                            btn_small_icon("vh-check-syntax", "check", "Test Syntax", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    let prof = this.core.active_profile();
+                                    let disc = crate::discovery::discover_all(
+                                        Path::new(&prof.root_dir),
+                                        &prof.active_versions,
+                                    );
+                                    if let Some(ap) = services::find_active_runtime(
+                                        &disc.apache,
+                                        &prof.active_versions.apache,
+                                    ) {
+                                        let conf = prof.resolved_etc_dir().join("apache2/httpd.conf");
+                                        match services::test_apache_config(&ap.executable, &conf) {
+                                            Ok(out) => {
+                                                this.vhost_syntax_status = Some((true, out));
+                                                this.push_toast(
+                                                    ToastKind::Success,
+                                                    "Apache config syntax OK (httpd -t).",
+                                                    cx,
+                                                );
+                                            }
+                                            Err(err) => {
+                                                this.vhost_syntax_status = Some((false, err.clone()));
+                                                this.push_toast(ToastKind::Error, err, cx);
+                                            }
+                                        }
+                                    } else {
+                                        this.push_toast(
+                                            ToastKind::Error,
+                                            "Apache binary not found to run httpd -t.",
+                                            cx,
+                                        );
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                ),
         )
-        .child(div().flex_1().min_w(px(0.)).child(app.vhost_editor_input.clone()));
+        .child(if syntax_mode {
+            div()
+                .id("vh-syntax-preview")
+                .flex_1()
+                .min_h(px(0.))
+                .rounded(px(8.))
+                .bg(p.input_bg)
+                .border_1()
+                .border_color(p.border)
+                .overflow_y_scroll()
+                .py(px(8.))
+                .flex()
+                .flex_col()
+                .children(
+                    editor_content
+                        .lines()
+                        .enumerate()
+                        .map(|(i, line)| render_apache_syntax_line(i + 1, line, p)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h(px(0.))
+                .child(app.vhost_editor_input.clone())
+                .into_any_element()
+        });
+
+    let body = div()
+        .h(px(475.))
+        .flex()
+        .gap(px(12.))
+        .child(left_pane)
+        .child(right_pane);
 
     let footer = div()
         .flex()
@@ -1311,10 +1774,14 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                     let prof = this.core.active_profile();
                     match sites::save_apache_config_file(&prof, &path, &content) {
                         Ok(m) => {
+                            this.vhost_syntax_status = Some((true, "Syntax OK".into()));
                             this.push_toast(ToastKind::Success, m, cx);
                             this.reload_web_async(cx);
                         }
-                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                        Err(e) => {
+                            this.vhost_syntax_status = Some((false, e.clone()));
+                            this.push_toast(ToastKind::Error, e, cx);
+                        }
                     }
                 }),
             ),
@@ -1323,7 +1790,7 @@ fn render_vhost_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     ModalSpec {
         icon_name: "file-code",
         title: "Apache Virtual Hosts & httpd.conf".into(),
-        width_px: 840.0,
+        width_px: 940.0,
         body: body.into_any_element(),
         footer: Some(footer.into_any_element()),
     }
