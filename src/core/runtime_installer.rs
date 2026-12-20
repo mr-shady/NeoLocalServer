@@ -778,7 +778,13 @@ pub fn auto_configure_after_install(
             }
         }
         "phpmyadmin" => {
-            let pma_dir = bin.join("phpmyadmin");
+            let pma_dir = if folder_name.to_ascii_lowercase().starts_with("phpmyadmin")
+                && bin.join(folder_name).is_dir()
+            {
+                bin.join(folder_name)
+            } else {
+                bin.join("phpmyadmin")
+            };
             let port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
             let _ = configure_phpmyadmin_ready(&pma_dir, port, false);
             profile.phpmyadmin_enabled = true;
@@ -967,6 +973,104 @@ pub fn install_runtime_folder(
     Ok(format!("Imported {category}/{folder_name} ({copied} files)."))
 }
 
+/// Detects runtime `(category, sanitized_folder_name)` from a dropped/picked `.zip` archive
+/// using its filename first and peeking into ZIP entry headers (zero decompression) if ambiguous.
+pub fn detect_runtime_from_zip(zip_path: &Path) -> Result<(String, String), String> {
+    if !zip_path.is_file() {
+        return Err(format!("Archive not found: {}", zip_path.display()));
+    }
+    let stem_raw = zip_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("runtime")
+        .trim();
+    let folder_name: String = stem_raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_matches('.')
+        .to_string();
+    let folder_name = if folder_name.is_empty() {
+        "runtime".to_string()
+    } else {
+        folder_name.chars().take(90).collect()
+    };
+    let lower = stem_raw.to_ascii_lowercase();
+
+    let by_name = if lower.contains("phpmyadmin") {
+        Some("phpmyadmin")
+    } else if lower.starts_with("php-") || lower.starts_with("php_") || lower == "php" {
+        Some("php")
+    } else if lower.contains("httpd") || lower.contains("apache") {
+        Some("apache")
+    } else if lower.contains("nginx") {
+        Some("nginx")
+    } else if lower.contains("mariadb") || lower.contains("mysql") {
+        Some("mysql")
+    } else if lower.contains("redis") {
+        Some("redis")
+    } else if lower.contains("memcached") {
+        Some("memcached")
+    } else if lower.contains("mailpit") {
+        Some("mailpit")
+    } else if lower.contains("postgres") || lower.contains("pgsql") {
+        Some("postgresql")
+    } else if lower.contains("mongo") {
+        Some("mongodb")
+    } else if lower.starts_with("node-") || lower.contains("nodejs") {
+        Some("nodejs")
+    } else if lower.starts_with("python-") || lower.contains("python") {
+        Some("python")
+    } else {
+        None
+    };
+
+    if let Some(cat) = by_name {
+        return Ok((cat.to_string(), folder_name));
+    }
+
+    // Fallback: inspect ZIP table of contents (headers only, instant)
+    let file = File::open(zip_path).map_err(|e| format!("Failed to open archive: {e}"))?;
+    let archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let mut has_pma_cfg = false;
+    let mut has_index_php = false;
+    for i in 0..archive.len().min(600) {
+        let Ok(entry) = archive.name_for_index(i).ok_or(()) else {
+            continue;
+        };
+        let en = entry.replace('\\', "/").to_ascii_lowercase();
+        let base = en.rsplit('/').next().unwrap_or(&en);
+        match base {
+            "php.exe" | "php-cgi.exe" => return Ok(("php".into(), folder_name)),
+            "httpd.exe" => return Ok(("apache".into(), folder_name)),
+            "nginx.exe" => return Ok(("nginx".into(), folder_name)),
+            "mariadbd.exe" | "mysqld.exe" => return Ok(("mysql".into(), folder_name)),
+            "redis-server.exe" => return Ok(("redis".into(), folder_name)),
+            "memcached.exe" => return Ok(("memcached".into(), folder_name)),
+            "mailpit.exe" => return Ok(("mailpit".into(), folder_name)),
+            "postgres.exe" => return Ok(("postgresql".into(), folder_name)),
+            "mongod.exe" => return Ok(("mongodb".into(), folder_name)),
+            "node.exe" => return Ok(("nodejs".into(), folder_name)),
+            "python.exe" => return Ok(("python".into(), folder_name)),
+            "config.sample.inc.php" => has_pma_cfg = true,
+            "index.php" => has_index_php = true,
+            _ => {}
+        }
+    }
+    if has_pma_cfg && has_index_php {
+        return Ok(("phpmyadmin".into(), folder_name));
+    }
+    Err(format!(
+        "Could not auto-detect runtime type for '{stem_raw}.zip'. Select the engine manually in Add Runtime → Local Archive."
+    ))
+}
+
 pub fn install_runtime_from_zip<F>(
     profile: &Profile,
     category: &str,
@@ -980,7 +1084,12 @@ where
     validate_safe_name(category)?;
     validate_safe_name(folder_name)?;
     let dest = if category == "phpmyadmin" {
-        PathBuf::from(&profile.root_dir).join("bin").join("phpmyadmin")
+        let target_name = if folder_name.to_ascii_lowercase().starts_with("phpmyadmin") {
+            folder_name
+        } else {
+            "phpmyadmin"
+        };
+        PathBuf::from(&profile.root_dir).join("bin").join(target_name)
     } else {
         PathBuf::from(&profile.root_dir)
             .join("bin")
@@ -1498,5 +1607,34 @@ mod tests {
         assert_eq!(ngs.len(), 2);
         assert_eq!(ngs[0].version, "1.31.9");
         assert_eq!(ngs[1].version, "1.30.7");
+    }
+
+    #[test]
+    fn detects_runtime_category_from_zip_name_and_contents() {
+        let dir = std::env::temp_dir().join(format!("nls_zip_det_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Detection by filename
+        let p_php = dir.join("php-8.5.0-Win32-vs17-x64.zip");
+        fs::write(&p_php, b"stub").unwrap();
+        let (cat, folder) = detect_runtime_from_zip(&p_php).unwrap();
+        assert_eq!(cat, "php");
+        assert_eq!(folder, "php-8.5.0-Win32-vs17-x64");
+
+        // 2. Detection by internal ZIP entries when filename is generic
+        let p_generic = dir.join("my-custom-server.zip");
+        {
+            let f = File::create(&p_generic).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            zw.start_file("Apache24/bin/httpd.exe", opts).unwrap();
+            zw.write_all(b"stub").unwrap();
+            zw.finish().unwrap();
+        }
+        let (cat2, folder2) = detect_runtime_from_zip(&p_generic).unwrap();
+        assert_eq!(cat2, "apache");
+        assert_eq!(folder2, "my-custom-server");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

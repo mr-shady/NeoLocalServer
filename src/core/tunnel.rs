@@ -7,8 +7,10 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static CACHED_CLOUDFLARED: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
 
 const CLOUDFLARED_WIN64_URL: &str =
     "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe";
@@ -47,13 +49,36 @@ pub fn find_cloudflared(root_dir: &Path) -> Option<PathBuf> {
     if managed.is_file() {
         return Some(managed);
     }
+    let cache = CACHED_CLOUDFLARED.get_or_init(|| Mutex::new(None));
+    if let Ok(g) = cache.lock() {
+        if let Some(ref p) = *g {
+            if p.is_file() {
+                return Some(p.clone());
+            }
+        }
+    }
     #[cfg(windows)]
     {
+        for known in [
+            r"C:\Program Files (x86)\cloudflared\cloudflared.exe",
+            r"C:\Program Files\cloudflared\cloudflared.exe",
+        ] {
+            let p = PathBuf::from(known);
+            if p.is_file() {
+                if let Ok(mut g) = cache.lock() {
+                    *g = Some(p.clone());
+                }
+                return Some(p);
+            }
+        }
         if let Ok(out) = silent_cmd("where").arg("cloudflared").output() {
             if out.status.success() {
                 if let Some(first) = String::from_utf8_lossy(&out.stdout).lines().next() {
                     let p = PathBuf::from(first.trim());
                     if p.is_file() {
+                        if let Ok(mut g) = cache.lock() {
+                            *g = Some(p.clone());
+                        }
                         return Some(p);
                     }
                 }

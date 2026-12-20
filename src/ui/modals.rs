@@ -3,9 +3,11 @@ use crate::core::{database, hosts, open_url, runtime_installer, services, sites}
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
     brand_icon, btn_accent_soft, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface,
-    btn_surface_icon, icon, pill, progress_bar, qr_canvas,
+    btn_surface_icon, icon, pill, progress_bar, qr_canvas, render_markdown_notes,
 };
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, MouseButton, SharedString};
+use gpui::{
+    div, prelude::*, px, AnyElement, Context, ExternalPaths, FontWeight, MouseButton, SharedString,
+};
 use std::path::Path;
 
 struct ModalSpec {
@@ -669,6 +671,41 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
         let cur_cat = app.local_install_category.clone();
         body = body
             .child(
+                // Drag & Drop .ZIP dropzone (also works anywhere on the main window!)
+                div()
+                    .id("loc-zip-dropzone")
+                    .p(px(18.))
+                    .rounded(px(10.))
+                    .bg(p.input_bg)
+                    .border_2()
+                    .border_color(p.border_strong)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .drag_over::<ExternalPaths>(move |s, _, _, _| {
+                        s.bg(p.accent_soft).border_color(p.accent)
+                    })
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, _w, cx| {
+                        cx.stop_propagation();
+                        this.handle_dropped_paths(paths.paths(), true, cx);
+                    }))
+                    .child(icon("package", 24., p.accent))
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text)
+                            .child("Drag & drop any runtime .ZIP file here"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(p.muted)
+                            .child("Auto-detects PHP, Apache, Nginx, MariaDB, phpMyAdmin, Redis, Mailpit, Node.js, or Python — or drop anywhere on the app window."),
+                    ),
+            )
+            .child(
                 div()
                     .flex()
                     .flex_wrap()
@@ -741,39 +778,9 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                                         .value()
                                         .trim()
                                         .to_string();
-                                    let fname = if custom.is_empty() {
-                                        file.file_stem()
-                                            .and_then(|s| s.to_str())
-                                            .unwrap_or("runtime")
-                                            .to_string()
-                                    } else {
-                                        custom
-                                    };
+                                    let folder_opt = if custom.is_empty() { None } else { Some(custom) };
                                     let cat = this.local_install_category.clone();
-                                    let mut prof = this.core.active_profile();
-                                    let zpath = file.to_string_lossy().into_owned();
-                                    match runtime_installer::install_runtime_from_zip(
-                                        &prof,
-                                        &cat,
-                                        &zpath,
-                                        &fname,
-                                        |_| {},
-                                    ) {
-                                        Ok(msg) => {
-                                            let _ = runtime_installer::auto_configure_after_install(
-                                                &mut prof, &cat, &fname,
-                                            );
-                                            {
-                                                let mut cfg = this.core.config.lock().unwrap();
-                                                *cfg.active_profile_mut() = prof;
-                                                let _ = cfg.save();
-                                            }
-                                            this.active_modal = None;
-                                            this.refresh_all(cx);
-                                            this.push_toast(ToastKind::Success, msg, cx);
-                                        }
-                                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                    }
+                                    this.install_zip_async(file, Some(cat), folder_opt, cx);
                                 }
                             })),
                     )
@@ -1137,6 +1144,46 @@ fn render_tunnel_modal(
             )
             .into_any_element()
     } else {
+        let is_connecting = app
+            .busy_label
+            .as_deref()
+            .map(|b| b.starts_with("Opening public tunnel"))
+            .unwrap_or(false);
+        if is_connecting {
+            body = body.child(
+                div()
+                    .p(px(13.))
+                    .rounded(px(10.))
+                    .bg(p.accent_soft)
+                    .border_1()
+                    .border_color(p.accent)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(icon("radio", 15., p.accent))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.accent)
+                                    .child(SharedString::from(format!(
+                                        "Connecting {domain} to Cloudflare Quick Tunnel…"
+                                    ))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(p.text_secondary)
+                            .child("Usually takes 3–6 seconds. The public HTTPS URL & QR code will appear automatically."),
+                    ),
+            );
+        }
         div()
             .flex()
             .items_center()
@@ -1145,12 +1192,14 @@ fn render_tunnel_modal(
                 this.active_modal = None;
                 cx.notify();
             })))
-            .child(
+            .child(if is_connecting {
+                btn_surface_icon("tun-connecting", "radio", "Connecting…", p)
+            } else {
                 btn_primary_icon("tun-start-btn", "radio", "Start Public Quick Tunnel", p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.start_tunnel_async(sn.clone(), dom.clone(), cx);
-                    })),
-            )
+                    }))
+            })
             .into_any_element()
     };
 
@@ -1283,7 +1332,11 @@ fn render_hosts_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
             div()
                 .text_size(px(12.))
                 .text_color(p.muted)
-                .child(r"C:\Windows\System32\drivers\etc\hosts — prompts for UAC elevation automatically if needed."),
+                .child(if app.hosts_info.is_none() {
+                    r"Loading C:\Windows\System32\drivers\etc\hosts…"
+                } else {
+                    r"C:\Windows\System32\drivers\etc\hosts — prompts for UAC elevation automatically if needed."
+                }),
         )
         .child(app.hosts_editor_input.clone());
 
@@ -1863,17 +1916,24 @@ fn render_updates_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                     .gap(px(4.))
                     .child(
                         div()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.text)
-                            .child(SharedString::from(format!("v{} — {}", rel.version, rel.name))),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(pill(
+                                SharedString::from(format!("v{}", rel.version)),
+                                p.accent_soft,
+                                p.accent,
+                                p.accent,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.text)
+                                    .child(SharedString::from(rel.name.clone())),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(p.text_secondary)
-                            .child(SharedString::from(rel.notes.clone())),
-                    )
+                    .child(render_markdown_notes(&rel.notes, p))
             })),
     );
 

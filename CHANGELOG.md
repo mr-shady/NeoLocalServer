@@ -2,6 +2,13 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.7] - 2026-12-20
+- **Fixed External Apache Reload on phpMyAdmin Switch**: `reload_web_async` now detects running `External` Apache/Nginx instances (not only processes spawned in the current session), so activating **phpMyAdmin 5.2.3** vs **6.0.0-dev** immediately restarts Apache with the updated `/phpmyadmin` alias.
+- **Indestructible UI Event Poller (Fixes Empty Hosts Editor & Stuck Public Tunnel)**: Fixed a GPUI re-entrancy bug where opening a native Windows `FileDialog` could cause the 120ms background message poller to break permanently — preventing `Windows Hosts File Editor`, `App RAM`, and `Public Tunnel` completions from updating. Also added live `"Connecting…"` feedback inside the Public Tunnel modal, instant live URL + QR refresh on tunnel creation, and cached `cloudflared` lookup.
+- **Native Drag & Drop `.ZIP` Runtime Installer**: Drag any runtime `.zip` (PHP, Apache, Nginx, MariaDB/MySQL, phpMyAdmin, Redis, Memcached, Mailpit, PostgreSQL, MongoDB, Node.js, Python) anywhere onto the app window or into **Add Runtime → Local Archive** to auto-detect its engine from filename/contents, extract safely off the UI thread, and auto-configure ready to use.
+- **Default Sites View → List View**: `Sites` now opens directly in **List View** (with Grid toggle still 1 click away).
+- **Rich Styled Markdown Release Notes**: Rendered changelogs in **Settings → About & Updates** and the **Updates Modal** with native GPUI `StyledText` — structured accent bullets, semibold highlights, and accented inline code spans instead of raw `**` / backticks.
+
 ## [2.0.6] - 2026-12-20
 - **Zero-Freeze Performance & Instant Startup Architecture**:
   - Replaced repeated `netstat.exe -ano -p tcp` subprocess spawns with native Win32 **`GetExtendedTcpTable`** (`iphlpapi.dll`) kernel queries (~0.15ms, zero child process overhead).

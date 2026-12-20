@@ -4,7 +4,7 @@ use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
 use crate::ui::theme::THEMES;
 use crate::ui::widgets::{
     brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
-    icon_btn, pill, toggle_switch,
+    icon_btn, pill, render_markdown_notes, toggle_switch,
 };
 use gpui::{div, prelude::*, px, rgba, Context, FontWeight, SharedString};
 
@@ -1139,33 +1139,56 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.))
-                            .children(app.changelog.iter().take(4).map(|rel| {
+                            .gap(px(10.))
+                            .children(app.changelog.iter().take(5).map(|rel| {
                                 div()
-                                    .p(px(12.))
-                                    .rounded(px(9.))
+                                    .p(px(14.))
+                                    .rounded(px(10.))
                                     .bg(p.input_bg)
                                     .border_1()
                                     .border_color(p.border)
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.))
+                                    .gap(px(8.))
                                     .child(
                                         div()
-                                            .text_size(px(13.))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(p.text)
-                                            .child(SharedString::from(format!(
-                                                "v{} — {}",
-                                                rel.version, rel.name
-                                            ))),
+                                            .flex()
+                                            .items_center()
+                                            .justify_between()
+                                            .gap(px(8.))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(px(8.))
+                                                    .child(pill(
+                                                        SharedString::from(format!("v{}", rel.version)),
+                                                        p.accent_soft,
+                                                        p.accent,
+                                                        p.accent,
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(13.))
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(p.text)
+                                                            .child(SharedString::from(rel.name.clone())),
+                                                    ),
+                                            )
+                                            .when_some(
+                                                rel.published_at.clone().filter(|s| !s.is_empty()),
+                                                |el, dt| {
+                                                    el.child(
+                                                        div()
+                                                            .font_family("JetBrains Mono")
+                                                            .text_size(px(11.))
+                                                            .text_color(p.muted)
+                                                            .child(SharedString::from(dt)),
+                                                    )
+                                                },
+                                            ),
                                     )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(p.text_secondary)
-                                            .child(SharedString::from(rel.notes.clone())),
-                                    )
+                                    .child(render_markdown_notes(&rel.notes, p))
                             })),
                     ),
             );

@@ -1,8 +1,8 @@
 use crate::ui::assets::brand_asset_path;
 use crate::ui::theme::{site_avatar_colors, stack_badge_colors, Palette};
 use gpui::{
-    canvas, div, fill, img, prelude::*, px, rgba, svg, Bounds, Div, FontWeight, Hsla, ObjectFit,
-    PathBuilder, Point, SharedString, Stateful, Svg,
+    canvas, div, fill, img, prelude::*, px, rgba, svg, Bounds, Div, FontWeight, HighlightStyle,
+    Hsla, ObjectFit, PathBuilder, Point, SharedString, Stateful, StyledText, Svg,
 };
 use qrcode::{Color as QrColor, QrCode};
 
@@ -505,4 +505,177 @@ pub fn qr_canvas(payload: String, size_px: f32) -> impl IntoElement {
             .w(px(size_px))
             .h(px(size_px)),
         )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum MdKind {
+    Bold,
+    Code,
+}
+
+/// Strips inline Markdown (`**bold**` and `` `code` ``) and returns `(plain_text, style_ranges)`
+/// with exact UTF-8 byte ranges suitable for GPUI `StyledText`.
+fn parse_inline_markdown(input: &str) -> (String, Vec<(std::ops::Range<usize>, MdKind)>) {
+    let mut plain = String::with_capacity(input.len());
+    let mut ranges: Vec<(std::ops::Range<usize>, MdKind)> = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'*' {
+            if let Some(rel_end) = input[i + 2..].find("**") {
+                let inner = input[i + 2..i + 2 + rel_end].replace('`', "");
+                if !inner.is_empty() {
+                    let start = plain.len();
+                    plain.push_str(&inner);
+                    let end = plain.len();
+                    ranges.push((start..end, MdKind::Bold));
+                    i += 2 + rel_end + 2;
+                    continue;
+                }
+            }
+        }
+        if bytes[i] == b'`' {
+            if let Some(rel_end) = input[i + 1..].find('`') {
+                let inner = &input[i + 1..i + 1 + rel_end];
+                if !inner.is_empty() {
+                    let start = plain.len();
+                    plain.push_str(inner);
+                    let end = plain.len();
+                    ranges.push((start..end, MdKind::Code));
+                    i += 1 + rel_end + 1;
+                    continue;
+                }
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        plain.push(ch);
+        i += ch.len_utf8();
+    }
+    (plain, ranges)
+}
+
+/// Renders Markdown release notes cleanly using GPUI `StyledText` with native word wrapping,
+/// structured bullet dots, semibold highlights, and accented inline code spans.
+pub fn render_markdown_notes(notes: &str, p: Palette) -> Div {
+    let bold_style = HighlightStyle {
+        color: Some(p.text),
+        font_weight: Some(FontWeight::SEMIBOLD),
+        ..Default::default()
+    };
+    let code_style = HighlightStyle {
+        color: Some(p.accent),
+        background_color: Some(p.accent_soft),
+        ..Default::default()
+    };
+
+    let mut container = div().flex().flex_col().gap(px(5.5));
+    for raw_line in notes.lines() {
+        let trimmed_end = raw_line.trim_end();
+        if trimmed_end.trim().is_empty() {
+            continue;
+        }
+        let leading_spaces = trimmed_end.len() - trimmed_end.trim_start().len();
+        let trimmed = trimmed_end.trim_start();
+
+        let (is_bullet, is_sub, is_heading, body_text) =
+            if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
+                (true, leading_spaces >= 2, false, rest)
+            } else if let Some(rest) = trimmed
+                .strip_prefix("### ")
+                .or_else(|| trimmed.strip_prefix("## "))
+                .or_else(|| trimmed.strip_prefix("# "))
+            {
+                (false, false, true, rest)
+            } else {
+                (false, false, false, trimmed)
+            };
+
+        let (plain, raw_ranges) = parse_inline_markdown(body_text);
+        let highlights: Vec<(std::ops::Range<usize>, HighlightStyle)> = raw_ranges
+            .into_iter()
+            .map(|(r, k)| {
+                (
+                    r,
+                    match k {
+                        MdKind::Bold => bold_style,
+                        MdKind::Code => code_style,
+                    },
+                )
+            })
+            .collect();
+
+        if is_heading {
+            container = container.child(
+                div()
+                    .mt(px(3.))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text)
+                    .child(SharedString::from(plain)),
+            );
+        } else if is_bullet {
+            let dot = if is_sub {
+                div()
+                    .w(px(4.5))
+                    .h(px(4.5))
+                    .mt(px(6.5))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(p.muted)
+                    .flex_shrink_0()
+            } else {
+                div()
+                    .w(px(5.))
+                    .h(px(5.))
+                    .mt(px(6.5))
+                    .rounded_full()
+                    .bg(p.accent)
+                    .flex_shrink_0()
+            };
+            container = container.child(
+                div()
+                    .pl(px(if is_sub { 16. } else { 2. }))
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .child(dot)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_size(px(12.))
+                            .line_height(px(18.))
+                            .text_color(p.text_secondary)
+                            .child(StyledText::new(plain).with_highlights(highlights)),
+                    ),
+            );
+        } else {
+            container = container.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(p.text_secondary)
+                    .child(StyledText::new(plain).with_highlights(highlights)),
+            );
+        }
+    }
+    container
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_markdown_inline_bold_and_code_ranges() {
+        let (plain, ranges) =
+            parse_inline_markdown("**Zero-Freeze**: Replaced `netstat.exe` with native API.");
+        assert_eq!(plain, "Zero-Freeze: Replaced netstat.exe with native API.");
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(&plain[ranges[0].0.clone()], "Zero-Freeze");
+        assert_eq!(ranges[0].1, MdKind::Bold);
+        assert_eq!(&plain[ranges[1].0.clone()], "netstat.exe");
+        assert_eq!(ranges[1].1, MdKind::Code);
+    }
 }

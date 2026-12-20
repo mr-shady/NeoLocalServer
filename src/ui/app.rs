@@ -26,8 +26,8 @@ use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
 use crate::ui::widgets::{brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, status_dot};
 use gpui::{
-    div, prelude::*, px, rgba, ClipboardItem, Context, Entity, FontWeight, MouseButton,
-    SharedString, Window,
+    div, prelude::*, px, rgba, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
+    MouseButton, SharedString, Window,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -451,7 +451,7 @@ impl NeoApp {
             viewport_w: 1260.0,
             viewport_h: 800.0,
             active_page: Page::Dashboard,
-            sites_view_grid: true,
+            sites_view_grid: false,
             runtime_category: "apache".into(),
             php_subtab: "versions".into(),
             selected_php_dir,
@@ -871,13 +871,18 @@ impl NeoApp {
     }
 
     fn start_timers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Fast 120ms poller for background messages, toasts expiry, and system tray events
+        // Fast 120ms poller for background messages, toasts expiry, and system tray events.
+        // Never break on transient `update_in` re-entrancy errors (e.g. while a native Windows
+        // FileDialog is open); only exit once the `NeoApp` entity is actually dropped.
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(120))
                     .await;
-                let keep_going = this.update_in(cx, |app, window, cx| {
+                if this.upgrade().is_none() {
+                    break;
+                }
+                let _ = this.update_in(cx, |app, window, cx| {
                     app.drain_bg_messages(cx);
                     app.poll_tray_events(window, cx);
                     // Expire toasts after 5.5s
@@ -888,9 +893,6 @@ impl NeoApp {
                         cx.notify();
                     }
                 });
-                if keep_going.is_err() {
-                    break;
-                }
             }
         })
         .detach();
@@ -1010,6 +1012,11 @@ impl NeoApp {
                 BgMsg::TunnelFinished(res) => {
                     self.busy_label = None;
                     self.tunnel_progress = None;
+                    // Refresh tunnel_status synchronously (fast in-memory map + cached cloudflared path)
+                    // so an open Public Tunnel modal flips to the live URL & QR code immediately.
+                    let root = self.config.active_profile().root_dir.clone();
+                    self.tunnel_status =
+                        tunnel::collect_tunnel_status(Path::new(&root), &self.core.tunnels);
                     match res {
                         Ok(m) => self.push_toast(ToastKind::Success, m, cx),
                         Err(e) => self.push_toast(ToastKind::Error, e, cx),
@@ -1268,21 +1275,28 @@ impl NeoApp {
     }
 
     pub fn reload_web_async(&mut self, cx: &mut Context<Self>) {
+        self.busy_label = Some("Reloading web server…".into());
+        cx.notify();
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
-        cx.notify();
-        runtime().spawn_blocking(move || {
+        std::thread::spawn(move || {
             let profile = core.active_profile();
             let mut running = core.services.lock().unwrap();
-            let res = if running.contains_key("apache") {
+            // Check live port/external statuses too so External Apache/Nginx also reloads cleanly
+            // when switching phpMyAdmin, PHP versions, or SSL/VHosts!
+            let statuses = services::collect_statuses(&profile, &mut running);
+            let ap_up = statuses.iter().any(|s| s.id == "apache" && s.running);
+            let ng_up = statuses.iter().any(|s| s.id == "nginx" && s.running);
+            let res = if ap_up {
                 services::reload_service("apache", &profile, &mut running)
-            } else if running.contains_key("nginx") {
+            } else if ng_up {
                 services::reload_service("nginx", &profile, &mut running)
             } else {
                 Err("No web server is currently running.".into())
             };
             drop(running);
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
                 Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
@@ -1427,7 +1441,7 @@ impl NeoApp {
 
     pub fn load_hosts_async(&self) {
         let q = Arc::clone(&self.bg_queue);
-        runtime().spawn_blocking(move || {
+        std::thread::spawn(move || {
             let res = hosts::read_hosts_file(&hosts::default_hosts_path());
             q.lock().unwrap().push(BgMsg::HostsLoaded(res));
         });
@@ -1656,7 +1670,7 @@ impl NeoApp {
         cx.notify();
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
-        runtime().spawn_blocking(move || {
+        std::thread::spawn(move || {
             let profile = core.active_profile();
             let ap_on = profile.services.get("apache").map(|s| s.enabled).unwrap_or(false);
             let port = if ap_on {
@@ -1674,6 +1688,123 @@ impl NeoApp {
             .map(|info| format!("Live public URL: {}", info.public_url));
             q.lock().unwrap().push(BgMsg::TunnelFinished(res));
         });
+    }
+
+    /// Installs a `.zip` runtime archive off the UI thread (used by both OS drag-and-drop and Local Archive picker).
+    pub fn install_zip_async(
+        &mut self,
+        zip_path: std::path::PathBuf,
+        category_override: Option<String>,
+        folder_override: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let (cat, fname) = match category_override {
+            Some(c) => {
+                let f = folder_override.unwrap_or_else(|| {
+                    zip_path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("runtime")
+                        .to_string()
+                });
+                (c, f)
+            }
+            None => match runtime_installer::detect_runtime_from_zip(&zip_path) {
+                Ok((c, detected)) => (c, folder_override.unwrap_or(detected)),
+                Err(e) => {
+                    self.push_toast(ToastKind::Error, e, cx);
+                    return;
+                }
+            },
+        };
+        self.busy_label = Some(format!("Installing {cat}/{fname}…"));
+        self.install_progress = Some(InstallProgress {
+            item_id: fname.clone(),
+            task: format!("{cat}/{fname}"),
+            stage: "extracting".into(),
+            percent: 15,
+            message: format!("Extracting {fname}…"),
+        });
+        cx.notify();
+
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        let zstr = zip_path.to_string_lossy().into_owned();
+        std::thread::spawn(move || {
+            let mut prof = core.active_profile();
+            let q_prog = Arc::clone(&q);
+            let res = runtime_installer::install_runtime_from_zip(
+                &prof,
+                &cat,
+                &zstr,
+                &fname,
+                move |prog| {
+                    q_prog.lock().unwrap().push(BgMsg::InstallProgress(prog));
+                },
+            );
+            let final_res = match res {
+                Ok(msg) => {
+                    let _ = runtime_installer::auto_configure_after_install(&mut prof, &cat, &fname);
+                    {
+                        let mut cfg = core.config.lock().unwrap();
+                        *cfg.active_profile_mut() = prof.clone();
+                        let _ = cfg.save();
+                    }
+                    // Reload running web server if php/apache/nginx/phpmyadmin was installed
+                    if matches!(cat.as_str(), "php" | "apache" | "nginx" | "phpmyadmin") {
+                        let mut running = core.services.lock().unwrap();
+                        let statuses = services::collect_statuses(&prof, &mut running);
+                        if statuses.iter().any(|s| s.id == "apache" && s.running) {
+                            let _ = services::reload_service("apache", &prof, &mut running);
+                        } else if statuses.iter().any(|s| s.id == "nginx" && s.running) {
+                            let _ = services::reload_service("nginx", &prof, &mut running);
+                        }
+                    }
+                    Ok(format!("{msg} Ready to use."))
+                }
+                Err(e) => Err(e),
+            };
+            q.lock().unwrap().push(BgMsg::InstallFinished(final_res));
+        });
+    }
+
+    pub fn handle_dropped_paths(
+        &mut self,
+        paths: &[std::path::PathBuf],
+        use_modal_category: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(zip_path) = paths.iter().find(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("zip"))
+                .unwrap_or(false)
+        }) else {
+            self.push_toast(
+                ToastKind::Info,
+                "Drop a .zip runtime archive (PHP, Apache, Nginx, MariaDB, phpMyAdmin, Redis, etc.) to install.",
+                cx,
+            );
+            return;
+        };
+        let (cat_opt, folder_opt) = if use_modal_category {
+            let custom = self
+                .local_folder_name_input
+                .read(cx)
+                .value()
+                .trim()
+                .to_string();
+            let auto_cat = runtime_installer::detect_runtime_from_zip(zip_path)
+                .map(|(c, _)| c)
+                .unwrap_or_else(|_| self.local_install_category.clone());
+            (
+                Some(auto_cat),
+                if custom.is_empty() { None } else { Some(custom) },
+            )
+        } else {
+            (None, None)
+        };
+        self.install_zip_async(zip_path.clone(), cat_opt, folder_opt, cx);
     }
 
     pub fn stop_tunnel_action(&mut self, site_name: &str, cx: &mut Context<Self>) {
@@ -2815,6 +2946,10 @@ impl Render for NeoApp {
             .font_family("Inter")
             .relative()
             .flex()
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_2().border_color(p.accent))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _w, cx| {
+                this.handle_dropped_paths(paths.paths(), false, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, ev: &gpui::MouseDownEvent, _w, cx| {

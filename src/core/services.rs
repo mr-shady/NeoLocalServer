@@ -854,6 +854,7 @@ pub fn start_service(
             test_apache_config(&rt.executable, &conf)?;
             let mut cmd = silent_cmd(&rt.executable);
             cmd.args(["-f", &conf.to_string_lossy()])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
             // Prepend active PHP dir to PATH so Apache resolves matching PHP DLLs (never stale Laragon PHP on global PATH).
