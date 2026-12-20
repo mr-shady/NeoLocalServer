@@ -1,9 +1,10 @@
 use crate::config::{build_laragon_linked_profile, Profile};
-use crate::discovery::discover_all;
+use crate::discovery::{discover_all, discover_all_with_pma};
 use crate::util::dir_stats;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +50,12 @@ pub struct MigrationProgress {
     pub step: String,
     pub percent: u8,
     pub message: String,
+    #[serde(default)]
+    pub files_copied: usize,
+    #[serde(default)]
+    pub bytes_copied: u64,
+    #[serde(default)]
+    pub current_item: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,16 +313,21 @@ pub fn inspect_migration_source(path_str: &str) -> Result<MigrationInventory, St
     Ok(inv)
 }
 
-fn copy_dir_skipping_locks(
+fn copy_dir_skipping_locks<F>(
     src: &Path,
     dst: &Path,
-) -> (usize, u64, usize) {
+    mut on_tick: F,
+) -> (usize, u64, usize)
+where
+    F: FnMut(usize, u64, &str),
+{
     let mut copied = 0usize;
     let mut bytes = 0u64;
     let mut skipped = 0usize;
     if !src.is_dir() {
         return (0, 0, 0);
     }
+    let mut last_emit = Instant::now();
     for entry in WalkDir::new(src).follow_links(false).into_iter().flatten() {
         let p = entry.path();
         let Ok(rel) = p.strip_prefix(src) else {
@@ -350,6 +362,15 @@ fn copy_dir_skipping_locks(
                 skipped += 1;
             }
         }
+        if last_emit.elapsed() >= Duration::from_millis(140) || copied % 50 == 0 {
+            let label = rel
+                .components()
+                .next()
+                .map(|c| c.as_os_str().to_string_lossy().into_owned())
+                .unwrap_or_default();
+            on_tick(copied, bytes, &label);
+            last_emit = Instant::now();
+        }
     }
     (copied, bytes, skipped)
 }
@@ -358,6 +379,17 @@ fn copy_dir_skipping_locks(
 pub fn perform_copy_migration(
     req: &MigrationRequest,
     mut on_progress: impl FnMut(&str, u8, &str),
+) -> Result<MigrationSummary, String> {
+    perform_copy_migration_detailed(req, |prog| {
+        on_progress(&prog.step, prog.percent, &prog.message);
+    })
+}
+
+/// Copy migration with real-time per-file progress and clean destination vhost/SSL regeneration
+/// (never copies stale hardcoded Laragon `sites-enabled` or SSL certs into the new workspace).
+pub fn perform_copy_migration_detailed(
+    req: &MigrationRequest,
+    mut on_progress: impl FnMut(MigrationProgress),
 ) -> Result<MigrationSummary, String> {
     let src = Path::new(&req.source_path);
     if !src.is_dir() {
@@ -377,23 +409,58 @@ pub fn perform_copy_migration(
     let mut total_bytes = 0u64;
     let mut total_skipped = 0usize;
 
+    let mut emit = |step: &str, pct: u8, msg: String, files: usize, bytes: u64, item: &str| {
+        on_progress(MigrationProgress {
+            step: step.into(),
+            percent: pct,
+            message: msg,
+            files_copied: files,
+            bytes_copied: bytes,
+            current_item: item.into(),
+        });
+    };
+
     if req.include_runtimes {
-        on_progress("runtimes", 15, "Copying runtime binaries...");
+        emit("runtimes", 10, "Copying runtime binaries…".into(), total_files, total_bytes, "bin/");
+        let base_f = total_files;
+        let base_b = total_bytes;
         let (f, b, s) = match kind {
-            "laragon" => copy_dir_skipping_locks(&src.join("bin"), &dest.join("bin")),
+            "laragon" => copy_dir_skipping_locks(&src.join("bin"), &dest.join("bin"), |cf, cb, item| {
+                let pct = (10 + (cf / 120).min(24)) as u8;
+                emit(
+                    "runtimes",
+                    pct,
+                    format!("Copying runtimes… ({item})"),
+                    base_f + cf,
+                    base_b + cb,
+                    item,
+                );
+            }),
             "wamp" => {
-                let mut acc = copy_dir_skipping_locks(&src.join("bin/php"), &dest.join("bin/php"));
-                let m = copy_dir_skipping_locks(&src.join("bin/mysql"), &dest.join("bin/mysql"));
-                let a = copy_dir_skipping_locks(&src.join("bin/apache"), &dest.join("bin/apache"));
+                let mut acc = copy_dir_skipping_locks(&src.join("bin/php"), &dest.join("bin/php"), |cf, cb, item| {
+                    emit("runtimes", 16, format!("Copying PHP… ({item})"), base_f + cf, base_b + cb, item);
+                });
+                let m = copy_dir_skipping_locks(&src.join("bin/mysql"), &dest.join("bin/mysql"), |cf, cb, item| {
+                    emit("runtimes", 24, format!("Copying MySQL… ({item})"), base_f + acc.0 + cf, base_b + acc.1 + cb, item);
+                });
+                let a = copy_dir_skipping_locks(&src.join("bin/apache"), &dest.join("bin/apache"), |cf, cb, item| {
+                    emit("runtimes", 30, format!("Copying Apache… ({item})"), base_f + acc.0 + m.0 + cf, base_b + acc.1 + m.1 + cb, item);
+                });
                 acc.0 += m.0 + a.0;
                 acc.1 += m.1 + a.1;
                 acc.2 += m.2 + a.2;
                 acc
             }
             "xampp" => {
-                let mut acc = copy_dir_skipping_locks(&src.join("php"), &dest.join("bin/php/php-xampp"));
-                let m = copy_dir_skipping_locks(&src.join("mysql"), &dest.join("bin/mysql/mysql-xampp"));
-                let a = copy_dir_skipping_locks(&src.join("apache"), &dest.join("bin/apache/apache-xampp"));
+                let mut acc = copy_dir_skipping_locks(&src.join("php"), &dest.join("bin/php/php-xampp"), |cf, cb, item| {
+                    emit("runtimes", 16, format!("Copying PHP… ({item})"), base_f + cf, base_b + cb, item);
+                });
+                let m = copy_dir_skipping_locks(&src.join("mysql"), &dest.join("bin/mysql/mysql-xampp"), |cf, cb, item| {
+                    emit("runtimes", 24, format!("Copying MySQL… ({item})"), base_f + acc.0 + cf, base_b + acc.1 + cb, item);
+                });
+                let a = copy_dir_skipping_locks(&src.join("apache"), &dest.join("bin/apache/apache-xampp"), |cf, cb, item| {
+                    emit("runtimes", 30, format!("Copying Apache… ({item})"), base_f + acc.0 + m.0 + cf, base_b + acc.1 + m.1 + cb, item);
+                });
                 acc.0 += m.0 + a.0;
                 acc.1 += m.1 + a.1;
                 acc.2 += m.2 + a.2;
@@ -407,38 +474,90 @@ pub fn perform_copy_migration(
     }
 
     if req.include_sites {
-        on_progress("sites", 45, "Copying project websites...");
+        emit("sites", 36, "Copying project websites…".into(), total_files, total_bytes, "www/");
+        let base_f = total_files;
+        let base_b = total_bytes;
         let sites_src = if kind == "xampp" {
             src.join("htdocs")
         } else {
             src.join("www")
         };
-        let (f, b, s) = copy_dir_skipping_locks(&sites_src, &dest.join("www"));
+        let (f, b, s) = copy_dir_skipping_locks(&sites_src, &dest.join("www"), |cf, cb, item| {
+            let pct = (36 + (cf / 150).min(30)) as u8;
+            emit(
+                "sites",
+                pct,
+                format!("Copying project '{item}'…"),
+                base_f + cf,
+                base_b + cb,
+                item,
+            );
+        });
         total_files += f;
         total_bytes += b;
         total_skipped += s;
     }
 
     if req.include_databases {
-        on_progress("databases", 75, "Copying database data directories...");
+        emit("databases", 68, "Copying database data directories…".into(), total_files, total_bytes, "data/");
+        let base_f = total_files;
+        let base_b = total_bytes;
         let data_src = if kind == "xampp" {
             src.join("mysql/data")
         } else {
             src.join("data")
         };
-        let (f, b, s) = copy_dir_skipping_locks(&data_src, &dest.join("data"));
+        let (f, b, s) = copy_dir_skipping_locks(&data_src, &dest.join("data"), |cf, cb, item| {
+            let pct = (68 + (cf / 40).min(16)) as u8;
+            emit(
+                "databases",
+                pct,
+                format!("Copying database '{item}'…"),
+                base_f + cf,
+                base_b + cb,
+                item,
+            );
+        });
         total_files += f;
         total_bytes += b;
         total_skipped += s;
     }
 
+    // Only copy safe reusable modules/apps from Laragon etc/ — NEVER copy stale hardcoded sites-enabled/ or ssl/!
     if req.include_vhosts && kind == "laragon" {
-        on_progress("vhosts", 90, "Copying SSL & Apache/Nginx configs...");
-        let (f, b, s) = copy_dir_skipping_locks(&src.join("etc"), &dest.join("etc"));
-        total_files += f;
-        total_bytes += b;
-        total_skipped += s;
+        emit("vhosts", 86, "Importing reusable modules & preparing clean configs…".into(), total_files, total_bytes, "etc/");
+        let fcgid_src = src.join("etc/apache2/modules/mod_fcgid.so");
+        if fcgid_src.is_file() {
+            let fcgid_dst = dest.join("etc/apache2/modules/mod_fcgid.so");
+            if let Some(p) = fcgid_dst.parent() {
+                fs::create_dir_all(p).ok();
+            }
+            if let Ok(b) = fs::copy(&fcgid_src, &fcgid_dst) {
+                total_files += 1;
+                total_bytes += b;
+            }
+        }
+        let src_apps = src.join("etc/apps");
+        if src_apps.is_dir() && !dest.join("bin/phpmyadmin/index.php").is_file() {
+            if let Ok(rd) = fs::read_dir(&src_apps) {
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+                    if p.is_dir() && name.starts_with("phpmyadmin") {
+                        let dst_app = dest.join("etc/apps").join(e.file_name());
+                        let (f, b, s) = copy_dir_skipping_locks(&p, &dst_app, |cf, cb, item| {
+                            emit("vhosts", 89, format!("Copying phpMyAdmin ({item})…"), total_files + cf, total_bytes + cb, item);
+                        });
+                        total_files += f;
+                        total_bytes += b;
+                        total_skipped += s;
+                    }
+                }
+            }
+        }
     }
+
+    emit("configuring", 93, "Configuring runtimes, SSL certs & clean Virtual Hosts…".into(), total_files, total_bytes, "vhosts");
 
     let profile_id = format!(
         "migrated-{}",
@@ -446,16 +565,30 @@ pub fn perform_copy_migration(
     );
     let mut profile = Profile::default_standalone();
     profile.id = profile_id;
-    profile.name = req.profile_name.trim().to_string();
+    profile.name = if req.profile_name.trim().is_empty() {
+        "Migrated Stack".into()
+    } else {
+        req.profile_name.trim().to_string()
+    };
     profile.root_dir = dest.to_string_lossy().into_owned();
     profile.document_root = dest.join("www").to_string_lossy().into_owned();
     profile.data_dir = dest.join("data").to_string_lossy().into_owned();
     profile.linked_from = None;
 
-    let disc = discover_all(&dest, &profile.active_versions);
+    let disc = discover_all_with_pma(&dest, &profile.active_versions, &profile.active_phpmyadmin);
     crate::discovery::auto_select_defaults(&mut profile, &disc);
     if req.include_runtimes {
         rewrite_copied_mysql_inis(&dest);
+    }
+
+    // Generate clean destination-scoped SAN SSL certificate & Virtual Hosts
+    if req.include_vhosts || req.include_sites {
+        let site_list = crate::sites::scan_sites(&profile);
+        if !site_list.is_empty() {
+            let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+            let _ = crate::ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+            let _ = crate::sites::regenerate_vhosts(&profile, &site_list);
+        }
     }
 
     let warning = if req.include_databases && total_skipped > 0 {
@@ -466,7 +599,7 @@ pub fn perform_copy_migration(
         None
     };
 
-    on_progress("done", 100, "Migration completed successfully.");
+    emit("done", 100, "Migration completed successfully.".into(), total_files, total_bytes, "");
     Ok(MigrationSummary {
         mode: "copy".into(),
         profile,
@@ -493,7 +626,10 @@ where
         on_progress(MigrationProgress {
             step: "link".into(),
             percent: 40,
-            message: format!("Linking directly to {} (zero-copy)...", req.source_path),
+            message: format!("Linking directly to {} (zero-copy)…", req.source_path),
+            files_copied: 0,
+            bytes_copied: 0,
+            current_item: req.source_path.clone(),
         });
         let id = format!("linked-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
         let name = if req.profile_name.trim().is_empty() {
@@ -532,6 +668,9 @@ where
             step: "done".into(),
             percent: 100,
             message: "Profile linked in-place (zero bytes copied).".into(),
+            files_copied: 0,
+            bytes_copied: 0,
+            current_item: String::new(),
         });
         return Ok(MigrationSummary {
             mode: "link".into(),
@@ -543,13 +682,7 @@ where
         });
     }
 
-    perform_copy_migration(&req, |step, pct, msg| {
-        on_progress(MigrationProgress {
-            step: step.into(),
-            percent: pct,
-            message: msg.into(),
-        });
-    })
+    perform_copy_migration_detailed(&req, on_progress)
 }
 
 #[cfg(test)]
@@ -596,6 +729,11 @@ mod tests {
         assert!(!dst.join("data/mariadb-12.0/mysql.pid").exists());
         assert!(src.join("www/demo/index.php").is_file()); // source untouched
         assert_eq!(summary.skipped, 1);
+
+        // Verify clean vhost was generated pointing to dest/www (never stale src/www)
+        let vh = fs::read_to_string(dst.join("etc/apache2/sites-enabled/auto.demo.test.conf")).unwrap();
+        assert!(vh.contains(&dst.join("www/demo").to_string_lossy().replace('\\', "/")));
+        assert!(!vh.contains(&src.join("www/demo").to_string_lossy().replace('\\', "/")));
 
         let _ = fs::remove_dir_all(&base);
     }

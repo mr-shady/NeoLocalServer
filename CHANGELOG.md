@@ -2,6 +2,16 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.8] - 2026-12-20
+- **Deep Server & Virtual Host Reliability Fix**:
+  - `start_service` for Apache & Nginx now automatically scans sites, regenerates the SAN SSL cert if missing or any `auto.<domain>.conf` is missing, and regenerates all virtual hosts **before** writing `httpd.conf` / `nginx.conf` — ensuring newly added `.test` sites (like `farasoy-elm.test`) never fall back to the `localhost` dashboard.
+  - Background `www/` watcher and `Sync Hosts & SSL` now automatically reload the running Apache/Nginx server whenever projects are added, removed, or synced.
+  - Switched default virtual host blocks from `<VirtualHost _default_:{port}>` to consistent `<VirtualHost *:{port}>` with `ServerName localhost`, and added `.stdin(Stdio::null())` on every daemon spawn so headless/MCP reloads never hang.
+  - Profile switching (`Topbar Profile Selector` and `Settings → Profiles`) now performs a clean service handoff: stops running services from the old profile, regenerates vhosts & SSL for the target profile, and restarts the stack cleanly.
+- **Built-in Styled Auto-Index Directory Listing**: Index-less site folders (like `tools.test`, `test.test`, `farasoy-elm.test`) now render a sleek built-in dark/light directory browser (`C:\NeoLocalServer\etc\autoindex\index.php`) with strict `realpath` path-containment protection, clickable breadcrumbs, `↑ Parent Directory`, instant `/` search, column sorting, inline SVG file icons, sizes, and modified timestamps — replacing Apache's raw `Index of /`.
+- **Live Migration Progress & Clean Config Isolation**: Added a highlighted live progress card on **Migration** with rotating GPU spinner, stage pill, animated progress bar sheen, real-time file & MB counter, current file path, and automatic service handoff after completion. Stopped copying stale hardcoded `etc/apache2/sites-enabled` and `etc/ssl` from source stacks during Safe Full Copy so migrated sites always route cleanly to destination `www/`.
+- **Native GPUI Motion & Action Feedback Across the App**: Added zero-idle-CPU 30fps `spinner_canvas`, `indeterminate_bar`, `animated_progress_bar`, and `btn_loading` primitives; wired live loading states into **Start All / Stop All / Reload**, per-service toggle/update cards, **Sync Hosts & SSL**, **Migration**, **Profile Switch**, **MCP Test Handshake**, **Check for Updates**, **Database Refresh**, **Public Tunnel** modal, and a sleek 2.5px topbar activity bar.
+
 ## [2.0.7] - 2026-12-20
 - **Fixed External Apache Reload on phpMyAdmin Switch**: `reload_web_async` now detects running `External` Apache/Nginx instances (not only processes spawned in the current session), so activating **phpMyAdmin 5.2.3** vs **6.0.0-dev** immediately restarts Apache with the updated `/phpmyadmin` alias.
 - **Indestructible UI Event Poller (Fixes Empty Hosts Editor & Stuck Public Tunnel)**: Fixed a GPUI re-entrancy bug where opening a native Windows `FileDialog` could cause the 120ms background message poller to break permanently — preventing `Windows Hosts File Editor`, `App RAM`, and `Public Tunnel` completions from updating. Also added live `"Connecting…"` feedback inside the Public Tunnel modal, instant live URL + QR refresh on tunnel creation, and cached `cloudflared` lookup.

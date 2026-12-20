@@ -1,5 +1,8 @@
 use crate::ui::app::NeoApp;
-use crate::ui::widgets::{btn_primary_icon, btn_surface_icon, card, icon, pill, progress_bar};
+use crate::ui::widgets::{
+    animated_progress_bar, btn_loading, btn_primary_icon, btn_surface_icon, card, icon, pill,
+    spinner_canvas,
+};
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
 pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
@@ -37,6 +40,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                             let path = dir.to_string_lossy().into_owned();
                             this.migration_selected_path = path.clone();
+                            this.busy_actions.insert("inspect_mig".into());
                             this.inspect_migration_async(path);
                             cx.notify();
                         }
@@ -78,6 +82,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     })
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.migration_selected_path = path.clone();
+                        this.busy_actions.insert("inspect_mig".into());
                         this.inspect_migration_async(path.clone());
                         cx.notify();
                     }))
@@ -111,6 +116,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     root = root.child(src_row);
 
     // Inventory Preview
+    let is_inspecting = app.busy_actions.contains("inspect_mig");
     if let Some(ref inv) = app.migration_inventory {
         let sites_mb = inv.sites_bytes as f64 / 1_048_576.0;
         let db_mb = inv.db_bytes as f64 / 1_048_576.0;
@@ -128,14 +134,23 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .justify_between()
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.text)
-                                .child(SharedString::from(format!(
-                                    "Detected Inventory ({} — {})",
-                                    inv.kind.to_uppercase(),
-                                    inv.source_path
-                                ))),
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .when(is_inspecting, |el| {
+                                    el.child(spinner_canvas(app.anim_phase, 13.5, p.accent))
+                                })
+                                .child(
+                                    div()
+                                        .text_size(px(14.))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(format!(
+                                            "Detected Inventory ({} — {})",
+                                            inv.kind.to_uppercase(),
+                                            inv.source_path
+                                        ))),
+                                ),
                         )
                         .when(inv.db_engine_running, |el| {
                             el.child(pill(
@@ -222,10 +237,26 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         ),
                 ),
         );
+    } else if is_inspecting {
+        root = root.child(
+            card(p)
+                .p(px(15.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(spinner_canvas(app.anim_phase, 15., p.accent))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(p.text_secondary)
+                        .child("Scanning source installation (sites, databases, PHP & DB engines)…"),
+                ),
+        );
     }
 
     // Mode Selection + Execute Card
     let is_link = app.migration_mode == "link";
+    let is_migrating = app.busy_actions.contains("migrate") || app.migration_progress.is_some();
     let mut cfg_card = card(p)
         .p(px(16.))
         .flex()
@@ -402,26 +433,107 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
     }
 
     if let Some(ref prog) = app.migration_progress {
+        let copied_mb = prog.bytes_copied as f64 / 1_048_576.0;
+        let stage_label = if prog.step.is_empty() {
+            "WORKING".to_string()
+        } else {
+            prog.step.replace('_', " ").to_uppercase()
+        };
+        let stats_line = if prog.files_copied > 0 || prog.bytes_copied > 0 {
+            format!("{} files • {:.1} MB", prog.files_copied, copied_mb)
+        } else {
+            String::new()
+        };
         cfg_card = cfg_card.child(
             div()
+                .p(px(14.))
+                .rounded(px(10.))
+                .bg(p.accent_soft)
+                .border_1()
+                .border_color(p.accent)
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(9.))
                 .child(
                     div()
-                        .text_size(px(12.))
-                        .text_color(p.accent)
-                        .child(SharedString::from(format!(
-                            "{} ({}%)",
-                            prog.message, prog.percent
-                        ))),
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .min_w(px(0.))
+                                .child(spinner_canvas(app.anim_phase, 14.5, p.accent))
+                                .child(pill(
+                                    SharedString::from(stage_label),
+                                    p.card,
+                                    p.accent,
+                                    p.accent,
+                                ))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(SharedString::from(prog.message.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .flex_shrink_0()
+                                .when(!stats_line.is_empty(), |el| {
+                                    el.child(
+                                        div()
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(11.))
+                                            .text_color(p.text_secondary)
+                                            .child(SharedString::from(stats_line)),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.accent)
+                                        .child(SharedString::from(format!("{}%", prog.percent))),
+                                ),
+                        ),
                 )
-                .child(progress_bar(prog.percent, p.accent, p)),
+                .child(animated_progress_bar(prog.percent, app.anim_phase, p.accent, p))
+                .when(!prog.current_item.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .font_family("JetBrains Mono")
+                            .text_size(px(10.5))
+                            .text_color(p.muted)
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(SharedString::from(prog.current_item.clone())),
+                    )
+                }),
         );
     }
 
     cfg_card = cfg_card.child(
-        div().flex().justify_end().child(
+        div().flex().justify_end().child(if is_migrating {
+            btn_loading(
+                "mig-exec-btn",
+                if is_link { "Linking…" } else { "Migrating…" },
+                app.anim_phase,
+                true,
+                p,
+            )
+            .into_any_element()
+        } else {
             btn_primary_icon(
                 "mig-exec-btn",
                 if is_link { "zap" } else { "play" },
@@ -434,8 +546,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             )
             .on_click(cx.listener(|this, _ev, _w, cx| {
                 this.run_migration_async(cx);
-            })),
-        ),
+            }))
+            .into_any_element()
+        }),
     );
     root = root.child(cfg_card);
 

@@ -828,6 +828,339 @@ pub fn set_run_at_startup(enabled: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Built-in styled Directory Listing handler (`etc/autoindex/index.php`) used by Apache & Nginx
+/// whenever a local site folder has no `index.php` or `index.html`.
+pub fn default_autoindex_php_template() -> &'static str {
+    r##"<?php
+// NeoLocalServer AutoIndex v1
+declare(strict_types=1);
+
+$docRootRaw = $_SERVER['DOCUMENT_ROOT'] ?? '';
+$docRoot = $docRootRaw !== '' ? realpath($docRootRaw) : false;
+$reqUri = $_SERVER['REQUEST_URI'] ?? '/';
+$reqPathRaw = parse_url($reqUri, PHP_URL_PATH);
+$reqPath = rawurldecode(is_string($reqPathRaw) && $reqPathRaw !== '' ? $reqPathRaw : '/');
+if (str_contains($reqPath, "\0")) {
+    http_response_code(400);
+    exit('Bad request');
+}
+
+if ($docRoot === false || !is_dir($docRoot)) {
+    http_response_code(404);
+    exit('Document root not found.');
+}
+
+$relClean = trim(str_replace('\\', '/', $reqPath), '/');
+$candidate = $relClean === '' ? $docRoot : $docRoot . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $relClean);
+$target = realpath($candidate);
+
+$docRootCmp = rtrim(strtolower($docRoot), '\\/') . DIRECTORY_SEPARATOR;
+$targetCmp = $target !== false ? rtrim(strtolower($target), '\\/') . DIRECTORY_SEPARATOR : '';
+if ($target === false || !is_dir($target) || ($targetCmp !== $docRootCmp && !str_starts_with($targetCmp, $docRootCmp))) {
+    http_response_code(403);
+    exit('Access denied.');
+}
+
+$host = htmlspecialchars($_SERVER['HTTP_HOST'] ?? 'localhost', ENT_QUOTES, 'UTF-8');
+$scheme = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$urlPrefix = $relClean === '' ? '/' : '/' . implode('/', array_map('rawurlencode', explode('/', $relClean))) . '/';
+$segments = $relClean === '' ? [] : explode('/', $relClean);
+
+$entries = [];
+$dh = @opendir($target);
+if ($dh !== false) {
+    while (($item = readdir($dh)) !== false) {
+        if ($item === '.' || $item === '..') {
+            continue;
+        }
+        $full = $target . DIRECTORY_SEPARATOR . $item;
+        $isDir = is_dir($full);
+        $size = $isDir ? -1 : (@filesize($full) ?: 0);
+        $mtime = @filemtime($full) ?: 0;
+        $ext = $isDir ? '' : strtolower(pathinfo($item, PATHINFO_EXTENSION));
+        $entries[] = [
+            'name' => $item,
+            'is_dir' => $isDir,
+            'size' => $size,
+            'mtime' => $mtime,
+            'ext' => $ext,
+            'href' => $urlPrefix . rawurlencode($item) . ($isDir ? '/' : ''),
+        ];
+    }
+    closedir($dh);
+}
+
+usort($entries, static function (array $a, array $b): int {
+    if ($a['is_dir'] !== $b['is_dir']) {
+        return $a['is_dir'] ? -1 : 1;
+    }
+    return strcasecmp($a['name'], $b['name']);
+});
+
+$dirCount = count(array_filter($entries, static fn(array $e): bool => $e['is_dir']));
+$fileCount = count($entries) - $dirCount;
+$parentHref = null;
+if ($relClean !== '') {
+    $parentParts = explode('/', $relClean);
+    array_pop($parentParts);
+    $parentHref = empty($parentParts)
+        ? '/'
+        : '/' . implode('/', array_map('rawurlencode', $parentParts)) . '/';
+}
+
+function nls_fmt_size(int $bytes): string {
+    if ($bytes < 0) return '—';
+    if ($bytes < 1024) return $bytes . ' B';
+    if ($bytes < 1048576) return number_format($bytes / 1024, 1) . ' KB';
+    if ($bytes < 1073741824) return number_format($bytes / 1048576, 1) . ' MB';
+    return number_format($bytes / 1073741824, 2) . ' GB';
+}
+
+function nls_icon_kind(array $e): string {
+    if ($e['is_dir']) return 'folder';
+    return match ($e['ext']) {
+        'php', 'phtml' => 'php',
+        'html', 'htm', 'svg', 'xml' => 'code',
+        'css', 'scss', 'sass', 'less' => 'style',
+        'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx' => 'js',
+        'json', 'yaml', 'yml', 'toml', 'ini', 'env' => 'config',
+        'sql', 'sqlite', 'db' => 'db',
+        'zip', 'rar', '7z', 'tar', 'gz' => 'archive',
+        'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'avif' => 'image',
+        'md', 'txt', 'log', 'pdf' => 'doc',
+        default => 'file',
+    };
+}
+
+function nls_icon_svg(string $kind): string {
+    return match ($kind) {
+        'folder' => '<svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1c.66 0 1.3.26 1.77.73l1.36 1.36c.19.19.44.3.7.3H18.5A2.5 2.5 0 0 1 21 8.89V17.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>',
+        'archive' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>',
+        'image' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m21 15-4.5-4.5L6 21"/></svg>',
+        'db' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>',
+        'php', 'code', 'js', 'style', 'config' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="8 7 3 12 8 17"/><polyline points="16 7 21 12 16 17"/><line x1="14" y1="4" x2="10" y2="20"/></svg>',
+        'doc' => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+        default => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
+    };
+}
+?><!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title><?= $host ?> — Index of /<?= htmlspecialchars($relClean, ENT_QUOTES, 'UTF-8') ?></title>
+<style>
+  :root{
+    --bg:#090c14;--card:#111726;--elev:#161e31;--border:rgba(148,163,184,.14);
+    --fg:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-soft:rgba(59,130,246,.14);
+    --folder:#60a5fa;--php:#a78bfa;--archive:#fbbf24;--image:#34d399;--db:#22d3ee;--js:#facc15;
+    --row-hover:rgba(59,130,246,.08);--shadow:0 12px 36px rgba(0,0,0,.35);
+  }
+  [data-theme="light"]{
+    --bg:#f4f7fb;--card:#ffffff;--elev:#f8fafc;--border:rgba(15,23,42,.1);
+    --fg:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-soft:rgba(37,99,235,.1);
+    --folder:#2563eb;--php:#7c3aed;--archive:#d97706;--image:#059669;--db:#0891b2;--js:#ca8a04;
+    --row-hover:rgba(37,99,235,.06);--shadow:0 10px 28px rgba(15,23,42,.08);
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;min-height:100vh;color:var(--fg);
+    font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;
+    background:radial-gradient(850px 380px at 85% -10%, rgba(59,130,246,.14), transparent 62%), var(--bg);
+    padding:28px 20px 56px;transition:background .2s,color .2s;
+  }
+  .wrap{max-width:1040px;margin:0 auto}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:18px}
+  .brand{display:flex;align-items:center;gap:12px;min-width:0}
+  .logo{width:38px;height:38px;border-radius:10px;background:var(--accent-soft);border:1px solid rgba(59,130,246,.35);display:grid;place-items:center;color:var(--accent);font-weight:800;font-size:16px;flex-shrink:0}
+  .crumb{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:18px;font-weight:700;letter-spacing:-.02em}
+  .crumb a{color:var(--fg);text-decoration:none;padding:2px 6px;border-radius:6px;transition:background .15s}
+  .crumb a:hover{background:var(--accent-soft);color:var(--accent)}
+  .crumb .sep{color:var(--muted);font-weight:400}
+  .meta{font-size:12px;color:var(--muted);margin-top:2px;padding-left:6px;font-family:'JetBrains Mono',Consolas,monospace}
+  .controls{display:flex;align-items:center;gap:8px}
+  .search{
+    background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:9px;
+    padding:8px 12px;font-size:13px;width:230px;outline:none;transition:border-color .15s,box-shadow .15s;
+  }
+  .search:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .btn{
+    background:var(--card);border:1px solid var(--border);color:var(--fg);border-radius:9px;
+    padding:8px 12px;font-size:12.5px;font-weight:600;cursor:pointer;transition:all .15s;
+  }
+  .btn:hover{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .panel{background:var(--card);border:1px solid var(--border);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+  table{width:100%;border-collapse:collapse}
+  th{
+    text-align:left;padding:11px 16px;font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+    color:var(--muted);background:var(--elev);border-bottom:1px solid var(--border);cursor:pointer;user-select:none;
+  }
+  th:hover{color:var(--accent)}
+  th.num,td.num{text-align:right;white-space:nowrap}
+  td{padding:11px 16px;border-bottom:1px solid var(--border);font-size:13.5px}
+  tr:last-child td{border-bottom:none}
+  tbody tr{transition:background .12s,transform .12s}
+  tbody tr:hover{background:var(--row-hover)}
+  .name-cell{display:flex;align-items:center;gap:11px;min-width:0}
+  .name-cell a{color:var(--fg);text-decoration:none;font-weight:500;word-break:break-word;transition:color .12s}
+  tbody tr:hover .name-cell a{color:var(--accent)}
+  .ico{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex-shrink:0;background:var(--elev);border:1px solid var(--border);color:var(--muted)}
+  .ico svg{width:15px;height:15px}
+  .ico.folder{color:var(--folder);background:rgba(59,130,246,.12);border-color:rgba(59,130,246,.28)}
+  .ico.php{color:var(--php);background:rgba(167,139,250,.12);border-color:rgba(167,139,250,.28)}
+  .ico.archive{color:var(--archive);background:rgba(251,191,36,.12);border-color:rgba(251,191,36,.28)}
+  .ico.image{color:var(--image);background:rgba(52,211,153,.12);border-color:rgba(52,211,153,.28)}
+  .ico.db{color:var(--db);background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.28)}
+  .ico.js{color:var(--js);background:rgba(250,204,21,.12);border-color:rgba(250,204,21,.28)}
+  .badge{font-size:10.5px;padding:2px 7px;border-radius:6px;background:var(--elev);border:1px solid var(--border);color:var(--muted);font-family:'JetBrains Mono',Consolas,monospace;text-transform:uppercase}
+  .mono{font-family:'JetBrains Mono',Consolas,monospace;font-size:12px;color:var(--muted)}
+  .empty{padding:42px 20px;text-align:center;color:var(--muted);font-size:13.5px}
+  .foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:14px;font-size:11.5px;color:var(--muted);padding:0 4px}
+  @media(max-width:640px){.hide-sm{display:none}.search{width:160px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">
+      <div class="logo">N</div>
+      <div>
+        <div class="crumb">
+          <a href="/"><?= $host ?></a>
+          <?php
+            $acc = '';
+            foreach ($segments as $seg) {
+                $acc .= '/' . rawurlencode($seg);
+                echo '<span class="sep">/</span><a href="' . htmlspecialchars($acc . '/', ENT_QUOTES, 'UTF-8') . '">' . htmlspecialchars($seg, ENT_QUOTES, 'UTF-8') . '</a>';
+            }
+          ?>
+        </div>
+        <div class="meta"><?= $dirCount ?> folder(s) • <?= $fileCount ?> file(s) • <?= htmlspecialchars($scheme, ENT_QUOTES, 'UTF-8') ?></div>
+      </div>
+    </div>
+    <div class="controls">
+      <input class="search" id="q" type="search" placeholder="Filter files… ( / )" autocomplete="off">
+      <button class="btn" id="themeBtn" type="button">Theme</button>
+    </div>
+  </div>
+
+  <div class="panel">
+    <table id="tbl">
+      <thead>
+        <tr>
+          <th data-col="name">Name</th>
+          <th class="hide-sm" data-col="type" style="width:92px">Type</th>
+          <th class="num" data-col="size" style="width:110px">Size</th>
+          <th class="num hide-sm" data-col="mtime" style="width:168px">Modified</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <?php if ($parentHref !== null): ?>
+        <tr data-parent="1">
+          <td colspan="4">
+            <div class="name-cell">
+              <div class="ico folder">↑</div>
+              <a href="<?= htmlspecialchars($parentHref, ENT_QUOTES, 'UTF-8') ?>">Parent Directory</a>
+            </div>
+          </td>
+        </tr>
+        <?php endif; ?>
+        <?php if (empty($entries)): ?>
+        <tr><td colspan="4" class="empty">This folder is empty.</td></tr>
+        <?php else: foreach ($entries as $e):
+          $kind = nls_icon_kind($e);
+          $label = $e['is_dir'] ? 'DIR' : ($e['ext'] !== '' ? strtoupper($e['ext']) : 'FILE');
+          $mod = $e['mtime'] > 0 ? date('Y-m-d H:i', $e['mtime']) : '—';
+        ?>
+        <tr data-name="<?= htmlspecialchars(strtolower($e['name']), ENT_QUOTES, 'UTF-8') ?>"
+            data-type="<?= $e['is_dir'] ? '0' : '1' ?>"
+            data-size="<?= $e['size'] ?>"
+            data-mtime="<?= $e['mtime'] ?>">
+          <td>
+            <div class="name-cell">
+              <div class="ico <?= $kind ?>"><?= nls_icon_svg($kind) ?></div>
+              <a href="<?= htmlspecialchars($e['href'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($e['name'], ENT_QUOTES, 'UTF-8') ?><?= $e['is_dir'] ? '/' : '' ?></a>
+            </div>
+          </td>
+          <td class="hide-sm"><span class="badge"><?= htmlspecialchars($label, ENT_QUOTES, 'UTF-8') ?></span></td>
+          <td class="num mono"><?= nls_fmt_size($e['size']) ?></td>
+          <td class="num mono hide-sm"><?= $mod ?></td>
+        </tr>
+        <?php endforeach; endif; ?>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="foot">
+    <span>Served by <strong>NeoLocalServer</strong> • Styled Auto-Index</span>
+    <span>PHP <?= htmlspecialchars(PHP_VERSION, ENT_QUOTES, 'UTF-8') ?></span>
+  </div>
+</div>
+<script>
+(function(){
+  const root = document.documentElement;
+  const saved = localStorage.getItem('nls_dir_theme');
+  if (saved) root.setAttribute('data-theme', saved);
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+    root.setAttribute('data-theme', next);
+    localStorage.setItem('nls_dir_theme', next);
+  });
+  const q = document.getElementById('q');
+  const tbody = document.getElementById('tbody');
+  document.addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+  });
+  q.addEventListener('input', () => {
+    const term = q.value.trim().toLowerCase();
+    for (const tr of tbody.querySelectorAll('tr[data-name]')) {
+      tr.style.display = !term || tr.dataset.name.includes(term) ? '' : 'none';
+    }
+  });
+  let sortCol = 'name', asc = true;
+  document.querySelectorAll('th[data-col]').forEach(th => {
+    th.addEventListener('click', () => {
+      const col = th.dataset.col;
+      if (sortCol === col) asc = !asc; else { sortCol = col; asc = true; }
+      const rows = Array.from(tbody.querySelectorAll('tr[data-name]'));
+      rows.sort((a, b) => {
+        if (col === 'name' || col === 'type') {
+          if (a.dataset.type !== b.dataset.type) return a.dataset.type < b.dataset.type ? -1 : 1;
+          const cmp = a.dataset.name.localeCompare(b.dataset.name);
+          return asc ? cmp : -cmp;
+        }
+        const av = Number(a.dataset[col] || 0), bv = Number(b.dataset[col] || 0);
+        return asc ? av - bv : bv - av;
+      });
+      rows.forEach(r => tbody.appendChild(r));
+    });
+  });
+})();
+</script>
+</body>
+</html>
+"##
+}
+
+pub fn ensure_autoindex_script_in(dir: &Path) -> Result<PathBuf, String> {
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("Failed to create autoindex dir {}: {e}", dir.display()))?;
+    let path = dir.join("index.php");
+    let tpl = default_autoindex_php_template();
+    let needs_write = match fs::read_to_string(&path) {
+        Ok(existing) => !existing.contains("NeoLocalServer AutoIndex v1"),
+        Err(_) => true,
+    };
+    if needs_write {
+        atomic_write(&path, tpl.as_bytes())?;
+    }
+    Ok(path)
+}
+
+pub fn ensure_autoindex_script() -> Result<PathBuf, String> {
+    ensure_autoindex_script_in(&neo_data_dir().join("autoindex"))
+}
+
 pub fn build_laragon_linked_profile(laragon_root: &Path, profile_id: &str, name: &str) -> Profile {
     let mut profile = Profile::default_standalone();
     profile.id = profile_id.to_string();
@@ -887,6 +1220,18 @@ mod tests {
         assert_eq!(info.enabled_services.get("apache"), Some(&true));
         assert_eq!(info.enabled_services.get("nginx"), Some(&false));
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn writes_autoindex_script_with_containment_and_themes() {
+        let dir = std::env::temp_dir().join(format!("nls_autoidx_{}", uuid::Uuid::new_v4()));
+        let path = ensure_autoindex_script_in(&dir).unwrap();
+        let php = fs::read_to_string(&path).unwrap();
+        assert!(php.contains("NeoLocalServer AutoIndex v1"));
+        assert!(php.contains("realpath"));
+        assert!(php.contains("str_starts_with($targetCmp, $docRootCmp)"));
+        assert!(php.contains("data-theme=\"light\""));
         let _ = fs::remove_dir_all(&dir);
     }
 

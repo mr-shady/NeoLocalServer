@@ -166,6 +166,46 @@ pub fn regenerate_vhosts(profile: &Profile, sites: &[SiteInfo]) -> Result<usize,
         }
     }
 
+    // Archive stale migrated Laragon 00-default.conf so it cannot hijack *:80/*:443 with laragon.crt
+    let stale_default = apache_vhosts.join("00-default.conf");
+    if stale_default.is_file() {
+        if let Ok(content) = fs::read_to_string(&stale_default) {
+            if content.contains("<VirtualHost _default_:") && content.contains("laragon.crt") {
+                let _ = fs::rename(&stale_default, apache_vhosts.join("00-default.conf.laragon.bak"));
+            }
+        }
+    }
+
+    let autoindex_script = crate::config::ensure_autoindex_script().ok();
+    let nginx_index_line = if autoindex_script.is_some() {
+        "index index.php index.html index.htm /__neo_dir__/index.php;"
+    } else {
+        "index index.php index.html index.htm;"
+    };
+    let nginx_autoindex_loc = autoindex_script
+        .as_ref()
+        .map(|s| {
+            format!(
+                "    location = /__neo_dir__/index.php {{\n\
+                    internal;\n\
+                    fastcgi_pass php_upstream;\n\
+                    fastcgi_param SCRIPT_FILENAME \"{sp}\";\n\
+                    fastcgi_param DOCUMENT_ROOT $document_root;\n\
+                    fastcgi_param REQUEST_URI $request_uri;\n\
+                    fastcgi_param QUERY_STRING $query_string;\n\
+                    fastcgi_param REQUEST_METHOD $request_method;\n\
+                    fastcgi_param HTTPS $https if_not_empty;\n\
+                    fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
+                    fastcgi_param REMOTE_ADDR $remote_addr;\n\
+                    fastcgi_param SERVER_ADDR $server_addr;\n\
+                    fastcgi_param SERVER_PORT $server_port;\n\
+                    fastcgi_param SERVER_NAME $server_name;\n\
+                }}\n",
+                sp = to_unix_slashes(s)
+            )
+        })
+        .unwrap_or_default();
+
     let apache_dir_opt = disc.apache.first().map(|a| PathBuf::from(&a.path));
 
     for site in sites {
@@ -247,7 +287,8 @@ pub fn regenerate_vhosts(profile: &Profile, sites: &[SiteInfo]) -> Result<usize,
             {ng_ssl_line}\
                 server_name {domain} *.{domain};\n\
                 root \"{doc_unix}\";\n\
-                index index.php index.html;\n\
+                {nginx_index_line}\n\
+            {nginx_autoindex_loc}\
                 location / {{ try_files $uri $uri/ /index.php?$query_string; }}\n\
                 location ~ \\.php$ {{\n\
                     fastcgi_pass php_upstream;\n\
@@ -520,6 +561,30 @@ mod tests {
 
         let w = sites.iter().find(|s| s.name == "my-wp").unwrap();
         assert_eq!(w.framework, "WordPress");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn archives_stale_laragon_default_vhost() {
+        let dir = std::env::temp_dir().join(format!("nls_vhost_heal_{}", uuid::Uuid::new_v4()));
+        let etc_dir = dir.join("etc");
+        let ap_vhosts = etc_dir.join("apache2").join("sites-enabled");
+        fs::create_dir_all(&ap_vhosts).unwrap();
+        let stale = ap_vhosts.join("00-default.conf");
+        fs::write(
+            &stale,
+            "<VirtualHost _default_:443>\nSSLCertificateFile C:/laragon/etc/ssl/laragon.crt\n</VirtualHost>",
+        )
+        .unwrap();
+
+        let mut p = Profile::default_standalone();
+        p.root_dir = dir.to_string_lossy().into_owned();
+        p.document_root = dir.join("www").to_string_lossy().into_owned();
+        p.etc_dir = Some(etc_dir.to_string_lossy().into_owned());
+
+        let _ = regenerate_vhosts(&p, &[]).unwrap();
+        assert!(!stale.exists(), "stale 00-default.conf should be renamed");
+        assert!(ap_vhosts.join("00-default.conf.laragon.bak").is_file());
         let _ = fs::remove_dir_all(&dir);
     }
 }

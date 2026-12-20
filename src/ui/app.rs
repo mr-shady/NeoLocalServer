@@ -24,7 +24,10 @@ use crate::ui::modals;
 use crate::ui::pages;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
-use crate::ui::widgets::{brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, status_dot};
+use crate::ui::widgets::{
+    brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, indeterminate_bar, spinner_canvas,
+    status_dot,
+};
 use gpui::{
     div, prelude::*, px, rgba, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
     MouseButton, SharedString, Window,
@@ -154,6 +157,8 @@ pub enum BgMsg {
     MigrationInventoryLoaded(Result<MigrationInventory, String>),
     LiveCatalogLoaded(Result<(Vec<CatalogItem>, usize), String>),
     McpTestResult(Result<String, String>),
+    ActionDone(String),
+    ServiceBusyDone(String),
     ClearBusy,
 }
 
@@ -242,7 +247,10 @@ pub struct NeoApp {
     pub new_bug_site: String,
 
     // Live progress & toasts
+    pub anim_phase: f32,
     pub busy_label: Option<String>,
+    pub busy_actions: HashSet<String>,
+    pub busy_services: HashSet<String>,
     pub install_progress: Option<InstallProgress>,
     pub tunnel_progress: Option<TunnelProgress>,
     pub migration_progress: Option<MigrationProgress>,
@@ -473,7 +481,10 @@ impl NeoApp {
             new_site_template: "php".into(),
             new_bug_severity: "medium".into(),
             new_bug_site,
+            anim_phase: 0.0,
             busy_label: None,
+            busy_actions: HashSet::new(),
+            busy_services: HashSet::new(),
             install_progress: None,
             tunnel_progress: None,
             migration_progress: None,
@@ -590,13 +601,27 @@ impl NeoApp {
         (self.viewport_w - self.sidebar_width() - pad).max(320.0)
     }
 
+    pub fn is_animating(&self) -> bool {
+        self.busy_label.is_some()
+            || !self.busy_actions.is_empty()
+            || !self.busy_services.is_empty()
+            || self.migration_progress.is_some()
+            || self.install_progress.is_some()
+            || self.tunnel_progress.is_some()
+            || self.update_progress.is_some()
+            || self.catalog_fetching
+    }
+
     pub fn test_mcp_async(&mut self, cx: &mut Context<Self>) {
-        self.mcp_test_status = Some((true, "Running live stdio MCP handshake...".into()));
+        self.busy_actions.insert("mcp_test".into());
+        self.mcp_test_status = Some((true, "Running live stdio MCP handshake…".into()));
         cx.notify();
         let q = Arc::clone(&self.bg_queue);
         std::thread::spawn(move || {
             let res = mcp::run_mcp_self_test();
-            q.lock().unwrap().push(BgMsg::McpTestResult(res));
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("mcp_test".into()));
+            lock.push(BgMsg::McpTestResult(res));
         });
     }
 
@@ -897,6 +922,29 @@ impl NeoApp {
         })
         .detach();
 
+        // Zero-idle-CPU animation ticker: 30fps while any async action/spinner is active,
+        // sleeps calmly with zero repaints when idle.
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let active = this
+                    .read_with(cx, |app, _| app.is_animating())
+                    .unwrap_or(false);
+                cx.background_executor()
+                    .timer(Duration::from_millis(if active { 33 } else { 220 }))
+                    .await;
+                if this.upgrade().is_none() {
+                    break;
+                }
+                if active {
+                    let _ = this.update_in(cx, |app, _window, cx| {
+                        app.anim_phase = (app.anim_phase + 0.045) % 1.0;
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+
         // Fully off-main-thread 2.0s telemetry & service heartbeat worker:
         // zero syscalls, TCP queries, or process scans ever touch the GPUI UI thread!
         let core_hb = Arc::clone(&self.core);
@@ -1029,13 +1077,14 @@ impl NeoApp {
                 }
                 BgMsg::MigrationFinished(res) => {
                     self.busy_label = None;
+                    self.busy_actions.remove("migrate");
                     self.migration_progress = None;
                     match res {
                         Ok(s) => {
                             self.migration_summary = Some(s);
                             self.push_toast(
                                 ToastKind::Success,
-                                "Migration completed and profile activated.",
+                                "Migration complete — new workspace activated & services refreshed.",
                                 cx,
                             );
                             self.refresh_all(cx);
@@ -1045,6 +1094,7 @@ impl NeoApp {
                 }
                 BgMsg::UpdateChecked(info) => {
                     self.busy_label = None;
+                    self.busy_actions.remove("check_updates");
                     self.update_info = Some(info);
                     cx.notify();
                 }
@@ -1059,6 +1109,7 @@ impl NeoApp {
                 }
                 BgMsg::DbLoaded(ov, backups) => {
                     self.busy_label = None;
+                    self.busy_actions.remove("load_dbs");
                     self.db_overview = Some(ov);
                     self.db_backups = backups;
                     cx.notify();
@@ -1100,6 +1151,7 @@ impl NeoApp {
                 }
                 BgMsg::MigrationInventoryLoaded(res) => {
                     self.busy_label = None;
+                    self.busy_actions.remove("inspect_mig");
                     match res {
                         Ok(inv) => self.migration_inventory = Some(inv),
                         Err(e) => self.push_toast(ToastKind::Error, e, cx),
@@ -1144,6 +1196,14 @@ impl NeoApp {
                             self.push_toast(ToastKind::Error, e, cx);
                         }
                     }
+                    cx.notify();
+                }
+                BgMsg::ActionDone(key) => {
+                    self.busy_actions.remove(&key);
+                    cx.notify();
+                }
+                BgMsg::ServiceBusyDone(sid) => {
+                    self.busy_services.remove(&sid);
                     cx.notify();
                 }
                 BgMsg::ClearBusy => {
@@ -1232,7 +1292,33 @@ impl NeoApp {
 
     // --- Async Core Action Dispatchers ---
 
+    pub fn switch_profile_async(&mut self, profile_id: String, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("switch_profile") {
+            return;
+        }
+        self.busy_actions.insert("switch_profile".into());
+        self.busy_label = Some("Switching workspace & services…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        std::thread::spawn(move || {
+            let res = core.switch_profile_and_restart_services(&profile_id);
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("switch_profile".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+            lock.push(BgMsg::RefreshAll);
+        });
+    }
+
     pub fn start_all_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("start_all") {
+            return;
+        }
+        self.busy_actions.insert("start_all".into());
         self.busy_label = Some("Starting services…".into());
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1240,6 +1326,7 @@ impl NeoApp {
         runtime().spawn_blocking(move || {
             let res = core.start_all_services();
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("start_all".into()));
             lock.push(BgMsg::ClearBusy);
             if !res.started.is_empty() {
                 lock.push(BgMsg::Toast(ToastKind::Success, res.started.join(" • ")));
@@ -1254,6 +1341,10 @@ impl NeoApp {
     }
 
     pub fn stop_all_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("stop_all") {
+            return;
+        }
+        self.busy_actions.insert("stop_all".into());
         self.busy_label = Some("Stopping services…".into());
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1261,6 +1352,7 @@ impl NeoApp {
         runtime().spawn_blocking(move || {
             let msgs = core.stop_all_services();
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("stop_all".into()));
             lock.push(BgMsg::ClearBusy);
             lock.push(BgMsg::Toast(
                 ToastKind::Info,
@@ -1275,6 +1367,10 @@ impl NeoApp {
     }
 
     pub fn reload_web_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("reload_web") {
+            return;
+        }
+        self.busy_actions.insert("reload_web".into());
         self.busy_label = Some("Reloading web server…".into());
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1296,6 +1392,7 @@ impl NeoApp {
             };
             drop(running);
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("reload_web".into()));
             lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
@@ -1306,12 +1403,16 @@ impl NeoApp {
     }
 
     pub fn toggle_service_async(&mut self, service_id: String, cx: &mut Context<Self>) {
+        if self.busy_services.contains(&service_id) {
+            return;
+        }
         let is_running = self
             .services
             .iter()
             .find(|s| s.id == service_id)
             .map(|s| s.running)
             .unwrap_or(false);
+        self.busy_services.insert(service_id.clone());
         self.busy_label = Some(format!(
             "{} {}…",
             if is_running { "Stopping" } else { "Starting" },
@@ -1331,6 +1432,7 @@ impl NeoApp {
                 }
             };
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ServiceBusyDone(service_id));
             lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
@@ -1341,6 +1443,11 @@ impl NeoApp {
     }
 
     pub fn reload_service_async(&mut self, service_id: String, cx: &mut Context<Self>) {
+        if self.busy_services.contains(&service_id) {
+            return;
+        }
+        self.busy_services.insert(service_id.clone());
+        self.busy_label = Some(format!("Reloading {service_id}…"));
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
         cx.notify();
@@ -1351,6 +1458,8 @@ impl NeoApp {
                 services::reload_service(&service_id, &profile, &mut running)
             };
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ServiceBusyDone(service_id));
+            lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
                 Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
@@ -1360,6 +1469,10 @@ impl NeoApp {
     }
 
     pub fn trust_root_ca_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("trust_ca") {
+            return;
+        }
+        self.busy_actions.insert("trust_ca".into());
         self.busy_label = Some("Trusting Root CA & reloading HTTPS…".into());
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1367,6 +1480,7 @@ impl NeoApp {
         runtime().spawn_blocking(move || {
             let res = core.trust_root_ca_and_reload();
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("trust_ca".into()));
             lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
@@ -1377,6 +1491,10 @@ impl NeoApp {
     }
 
     pub fn sync_sites_ssl_hosts_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("sync_sites") {
+            return;
+        }
+        self.busy_actions.insert("sync_sites".into());
         self.busy_label = Some("Syncing vhosts, SSL & Windows hosts…".into());
         cx.notify();
         let core = Arc::clone(&self.core);
@@ -1384,6 +1502,7 @@ impl NeoApp {
         runtime().spawn_blocking(move || {
             let res = core.sync_sites_hosts_and_ssl();
             let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("sync_sites".into()));
             lock.push(BgMsg::ClearBusy);
             match res {
                 Ok(m) => lock.push(BgMsg::Toast(ToastKind::Success, m)),
@@ -1483,6 +1602,9 @@ impl NeoApp {
     }
 
     pub fn run_migration_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("migrate") {
+            return;
+        }
         let req = MigrationRequest {
             source_path: self.migration_selected_path.clone(),
             mode: self.migration_mode.clone(),
@@ -1494,21 +1616,69 @@ impl NeoApp {
             include_databases: self.migration_include_databases,
             include_vhosts: self.migration_include_vhosts,
         };
-        self.busy_label = Some("Running migration…".into());
+        let is_link = req.mode == "link";
+        self.busy_actions.insert("migrate".into());
+        self.busy_label = Some(if is_link {
+            "Linking workspace…".into()
+        } else {
+            "Migrating workspace…".into()
+        });
+        self.migration_progress = Some(MigrationProgress {
+            step: "preparing".into(),
+            percent: 4,
+            message: if is_link {
+                "Preparing zero-copy link…".into()
+            } else {
+                "Scanning & preparing migration…".into()
+            },
+            files_copied: 0,
+            bytes_copied: 0,
+            current_item: String::new(),
+        });
+        self.migration_summary = None;
         cx.notify();
         let core = Arc::clone(&self.core);
         let q = Arc::clone(&self.bg_queue);
-        runtime().spawn_blocking(move || {
+        std::thread::spawn(move || {
             let q_prog = Arc::clone(&q);
             let res = migration::execute_migration(req, move |prog| {
                 q_prog.lock().unwrap().push(BgMsg::MigrationProgress(prog));
             });
             let final_res = match res {
                 Ok(summary) => {
-                    let mut cfg = core.config.lock().unwrap();
-                    cfg.active_profile_id = summary.profile.id.clone();
-                    cfg.profiles.push(summary.profile.clone());
-                    let _ = cfg.save();
+                    q.lock().unwrap().push(BgMsg::MigrationProgress(MigrationProgress {
+                        step: "switching".into(),
+                        percent: 96,
+                        message: "Stopping previous stack & activating migrated workspace…".into(),
+                        files_copied: summary.items_copied,
+                        bytes_copied: summary.bytes_copied,
+                        current_item: summary.profile.name.clone(),
+                    }));
+                    let _ = core.stop_all_services();
+                    {
+                        let mut cfg = core.config.lock().unwrap();
+                        cfg.active_profile_id = summary.profile.id.clone();
+                        cfg.profiles.push(summary.profile.clone());
+                        let _ = cfg.save();
+                    }
+                    let prof = core.active_profile();
+                    if prof.auto_vhosts {
+                        let site_list = sites::scan_sites(&prof);
+                        if !site_list.is_empty() {
+                            let domains: Vec<String> =
+                                site_list.iter().map(|s| s.domain.clone()).collect();
+                            let _ = ssl::generate_site_bundle_cert(
+                                &prof.resolved_ssl_dir(),
+                                &domains,
+                            );
+                            let _ = sites::regenerate_vhosts(&prof, &site_list);
+                            let _ = hosts::try_sync_hosts_silent(
+                                &hosts::default_hosts_path(),
+                                &domains,
+                            );
+                        }
+                    }
+                    let _ = core.start_all_services();
                     Ok(summary)
                 }
                 Err(e) => Err(e),
@@ -1817,6 +1987,7 @@ impl NeoApp {
 
     pub fn check_updates_async(&mut self, show_busy: bool) {
         if show_busy {
+            self.busy_actions.insert("check_updates".into());
             self.busy_label = Some("Checking GitHub Releases…".into());
         }
         let q = Arc::clone(&self.bg_queue);
@@ -2191,7 +2362,7 @@ impl NeoApp {
                                 .items_center()
                                 .gap(px(6.))
                                 .overflow_hidden()
-                                .child(status_dot(p.accent, 6.5))
+                                .child(spinner_canvas(self.anim_phase, 12.5, p.accent))
                                 .child(
                                     div()
                                         .flex_1()
@@ -2529,10 +2700,8 @@ impl NeoApp {
                         let label = format!("{}  ({})", pr.name, pr.root_dir);
                         let cb: Box<dyn Fn(&mut NeoApp, &mut Context<NeoApp>)> =
                             Box::new(move |app, cx| {
-                                if let Err(e) = app.core.switch_profile(&id) {
-                                    app.push_toast(ToastKind::Error, e, cx);
-                                } else {
-                                    app.refresh_all(cx);
+                                if !active {
+                                    app.switch_profile_async(id.clone(), cx);
                                 }
                             });
                         (label, active, cb)
@@ -2969,6 +3138,9 @@ impl Render for NeoApp {
                     .flex()
                     .flex_col()
                     .child(self.render_topbar(cx))
+                    .when(self.is_animating(), |el| {
+                        el.child(indeterminate_bar(self.anim_phase, p.accent, 2.5, p))
+                    })
                     .child(
                         div()
                             .id("neo-main-scroll")

@@ -1,8 +1,8 @@
 use crate::core::database;
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
-    pill,
+    brand_icon, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon,
+    card, icon, pill,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
@@ -130,14 +130,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 el.child(icon("external-link", 12.5, p.muted))
                             })
                     })
-                    .child(
-                        btn_surface_icon("db-refresh", "refresh-cw", "Refresh", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                    .child(if app.busy_actions.contains("load_dbs") {
+                        btn_loading("db-refresh", "Refreshing…", app.anim_phase, false, p)
+                            .into_any_element()
+                    } else {
+                        btn_surface_icon("db-refresh", "refresh-cw", "Refresh", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.busy_actions.insert("load_dbs".into());
                                 this.load_databases_async();
                                 cx.notify();
-                            }),
-                        ),
-                    ),
+                            }))
+                            .into_any_element()
+                    }),
             ),
     );
 

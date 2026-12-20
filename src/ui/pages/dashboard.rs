@@ -1,8 +1,8 @@
 use crate::core::{open_in_explorer, open_url, services};
 use crate::ui::app::{ActiveModal, NeoApp, Page, SettingsTab, ToastKind, TopDropdown};
 use crate::ui::widgets::{
-    brand_icon, btn_primary_icon, btn_small_icon, btn_surface, btn_surface_icon, card, icon,
-    icon_btn, pill, status_dot, toggle_switch,
+    brand_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface, btn_surface_icon, card,
+    icon, icon_btn, pill, spinner_canvas, status_dot, toggle_switch,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, SharedString};
 
@@ -273,27 +273,36 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .items_center()
                     .gap(px(7.))
                     .flex_shrink_0()
-                    .child(
-                        btn_primary_icon("hero-start-all", "play", "Start All", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                    .child(if app.busy_actions.contains("start_all") {
+                        btn_loading("hero-start-all", "Starting…", app.anim_phase, true, p)
+                            .into_any_element()
+                    } else {
+                        btn_primary_icon("hero-start-all", "play", "Start All", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.start_all_async(cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        btn_surface_icon("hero-stop-all", "square", "Stop All", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                            }))
+                            .into_any_element()
+                    })
+                    .child(if app.busy_actions.contains("stop_all") {
+                        btn_loading("hero-stop-all", "Stopping…", app.anim_phase, false, p)
+                            .into_any_element()
+                    } else {
+                        btn_surface_icon("hero-stop-all", "square", "Stop All", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.stop_all_async(cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        btn_surface_icon("hero-reload", "refresh-cw", "Reload", p).on_click(
-                            cx.listener(|this, _ev, _w, cx| {
+                            }))
+                            .into_any_element()
+                    })
+                    .child(if app.busy_actions.contains("reload_web") {
+                        btn_loading("hero-reload", "Reloading…", app.anim_phase, false, p)
+                            .into_any_element()
+                    } else {
+                        btn_surface_icon("hero-reload", "refresh-cw", "Reload", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.reload_web_async(cx);
-                            }),
-                        ),
-                    ),
+                            }))
+                            .into_any_element()
+                    }),
             ),
     );
 
@@ -513,6 +522,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         let mut row = div().w_full().flex().gap(px(12.));
         for svc in chunk {
             let svc_id = svc.id.clone();
+            let svc_busy = app.busy_services.contains(&svc.id);
             let metric = app
                 .metrics
                 .as_ref()
@@ -662,8 +672,11 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         svc.running,
                         p,
                     )
+                    .when(svc_busy, |el| el.opacity(0.6))
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
-                        this.toggle_service_async(sid_toggle.clone(), cx);
+                        if !this.busy_services.contains(&sid_toggle) {
+                            this.toggle_service_async(sid_toggle.clone(), cx);
+                        }
                     })),
                 );
 
@@ -763,15 +776,31 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .child(
+                    .child(if svc_busy {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .child(spinner_canvas(app.anim_phase, 12.5, p.accent))
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(11.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.accent)
+                                    .child("Updating…"),
+                            )
+                            .into_any_element()
+                    } else {
                         div()
                             .font_family("JetBrains Mono")
                             .text_size(px(11.))
                             .text_color(if svc.running { p.text_secondary } else { p.muted })
                             .overflow_hidden()
                             .whitespace_nowrap()
-                            .child(SharedString::from(ram_cpu)),
-                    )
+                            .child(SharedString::from(ram_cpu))
+                            .into_any_element()
+                    })
                     .child(footer_actions),
             );
 
@@ -779,7 +808,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 .flex_1()
                 .min_w(px(0.))
                 .p(px(14.))
-                .border_color(if svc.running { p.success } else { p.border })
+                .border_color(if svc_busy {
+                    p.accent
+                } else if svc.running {
+                    p.success
+                } else {
+                    p.border
+                })
+                .hover(move |s| {
+                    if !svc_busy && !svc.running {
+                        s.border_color(p.border_strong)
+                    } else {
+                        s
+                    }
+                })
                 .flex()
                 .flex_col()
                 .justify_between()

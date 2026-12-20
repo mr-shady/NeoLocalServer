@@ -2,8 +2,9 @@ use crate::core::bugs::{self, CreateBugInput};
 use crate::core::{database, hosts, open_url, runtime_installer, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
-    brand_icon, btn_accent_soft, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface,
-    btn_surface_icon, icon, pill, progress_bar, qr_canvas, render_markdown_notes,
+    brand_icon, btn_accent_soft, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon,
+    btn_surface, btn_surface_icon, icon, indeterminate_bar, pill, progress_bar, qr_canvas,
+    render_markdown_notes, spinner_canvas,
 };
 use gpui::{
     div, prelude::*, px, AnyElement, Context, ExternalPaths, FontWeight, MouseButton, SharedString,
@@ -1165,7 +1166,7 @@ fn render_tunnel_modal(
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .child(icon("radio", 15., p.accent))
+                            .child(spinner_canvas(app.anim_phase, 14., p.accent))
                             .child(
                                 div()
                                     .text_size(px(12.5))
@@ -1176,6 +1177,7 @@ fn render_tunnel_modal(
                                     ))),
                             ),
                     )
+                    .child(indeterminate_bar(app.anim_phase, p.accent, 3.5, p))
                     .child(
                         div()
                             .text_size(px(11.5))
@@ -1193,12 +1195,14 @@ fn render_tunnel_modal(
                 cx.notify();
             })))
             .child(if is_connecting {
-                btn_surface_icon("tun-connecting", "radio", "Connecting…", p)
+                btn_loading("tun-connecting", "Connecting…", app.anim_phase, false, p)
+                    .into_any_element()
             } else {
                 btn_primary_icon("tun-start-btn", "radio", "Start Public Quick Tunnel", p)
                     .on_click(cx.listener(move |this, _ev, _w, cx| {
                         this.start_tunnel_async(sn.clone(), dom.clone(), cx);
                     }))
+                    .into_any_element()
             })
             .into_any_element()
     };

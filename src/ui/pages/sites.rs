@@ -1,8 +1,8 @@
 use crate::core::{config, open_in_explorer, open_url, services};
 use crate::ui::app::{ActiveModal, DebugTab, NeoApp, Page, ToastKind, TopDropdown};
 use crate::ui::widgets::{
-    brand_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon, icon_btn,
-    icon_btn_danger, pill, site_avatar, stack_badge,
+    brand_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
+    icon_btn, icon_btn_danger, pill, site_avatar, stack_badge,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, SharedString};
 
@@ -99,12 +99,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 }
                             })),
                     )
-                    .child(
+                    .child(if app.busy_actions.contains("sync_sites") {
+                        btn_loading("sites-sync-all", "Syncing…", app.anim_phase, false, p)
+                            .into_any_element()
+                    } else {
                         btn_surface_icon("sites-sync-all", "refresh-cw", "Sync Hosts & SSL", p)
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.sync_sites_ssl_hosts_async(cx);
-                            })),
-                    )
+                            }))
+                            .into_any_element()
+                    })
                     .child(
                         btn_primary_icon("sites-new-btn", "plus", "New Site", p).on_click(
                             cx.listener(|this, _ev, _w, cx| {

@@ -209,6 +209,32 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         None
     };
 
+    // Styled built-in directory listing handler for index-less project folders (only when PHP is active)
+    if effective_php.is_some() {
+        if let Ok(script_path) = crate::config::ensure_autoindex_script() {
+            if let Some(auto_dir) = script_path.parent() {
+                let auto_unix = to_unix_slashes(auto_dir);
+                conf = conf.replace(
+                    "DirectoryIndex index.php index.html index.htm",
+                    "DirectoryIndex index.php index.html index.htm /__neo_dir__/index.php",
+                );
+                conf.push_str(&format!(
+                    "\nAlias /__neo_dir__ \"{auto_unix}\"\n\
+                    <Directory \"{auto_unix}\">\n\
+                        Options FollowSymLinks ExecCGI\n\
+                        AllowOverride None\n\
+                        Require all granted\n\
+                    </Directory>\n"
+                ));
+            }
+        }
+    } else {
+        conf = conf.replace(
+            "DirectoryIndex index.php index.html index.htm",
+            "DirectoryIndex index.html index.htm",
+        );
+    }
+
     if let Some(ref php_rt) = effective_php {
         let php_dir = PathBuf::from(&php_rt.path);
         let php_unix = to_unix_slashes(&php_dir);
@@ -263,9 +289,10 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
         ));
     }
 
-    // Default vhost
+    // Default localhost vhost using *:port so all name-based SNI vhosts match cleanly in Apache 2.4
     conf.push_str(&format!(
-        "\n<VirtualHost _default_:{port}>\n\
+        "\n<VirtualHost *:{port}>\n\
+            ServerName localhost\n\
             DocumentRoot \"{doc}\"\n\
             <Directory \"{doc}\">\n\
                 AllowOverride All\n\
@@ -279,7 +306,8 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
     if svc.ssl_enabled && site_crt.is_file() && site_key.is_file() {
         let ssl_port = svc.ssl_port.unwrap_or(443);
         conf.push_str(&format!(
-            "<VirtualHost _default_:{ssl_port}>\n\
+            "<VirtualHost *:{ssl_port}>\n\
+                ServerName localhost\n\
                 DocumentRoot \"{doc}\"\n\
                 SSLEngine on\n\
                 SSLCertificateFile \"{crt}\"\n\
@@ -415,6 +443,36 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
         String::new()
     };
 
+    let autoindex_script = crate::config::ensure_autoindex_script().ok();
+    let ng_index_line = if autoindex_script.is_some() {
+        "index index.php index.html index.htm /__neo_dir__/index.php;"
+    } else {
+        "index index.php index.html index.htm;"
+    };
+    let ng_autoindex_loc = autoindex_script
+        .as_ref()
+        .map(|s| {
+            format!(
+                "                location = /__neo_dir__/index.php {{\n\
+                    internal;\n\
+                    fastcgi_pass php_upstream;\n\
+                    fastcgi_param SCRIPT_FILENAME \"{sp}\";\n\
+                    fastcgi_param DOCUMENT_ROOT $document_root;\n\
+                    fastcgi_param REQUEST_URI $request_uri;\n\
+                    fastcgi_param QUERY_STRING $query_string;\n\
+                    fastcgi_param REQUEST_METHOD $request_method;\n\
+                    fastcgi_param HTTPS $https if_not_empty;\n\
+                    fastcgi_param SERVER_PROTOCOL $server_protocol;\n\
+                    fastcgi_param REMOTE_ADDR $remote_addr;\n\
+                    fastcgi_param SERVER_ADDR $server_addr;\n\
+                    fastcgi_param SERVER_PORT $server_port;\n\
+                    fastcgi_param SERVER_NAME $server_name;\n\
+                }}\n",
+                sp = to_unix_slashes(s)
+            )
+        })
+        .unwrap_or_default();
+
     let conf = format!(
         "worker_processes 1;\n\
         error_log \"{err}\";\n\
@@ -437,7 +495,8 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
         {ssl_block}\
                 server_name localhost;\n\
                 root \"{doc}\";\n\
-                index index.php index.html;\n\
+                {ng_index_line}\n\
+        {ng_autoindex_loc}\
         {pma_nginx_block}\
                 location / {{\n\
                     try_files $uri $uri/ /index.php?$query_string;\n\
@@ -839,15 +898,21 @@ pub fn start_service(
                     );
                 }
             }
-            if cfg.ssl_enabled {
+            if cfg.ssl_enabled || profile.auto_vhosts {
                 let ssl_dir = profile.resolved_ssl_dir();
                 let (site_crt, site_key) = site_cert_paths(&ssl_dir);
-                if !site_crt.is_file() || !site_key.is_file() {
-                    let domains: Vec<String> = crate::sites::scan_sites(profile)
-                        .into_iter()
-                        .map(|s| s.domain)
-                        .collect();
+                let site_list = crate::sites::scan_sites(profile);
+                let vhost_dir = profile.resolved_etc_dir().join("apache2").join("sites-enabled");
+                let missing_vhost = profile.auto_vhosts
+                    && site_list
+                        .iter()
+                        .any(|s| !vhost_dir.join(format!("auto.{}.conf", s.domain)).is_file());
+                if !site_crt.is_file() || !site_key.is_file() || missing_vhost {
+                    let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
                     let _ = crate::ssl::generate_site_bundle_cert(&ssl_dir, &domains);
+                }
+                if profile.auto_vhosts {
+                    let _ = crate::sites::regenerate_vhosts(profile, &site_list);
                 }
             }
             let conf = generate_apache_config(profile, rt, active_php)?;
@@ -868,15 +933,21 @@ pub fn start_service(
         "nginx" => {
             let rt = find_active_runtime(&disc.nginx, &profile.active_versions.nginx)
                 .ok_or("Nginx binary not found in bin/nginx")?;
-            if cfg.ssl_enabled {
+            if cfg.ssl_enabled || profile.auto_vhosts {
                 let ssl_dir = profile.resolved_ssl_dir();
                 let (site_crt, site_key) = site_cert_paths(&ssl_dir);
-                if !site_crt.is_file() || !site_key.is_file() {
-                    let domains: Vec<String> = crate::sites::scan_sites(profile)
-                        .into_iter()
-                        .map(|s| s.domain)
-                        .collect();
+                let site_list = crate::sites::scan_sites(profile);
+                let vhost_dir = profile.resolved_etc_dir().join("nginx").join("sites-enabled");
+                let missing_vhost = profile.auto_vhosts
+                    && site_list
+                        .iter()
+                        .any(|s| !vhost_dir.join(format!("auto.{}.conf", s.domain)).is_file());
+                if !site_crt.is_file() || !site_key.is_file() || missing_vhost {
+                    let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
                     let _ = crate::ssl::generate_site_bundle_cert(&ssl_dir, &domains);
+                }
+                if profile.auto_vhosts {
+                    let _ = crate::sites::regenerate_vhosts(profile, &site_list);
                 }
             }
             let conf = generate_nginx_config(profile, rt)?;
@@ -917,6 +988,7 @@ pub fn start_service(
                     aux_child = cmd
                         .env("PHPRC", &php_rt.path)
                         .current_dir(php_dir)
+                        .stdin(Stdio::null())
                         .stdout(Stdio::null())
                         .stderr(Stdio::null())
                         .spawn()
@@ -925,6 +997,7 @@ pub fn start_service(
             }
             silent_cmd(&rt.executable)
                 .args(["-p", &rt.path, "-c", &conf.to_string_lossy()])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -957,6 +1030,7 @@ pub fn start_service(
                     &format!("--defaults-file={}", my_ini.display()),
                     "--console",
                 ])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -968,6 +1042,7 @@ pub fn start_service(
             silent_cmd(&rt.executable)
                 .args(["--port", &cfg.port.to_string()])
                 .current_dir(&rt.path)
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -978,6 +1053,7 @@ pub fn start_service(
                 .ok_or("Memcached binary not found in bin/memcached")?;
             silent_cmd(&rt.executable)
                 .args(["-p", &cfg.port.to_string(), "-l", "127.0.0.1"])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -994,6 +1070,7 @@ pub fn start_service(
                     "-l",
                     &format!("127.0.0.1:{ui_port}"),
                 ])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
@@ -1024,6 +1101,7 @@ pub fn start_service(
             if postgres_exe.is_file() {
                 silent_cmd(&postgres_exe)
                     .args(["-D", &pg_data.to_string_lossy(), "-p", &cfg.port.to_string()])
+                    .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()
@@ -1031,6 +1109,7 @@ pub fn start_service(
             } else {
                 silent_cmd(&rt.executable)
                     .args(["-D", &pg_data.to_string_lossy(), "-o", &format!("-p {}", cfg.port), "start"])
+                    .stdin(Stdio::null())
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .spawn()
@@ -1044,6 +1123,7 @@ pub fn start_service(
             fs::create_dir_all(&db_path).ok();
             silent_cmd(&rt.executable)
                 .args(["--dbpath", &db_path.to_string_lossy(), "--port", &cfg.port.to_string()])
+                .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()

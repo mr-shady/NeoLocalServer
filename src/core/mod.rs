@@ -459,6 +459,52 @@ impl CoreState {
         tunnel::stop_all_tunnels(&self.tunnels);
     }
 
+    /// Reloads whichever web server (Apache or Nginx, including External instances) is currently running.
+    pub fn reload_running_web_server(&self) -> Option<Result<String, String>> {
+        let profile = self.active_profile();
+        let mut running = self.services.lock().unwrap();
+        let statuses = services::collect_statuses(&profile, &mut running);
+        for ws in ["apache", "nginx"] {
+            if statuses.iter().any(|s| s.id == ws && s.running) {
+                return Some(services::reload_service(ws, &profile, &mut running));
+            }
+        }
+        None
+    }
+
+    /// Stops the active profile's running services, switches to `profile_id`, refreshes its
+    /// vhosts/SSL/hosts, and starts its enabled services cleanly.
+    pub fn switch_profile_and_restart_services(&self, profile_id: &str) -> Result<String, String> {
+        let _ = self.stop_all_services();
+        self.switch_profile(profile_id)?;
+        let profile = self.active_profile();
+        if profile.auto_vhosts {
+            let site_list = sites::scan_sites(&profile);
+            if !site_list.is_empty() {
+                let domains: Vec<String> = site_list.iter().map(|s| s.domain.clone()).collect();
+                let _ = ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains);
+                let _ = sites::regenerate_vhosts(&profile, &site_list);
+                let _ = hosts::try_sync_hosts_silent(&hosts::default_hosts_path(), &domains);
+            }
+        }
+        let res = self.start_all_services();
+        if res.errors.is_empty() {
+            Ok(format!(
+                "Switched to '{}' ({} service(s) started).",
+                profile.name,
+                res.started.len()
+            ))
+        } else {
+            Ok(format!(
+                "Switched to '{}' ({} started, {} issue(s): {}).",
+                profile.name,
+                res.started.len(),
+                res.errors.len(),
+                res.errors.join(" • ")
+            ))
+        }
+    }
+
     pub fn sync_sites_hosts_and_ssl(&self) -> Result<String, String> {
         let profile = self.active_profile();
         let site_list = sites::scan_sites(&profile);
@@ -466,8 +512,13 @@ impl CoreState {
         ssl::generate_site_bundle_cert(&profile.resolved_ssl_dir(), &domains)?;
         let vhost_count = sites::regenerate_vhosts(&profile, &site_list)?;
         let hosts_msg = hosts::sync_hosts_at_path(&hosts::default_hosts_path(), &domains)?;
+        let reload_note = match self.reload_running_web_server() {
+            Some(Ok(_)) => " Web server reloaded.",
+            Some(Err(_)) => " Reload web server failed.",
+            None => "",
+        };
         Ok(format!(
-            "Generated {vhost_count} vhost(s) & SAN SSL cert. {hosts_msg}"
+            "Generated {vhost_count} vhost(s) & SAN SSL cert. {hosts_msg}{reload_note}"
         ))
     }
 
@@ -554,14 +605,35 @@ impl CoreState {
     pub fn spawn_background_watcher(self: &Arc<Self>) {
         let core = Arc::clone(self);
         runtime().spawn(async move {
-            let mut last_profile_id = String::new();
-            let mut known_sites: std::collections::HashSet<String> = std::collections::HashSet::new();
-            let mut initialized = false;
+            // Ensure vhosts & SAN SSL cert match current www/ BEFORE auto-starting services,
+            // so Apache/Nginx never boot with missing site vhosts or stale certificates.
+            let (mut last_profile_id, mut known_sites) = {
+                let profile = core.active_profile();
+                let mut initial_known = std::collections::HashSet::new();
+                if profile.auto_vhosts {
+                    let initial_list = sites::scan_sites(&profile);
+                    if !initial_list.is_empty() {
+                        let domains: Vec<String> =
+                            initial_list.iter().map(|s| s.domain.clone()).collect();
+                        let _ = ssl::generate_site_bundle_cert(
+                            &profile.resolved_ssl_dir(),
+                            &domains,
+                        );
+                        let _ = sites::regenerate_vhosts(&profile, &initial_list);
+                        let _ = hosts::try_sync_hosts_silent(
+                            &hosts::default_hosts_path(),
+                            &domains,
+                        );
+                    }
+                    initial_known = initial_list.iter().map(|s| s.name.clone()).collect();
+                }
+                (profile.id.clone(), initial_known)
+            };
 
             // Optional auto-start on launch
             let auto_start = core.config.lock().unwrap().start_all_on_launch;
             if auto_start {
-                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                 let res = core.start_all_services();
                 if !res.started.is_empty() {
                     *core.auto_sync_notice.lock().unwrap() = Some(format!(
@@ -578,10 +650,9 @@ impl CoreState {
                     let current_names: std::collections::HashSet<String> =
                         current_list.iter().map(|s| s.name.clone()).collect();
 
-                    if profile.id != last_profile_id || !initialized {
+                    if profile.id != last_profile_id {
                         last_profile_id = profile.id.clone();
                         known_sites = current_names;
-                        initialized = true;
                         if profile.auto_vhosts && !current_list.is_empty() {
                             let domains: Vec<String> =
                                 current_list.iter().map(|s| s.domain.clone()).collect();
@@ -613,6 +684,7 @@ impl CoreState {
                             &hosts::default_hosts_path(),
                             &domains,
                         );
+                        let reloaded = matches!(core.reload_running_web_server(), Some(Ok(_)));
                         let mut parts = Vec::new();
                         if !added.is_empty() {
                             parts.push(format!("+{}", added.join(", ")));
@@ -620,16 +692,15 @@ impl CoreState {
                         if !removed.is_empty() {
                             parts.push(format!("-{}", removed.join(", ")));
                         }
+                        let reload_txt = if reloaded { " & web server reloaded" } else { "" };
                         let suffix = if hosts_synced {
-                            "vhosts, SSL & hosts synced."
+                            format!("vhosts, SSL, hosts synced{reload_txt}.")
                         } else {
-                            "vhosts & SSL updated (click Sync Hosts for admin hosts edit)."
+                            format!("vhosts & SSL updated{reload_txt} (click Sync Hosts for admin hosts edit).")
                         };
                         *core.auto_sync_notice.lock().unwrap() =
                             Some(format!("Detected {}: {suffix}", parts.join(" / ")));
                     }
-                } else {
-                    initialized = true;
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }

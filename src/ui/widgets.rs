@@ -97,8 +97,160 @@ pub fn btn_primary_icon(
         .gap(px(6.5))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.accent_hover))
+        .active(move |s| s.opacity(0.86))
         .child(icon(ico, 14., p.accent_text))
         .child(label.into())
+}
+
+/// Loading button with a smooth rotating GPU spinner (non-interactive look while async action runs).
+pub fn btn_loading(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    phase: f32,
+    primary: bool,
+    p: Palette,
+) -> Stateful<Div> {
+    let fg = if primary { p.accent_text } else { p.accent };
+    let bg = if primary { p.accent } else { p.accent_soft };
+    div()
+        .id(id)
+        .px(px(12.))
+        .py(px(6.5))
+        .rounded(px(8.))
+        .bg(bg)
+        .border_1()
+        .border_color(p.accent)
+        .text_color(fg)
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .opacity(0.92)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(7.))
+        .whitespace_nowrap()
+        .child(spinner_canvas(phase, 13.5, fg))
+        .child(label.into())
+}
+
+/// Crisp 8-dot rotating spinner rendered natively via `gpui::canvas` at exact device DPI.
+pub fn spinner_canvas(phase: f32, size_px: f32, color: Hsla) -> Div {
+    let dots: usize = 8;
+    div().w(px(size_px)).h(px(size_px)).flex_shrink_0().child(
+        canvas(
+            move |_b, _w, _cx| (),
+            move |bounds, _, window, _cx| {
+                let w: f32 = bounds.size.width.into();
+                let h: f32 = bounds.size.height.into();
+                let cx = f32::from(bounds.origin.x) + w * 0.5;
+                let cy = f32::from(bounds.origin.y) + h * 0.5;
+                let orbit = w.min(h) * 0.36;
+                let dot_r = (w.min(h) * 0.105).max(1.25);
+                for i in 0..dots {
+                    let frac = i as f32 / dots as f32;
+                    let angle = (phase + frac) * std::f32::consts::TAU;
+                    let dx = cx + angle.cos() * orbit - dot_r;
+                    let dy = cy + angle.sin() * orbit - dot_r;
+                    let alpha = 0.18 + 0.82 * frac;
+                    let mut c = color;
+                    c.a *= alpha;
+                    let rect = Bounds::new(
+                        Point::new(px(dx), px(dy)),
+                        gpui::size(px(dot_r * 2.0), px(dot_r * 2.0)),
+                    );
+                    window.paint_quad(gpui::quad(
+                        rect,
+                        gpui::Corners::all(px(dot_r)),
+                        c,
+                        gpui::Edges::all(px(0.)),
+                        rgba(0x00000000),
+                        gpui::BorderStyle::default(),
+                    ));
+                }
+            },
+        )
+        .size_full(),
+    )
+}
+
+/// Smooth sliding luminous activity bar for topbar or indeterminate loading cards.
+pub fn indeterminate_bar(phase: f32, color: Hsla, height_px: f32, p: Palette) -> Div {
+    div()
+        .w_full()
+        .h(px(height_px))
+        .rounded_full()
+        .bg(p.border)
+        .overflow_hidden()
+        .child(
+            canvas(
+                move |_b, _w, _cx| (),
+                move |bounds, _, window, _cx| {
+                    let w: f32 = bounds.size.width.into();
+                    let h: f32 = bounds.size.height.into();
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let seg_w = (w * 0.28).max(40.0);
+                    let t = phase.fract();
+                    let x = ox + (t * (w + seg_w)) - seg_w;
+                    let start = x.max(ox);
+                    let end = (x + seg_w).min(ox + w);
+                    if end > start {
+                        let rect = Bounds::new(
+                            Point::new(px(start), px(oy)),
+                            gpui::size(px(end - start), px(h)),
+                        );
+                        window.paint_quad(fill(rect, color));
+                    }
+                },
+            )
+            .size_full(),
+        )
+}
+
+/// Determinate progress bar with animated travelling sheen highlight while incomplete.
+pub fn animated_progress_bar(percent: u8, phase: f32, color: Hsla, p: Palette) -> Div {
+    let pct = (percent.min(100) as f32) / 100.0;
+    div()
+        .w_full()
+        .h(px(8.))
+        .rounded_full()
+        .bg(p.elevated)
+        .border_1()
+        .border_color(p.border)
+        .overflow_hidden()
+        .child(
+            canvas(
+                move |_b, _w, _cx| (),
+                move |bounds, _, window, _cx| {
+                    let w: f32 = bounds.size.width.into();
+                    let h: f32 = bounds.size.height.into();
+                    let ox = f32::from(bounds.origin.x);
+                    let oy = f32::from(bounds.origin.y);
+                    let fill_w = (w * pct).max(if percent > 0 { 6.0 } else { 0.0 });
+                    if fill_w > 0.0 {
+                        let rect = Bounds::new(
+                            Point::new(px(ox), px(oy)),
+                            gpui::size(px(fill_w), px(h)),
+                        );
+                        window.paint_quad(fill(rect, color));
+                        if percent < 100 {
+                            let sheen_w = (fill_w * 0.35).clamp(18.0, 72.0);
+                            let sx = ox + (phase.fract() * (fill_w + sheen_w)) - sheen_w;
+                            let s0 = sx.max(ox);
+                            let s1 = (sx + sheen_w).min(ox + fill_w);
+                            if s1 > s0 {
+                                let sheen = Bounds::new(
+                                    Point::new(px(s0), px(oy)),
+                                    gpui::size(px(s1 - s0), px(h)),
+                                );
+                                window.paint_quad(fill(sheen, rgba(0xffffff48)));
+                            }
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
 }
 
 pub fn btn_surface(
@@ -124,6 +276,7 @@ pub fn btn_surface(
         .gap(px(6.))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .active(move |s| s.opacity(0.84))
         .child(label.into())
 }
 
@@ -151,6 +304,7 @@ pub fn btn_surface_icon(
         .gap(px(6.))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .active(move |s| s.opacity(0.84))
         .child(icon(ico, 13.5, p.text_secondary))
         .child(label.into())
 }
@@ -180,6 +334,7 @@ pub fn btn_accent_soft(
         .gap(px(6.))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.accent_soft_hover))
+        .active(move |s| s.opacity(0.84))
         .child(icon(ico, 13.5, p.accent))
         .child(label.into())
 }
@@ -209,6 +364,7 @@ pub fn btn_danger_icon(
         .gap(px(5.))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.danger_soft_hover))
+        .active(move |s| s.opacity(0.84))
         .child(icon(ico, 13.5, p.danger))
         .child(label.into())
 }
@@ -237,6 +393,7 @@ pub fn btn_small_icon(
         .gap(px(5.))
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+        .active(move |s| s.opacity(0.84))
         .child(icon(ico, 13., p.text_secondary))
         .child(label.into())
 }

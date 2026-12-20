@@ -3,8 +3,8 @@ use crate::core::{mcp, open_url, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, SettingsTab, ToastKind};
 use crate::ui::theme::THEMES;
 use crate::ui::widgets::{
-    brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
-    icon_btn, pill, render_markdown_notes, toggle_switch,
+    brand_icon, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon,
+    card, icon, icon_btn, pill, render_markdown_notes, toggle_switch,
 };
 use gpui::{div, prelude::*, px, rgba, Context, FontWeight, SharedString};
 
@@ -764,7 +764,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .items_center()
                                 .gap(px(6.))
                                 .when(!active, |el| {
-                                    el.child(
+                                    el.child(if app.busy_actions.contains("switch_profile") {
+                                        btn_loading(
+                                            SharedString::from(format!("pr-sw-{}", pr.id)),
+                                            "Switching…",
+                                            app.anim_phase,
+                                            false,
+                                            p,
+                                        )
+                                        .py(px(4.))
+                                        .px(px(8.))
+                                        .into_any_element()
+                                    } else {
                                         btn_small_icon(
                                             SharedString::from(format!("pr-sw-{}", pr.id)),
                                             "arrow-left-right",
@@ -772,10 +783,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             p,
                                         )
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            let _ = this.core.switch_profile(&pid_sw);
-                                            this.refresh_all(cx);
-                                        })),
-                                    )
+                                            this.switch_profile_async(pid_sw.clone(), cx);
+                                        }))
+                                        .into_any_element()
+                                    })
                                 })
                                 .when(active, |el| {
                                     el.child(pill("Active", p.success_soft, p.success, p.success))
@@ -879,12 +890,22 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(
+                                .child(if app.busy_actions.contains("mcp_test") {
+                                    btn_loading(
+                                        "mcp-test-btn",
+                                        "Testing…",
+                                        app.anim_phase,
+                                        false,
+                                        p,
+                                    )
+                                    .into_any_element()
+                                } else {
                                     btn_surface_icon("mcp-test-btn", "play", "Test Handshake", p)
                                         .on_click(cx.listener(|this, _ev, _w, cx| {
                                             this.test_mcp_async(cx);
-                                        })),
-                                )
+                                        }))
+                                        .into_any_element()
+                                })
                                 .child(
                                     btn_primary_icon("mcp-copy-json", "copy", "Copy MCP JSON", p)
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
@@ -1071,7 +1092,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             ),
                                     ),
                             )
-                            .child(
+                            .child(if app.busy_actions.contains("check_updates") {
+                                btn_loading(
+                                    "about-check-upd",
+                                    "Checking…",
+                                    app.anim_phase,
+                                    true,
+                                    p,
+                                )
+                                .into_any_element()
+                            } else {
                                 btn_primary_icon(
                                     "about-check-upd",
                                     "refresh-cw",
@@ -1082,8 +1112,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     this.active_modal = Some(ActiveModal::Updates);
                                     this.check_updates_async(true);
                                     cx.notify();
-                                })),
-                            ),
+                                }))
+                                .into_any_element()
+                            }),
                     )
                     .child(
                         div()
