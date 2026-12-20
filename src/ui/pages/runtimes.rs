@@ -1089,6 +1089,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         match res {
                                             Ok(_) => {
                                                 this.refresh_all(cx);
+                                                if c_act == "phpmyadmin" {
+                                                    this.reload_web_async(cx);
+                                                }
                                                 this.push_toast(
                                                     ToastKind::Success,
                                                     format!("Activated {f_act}."),

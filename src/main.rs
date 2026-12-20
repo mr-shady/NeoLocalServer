@@ -89,7 +89,7 @@ fn main() {
         None => return,
     };
 
-    let core = CoreState::init();
+    let core = CoreState::init_fast();
     core.spawn_background_watcher();
 
     Application::new()

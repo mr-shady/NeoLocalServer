@@ -8,11 +8,23 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+static CA_TRUST_CACHE: OnceLock<Mutex<Option<(Instant, bool)>>> = OnceLock::new();
+
+pub fn invalidate_ca_trust_cache() {
+    if let Some(m) = CA_TRUST_CACHE.get() {
+        if let Ok(mut g) = m.lock() {
+            *g = None;
+        }
+    }
+}
 
 pub const LEGACY_ROOT_CA_CN: &str = "NeoLocalServer Local Root CA";
 pub const ROOT_CA_CN_PREFIX: &str = "NeoLocalServer Root CA";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SslStatus {
     pub ssl_dir: String,
     pub ca_exists: bool,
@@ -199,23 +211,34 @@ fn cert_file_sha1(crt_path: &Path) -> Option<String> {
 }
 
 /// Verifies that the exact SHA-1 thumbprint of the shared `neo-ca-v2.crt` is installed in Windows CurrentUser\Root.
+/// Cached for 60s so UI actions and heartbeats never repeatedly spawn `certutil.exe`.
 pub fn check_ca_trust_status(_ssl_dir: &Path) -> bool {
     #[cfg(windows)]
     {
-        let (ca_crt, _) = ca_paths(&shared_ca_dir());
-        if !ca_crt.is_file() {
-            return false;
+        let cache = CA_TRUST_CACHE.get_or_init(|| Mutex::new(None));
+        if let Ok(g) = cache.lock() {
+            if let Some((at, trusted)) = *g {
+                if at.elapsed() < Duration::from_secs(60) {
+                    return trusted;
+                }
+            }
         }
-        let Some(local_hash) = cert_file_sha1(&ca_crt) else {
-            return false;
+        let (ca_crt, _) = ca_paths(&shared_ca_dir());
+        let trusted = if !ca_crt.is_file() {
+            false
+        } else if let Some(local_hash) = cert_file_sha1(&ca_crt) {
+            silent_cmd("certutil")
+                .args(["-user", "-verifystore", "Root", &local_hash])
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        } else {
+            false
         };
-        let Ok(store_out) = silent_cmd("certutil")
-            .args(["-user", "-verifystore", "Root", &local_hash])
-            .output()
-        else {
-            return false;
-        };
-        return store_out.status.success();
+        if let Ok(mut g) = cache.lock() {
+            *g = Some((Instant::now(), trusted));
+        }
+        return trusted;
     }
     #[cfg(not(windows))]
     {
@@ -253,6 +276,7 @@ pub fn trust_root_ca(_ssl_dir: &Path) -> Result<String, String> {
             );
             return Err(format!("certutil failed: {}", msg.trim()));
         }
+        invalidate_ca_trust_cache();
         Ok("Shared Root CA installed in Windows Trusted Root store. Restart Firefox once if it was already open.".into())
     }
     #[cfg(not(windows))]

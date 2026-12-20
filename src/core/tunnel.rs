@@ -29,7 +29,7 @@ pub struct ActiveTunnelInfo {
     pub started_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TunnelStatus {
     pub cloudflared_installed: bool,
     pub cloudflared_path: Option<String>,

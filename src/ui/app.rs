@@ -31,6 +31,7 @@ use gpui::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tray_icon::menu::MenuEvent;
@@ -108,9 +109,33 @@ pub enum ToastKind {
     Info,
 }
 
+pub struct WorkspaceSnapshot {
+    pub config: AppConfig,
+    pub discovery: DiscoveryResult,
+    pub recs: SystemRecommendations,
+    pub services: Vec<ServiceStatus>,
+    pub sites: Vec<SiteInfo>,
+    pub ssl_status: SslStatus,
+    pub tunnel_status: TunnelStatus,
+    pub bugs: Vec<BugTicket>,
+    pub log_sources: Vec<LogSource>,
+    pub migration_sources: Option<Vec<MigrationSource>>,
+    pub php_ini: Option<(String, PhpIniState)>,
+    pub metrics: Option<SystemMetrics>,
+    pub is_initial: bool,
+}
+
 pub enum BgMsg {
     Toast(ToastKind, String),
     RefreshAll,
+    WorkspaceSnapshot(Box<WorkspaceSnapshot>),
+    TelemetryTick {
+        services: Vec<ServiceStatus>,
+        metrics: SystemMetrics,
+        tunnel_status: TunnelStatus,
+        sites_updated: Option<Vec<SiteInfo>>,
+        auto_notice: Option<String>,
+    },
     InstallProgress(InstallProgress),
     InstallFinished(Result<String, String>),
     TunnelProgress(TunnelProgress),
@@ -135,6 +160,8 @@ pub enum BgMsg {
 pub struct NeoApp {
     pub core: Arc<CoreState>,
     pub bg_queue: Arc<Mutex<Vec<BgMsg>>>,
+    pub shared_discovery: Arc<Mutex<DiscoveryResult>>,
+    pub refresh_in_flight: Arc<AtomicBool>,
     pub tray: Option<TrayController>,
 
     // Core snapshots
@@ -251,63 +278,33 @@ pub struct NeoApp {
 
 impl NeoApp {
     pub fn new(core: Arc<CoreState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Instant Frame 1 startup (< 25ms): zero filesystem walks, zero subprocess spawns,
+        // zero process scans on the main GPUI thread. Live data hydrates asynchronously below.
         let config = core.get_config();
         let p = palette(&config.theme);
         let profile = config.active_profile().clone();
 
-        let discovery = discovery::discover_all_with_pma(
-            Path::new(&profile.root_dir),
-            &profile.active_versions,
-            &profile.active_phpmyadmin,
-        );
-        let recs = discovery::get_system_recommendations(&profile);
+        let discovery = DiscoveryResult::default();
+        let recs = SystemRecommendations::default();
         let catalog = runtime_installer::get_runtime_catalog();
-        let services = {
-            let mut running = core.services.lock().unwrap();
-            services::collect_statuses(&profile, &mut running)
+        let services = services::placeholder_statuses(&profile);
+        let sites: Vec<SiteInfo> = Vec::new();
+        let ssl_status = SslStatus {
+            ca_trusted: true, // Avoid warning banner flash until background cert check completes
+            ..SslStatus::default()
         };
-        let sites = sites::scan_sites(&profile);
-        let ssl_status = ssl::get_ssl_status(&profile.resolved_ssl_dir());
-        let tunnel_status =
-            tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &core.tunnels);
-        let bugs_list = bugs::load_bugs_from(&bugs::bugs_file_path());
-        let log_sources = debug::list_log_sources(&profile);
-        let selected_log_source = log_sources
-            .iter()
-            .find(|s| s.exists)
-            .or_else(|| log_sources.first())
-            .map(|s| s.id.clone())
-            .unwrap_or_default();
-        let log_entries = if !selected_log_source.is_empty() {
-            debug::read_parsed_logs(&profile, &selected_log_source, 250).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let migration_sources = migration::detect_migration_sources();
-        let laragon_detected = migration_sources
-            .iter()
-            .find(|s| s.kind == "laragon")
-            .map(|s| s.path.clone());
-        let migration_selected_path = migration_sources
-            .first()
-            .map(|s| s.path.clone())
-            .unwrap_or_default();
+        let tunnel_status = TunnelStatus::default();
+        let bugs_list: Vec<BugTicket> = Vec::new();
+        let log_sources: Vec<LogSource> = Vec::new();
+        let selected_log_source = String::new();
+        let log_entries: Vec<LogEntry> = Vec::new();
+        let migration_sources: Vec<MigrationSource> = Vec::new();
+        let laragon_detected: Option<String> = None;
+        let migration_selected_path = String::new();
         let changelog = updater::get_embedded_changelog();
-
-        let selected_php_dir = discovery
-            .php
-            .iter()
-            .find(|r| r.is_active)
-            .or_else(|| discovery.php.last())
-            .map(|r| r.path.clone())
-            .unwrap_or_default();
-        let php_ini = if !selected_php_dir.is_empty() {
-            debug::read_php_ini_state(Path::new(&selected_php_dir)).ok()
-        } else {
-            None
-        };
-
-        let tray = TrayController::create(&profile, &services, &sites).ok();
+        let selected_php_dir = String::new();
+        let php_ini: Option<PhpIniState> = None;
+        let tray: Option<TrayController> = None;
 
         let site_search_input = cx.new(|cx| TextInput::new(cx, "Search projects…", "", p));
         let new_site_name_input = cx.new(|cx| TextInput::new(cx, "e.g. my-store", "", p));
@@ -347,31 +344,10 @@ impl NeoApp {
         let local_folder_name_input =
             cx.new(|cx| TextInput::new(cx, "e.g. php-8.4.5-nts", "", p).monospace());
 
-        let mem_val = php_ini
-            .as_ref()
-            .and_then(|i| i.settings.get("memory_limit"))
-            .cloned()
-            .unwrap_or_else(|| "512M".into());
-        let up_val = php_ini
-            .as_ref()
-            .and_then(|i| i.settings.get("upload_max_filesize"))
-            .cloned()
-            .unwrap_or_else(|| "256M".into());
-        let post_val = php_ini
-            .as_ref()
-            .and_then(|i| i.settings.get("post_max_size"))
-            .cloned()
-            .unwrap_or_else(|| "256M".into());
-        let exec_val = php_ini
-            .as_ref()
-            .and_then(|i| i.settings.get("max_execution_time"))
-            .cloned()
-            .unwrap_or_else(|| "300".into());
-
-        let php_mem_input = cx.new(|cx| TextInput::new(cx, "512M", mem_val, p).monospace());
-        let php_upload_input = cx.new(|cx| TextInput::new(cx, "256M", up_val, p).monospace());
-        let php_post_input = cx.new(|cx| TextInput::new(cx, "256M", post_val, p).monospace());
-        let php_exec_input = cx.new(|cx| TextInput::new(cx, "300", exec_val, p).monospace());
+        let php_mem_input = cx.new(|cx| TextInput::new(cx, "512M", "512M", p).monospace());
+        let php_upload_input = cx.new(|cx| TextInput::new(cx, "256M", "256M", p).monospace());
+        let php_post_input = cx.new(|cx| TextInput::new(cx, "256M", "256M", p).monospace());
+        let php_exec_input = cx.new(|cx| TextInput::new(cx, "300", "300", p).monospace());
 
         // Subscribe to search inputs so typing filters live immediately
         cx.subscribe(&site_search_input, |_this, _ent, _ev: &TextInputEvent, cx| {
@@ -387,15 +363,7 @@ impl NeoApp {
         })
         .detach();
 
-        let has_core_stack = !discovery.php.is_empty()
-            && !discovery.mysql.is_empty()
-            && (!discovery.apache.is_empty() || !discovery.nginx.is_empty());
-
-        let initial_modal = if !config.setup_wizard_completed && !has_core_stack {
-            Some(ActiveModal::StackWizard)
-        } else {
-            None
-        };
+        let initial_modal = None;
 
         let mut wizard_laragon_cats = HashSet::new();
         for c in ["apache", "php", "mysql", "phpmyadmin", "mailpit", "memcached"] {
@@ -405,25 +373,15 @@ impl NeoApp {
         for item in &catalog {
             if item.recommended
                 && matches!(item.category.as_str(), "apache" | "php" | "mysql" | "phpmyadmin")
-                && !Self::catalog_item_installed_in(&discovery, item)
             {
                 selected_catalog_ids.insert(item.id.clone());
             }
         }
 
-        let wizard_tab = if laragon_detected.is_some() {
-            "laragon".into()
-        } else {
-            "online".into()
-        };
-
-        let compat_site = sites.first().map(|s| s.name.clone()).unwrap_or_default();
-        let compat_php = discovery
-            .php
-            .last()
-            .map(|r| r.folder_name.clone())
-            .unwrap_or_default();
-        let new_bug_site = sites.first().map(|s| s.name.clone()).unwrap_or_else(|| "general".into());
+        let wizard_tab = "online".into();
+        let compat_site = String::new();
+        let compat_php = String::new();
+        let new_bug_site = "general".into();
 
         // Minimize-to-tray behavior on window close
         let core_close = Arc::clone(&core);
@@ -439,10 +397,14 @@ impl NeoApp {
         });
 
         let bg_queue = Arc::new(Mutex::new(Vec::new()));
+        let shared_discovery = Arc::new(Mutex::new(DiscoveryResult::default()));
+        let refresh_in_flight = Arc::new(AtomicBool::new(false));
 
         let mut app = Self {
             core,
             bg_queue,
+            shared_discovery,
+            refresh_in_flight,
             tray,
             config,
             services,
@@ -543,12 +505,15 @@ impl NeoApp {
             local_folder_name_input,
         };
 
+        // Kick off non-blocking workspace hydration immediately after Frame 1
+        app.spawn_workspace_snapshot(true);
+
         // Trigger initial background update check (if enabled)
         if app.config.auto_check_updates {
             app.check_updates_async(false);
         }
 
-        // Start 120ms UI message + tray poller and 1.5s live metrics/services poller
+        // Start 100ms UI queue/tray poller and fully off-main-thread 2s telemetry worker
         app.start_timers(window, cx);
         app
     }
@@ -635,15 +600,121 @@ impl NeoApp {
         });
     }
 
+    /// Non-blocking workspace refresh: updates config & palettes immediately on UI thread,
+    /// then runs filesystem discovery, TCP/process status, site scanning, and SSL checks on a worker thread.
     pub fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.config = self.core.get_config();
         let profile = self.config.active_profile().clone();
-        self.discovery = discovery::discover_all_with_pma(
-            Path::new(&profile.root_dir),
-            &profile.active_versions,
-            &profile.active_phpmyadmin,
-        );
-        // Uncheck any catalog items that are now installed so Add Runtime never re-queues them.
+        self.set_root_input.update(cx, |i, cx| i.set_value(profile.root_dir.clone(), cx));
+        self.set_www_input.update(cx, |i, cx| i.set_value(profile.document_root.clone(), cx));
+        self.set_data_input.update(cx, |i, cx| i.set_value(profile.data_dir.clone(), cx));
+        self.set_tpl_input.update(cx, |i, cx| i.set_value(profile.hostname_template.clone(), cx));
+        self.set_dbpass_input.update(cx, |i, cx| i.set_value(profile.db_root_password.clone(), cx));
+        self.sync_input_palettes(cx);
+        cx.notify();
+        self.spawn_workspace_snapshot(false);
+    }
+
+    fn spawn_workspace_snapshot(&self, is_initial: bool) {
+        if !is_initial
+            && self
+                .refresh_in_flight
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
+            return;
+        }
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        let shared_disc = Arc::clone(&self.shared_discovery);
+        let in_flight = Arc::clone(&self.refresh_in_flight);
+        let prev_php_dir = self.selected_php_dir.clone();
+
+        std::thread::spawn(move || {
+            if is_initial {
+                core.finish_background_init();
+            }
+            let config = core.get_config();
+            let profile = config.active_profile().clone();
+            let discovery = discovery::discover_all_with_pma(
+                Path::new(&profile.root_dir),
+                &profile.active_versions,
+                &profile.active_phpmyadmin,
+            );
+            *shared_disc.lock().unwrap() = discovery.clone();
+
+            let recs = discovery::get_system_recommendations(&profile);
+            let services = {
+                let mut running = core.services.lock().unwrap();
+                let mut sys = core.sys.lock().unwrap();
+                services::collect_statuses_fast(&profile, &mut running, &discovery, &mut sys)
+            };
+            let tracked: Vec<(String, Option<u32>, u64)> = services
+                .iter()
+                .map(|s| (s.id.clone(), s.pid, s.uptime_secs))
+                .collect();
+            let metrics = Some({
+                let mut sys = core.sys.lock().unwrap();
+                monitor::collect_system_metrics(&mut sys, &profile, &tracked)
+            });
+            let sites = sites::scan_sites(&profile);
+            let ssl_status = ssl::get_ssl_status(&profile.resolved_ssl_dir());
+            let tunnel_status =
+                tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &core.tunnels);
+            let bugs = bugs::load_bugs_from(&bugs::bugs_file_path());
+            let log_sources = debug::list_log_sources(&profile);
+            let migration_sources = if is_initial {
+                Some(migration::detect_migration_sources())
+            } else {
+                None
+            };
+
+            let target_php = if !prev_php_dir.is_empty()
+                && discovery.php.iter().any(|r| r.path == prev_php_dir)
+            {
+                prev_php_dir
+            } else {
+                discovery
+                    .php
+                    .iter()
+                    .find(|r| r.is_active)
+                    .or_else(|| discovery.php.last())
+                    .map(|r| r.path.clone())
+                    .unwrap_or_default()
+            };
+            let php_ini = if !target_php.is_empty() {
+                debug::read_php_ini_state(Path::new(&target_php))
+                    .ok()
+                    .map(|ini| (target_php, ini))
+            } else {
+                None
+            };
+
+            in_flight.store(false, Ordering::SeqCst);
+            q.lock().unwrap().push(BgMsg::WorkspaceSnapshot(Box::new(
+                WorkspaceSnapshot {
+                    config,
+                    discovery,
+                    recs,
+                    services,
+                    sites,
+                    ssl_status,
+                    tunnel_status,
+                    bugs,
+                    log_sources,
+                    migration_sources,
+                    php_ini,
+                    metrics,
+                    is_initial,
+                },
+            )));
+        });
+    }
+
+    fn apply_workspace_snapshot(&mut self, snap: WorkspaceSnapshot, cx: &mut Context<Self>) {
+        self.config = snap.config;
+        let profile = self.config.active_profile().clone();
+        self.discovery = snap.discovery;
         let disc_ref = &self.discovery;
         let catalog_ref = &self.catalog;
         self.selected_catalog_ids.retain(|id| {
@@ -653,48 +724,96 @@ impl NeoApp {
                 .map(|c| !Self::catalog_item_installed_in(disc_ref, c))
                 .unwrap_or(false)
         });
-        self.recs = discovery::get_system_recommendations(&profile);
-        self.services = {
-            let mut running = self.core.services.lock().unwrap();
-            services::collect_statuses(&profile, &mut running)
-        };
-        self.sites = sites::scan_sites(&profile);
-        self.ssl_status = ssl::get_ssl_status(&profile.resolved_ssl_dir());
-        self.tunnel_status =
-            tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &self.core.tunnels);
-        self.bugs = bugs::load_bugs_from(&bugs::bugs_file_path());
-        self.log_sources = debug::list_log_sources(&profile);
-
-        if self.selected_php_dir.is_empty()
-            || !self.discovery.php.iter().any(|r| r.path == self.selected_php_dir)
-        {
-            self.selected_php_dir = self
-                .discovery
-                .php
+        self.recs = snap.recs;
+        self.services = snap.services;
+        self.sites = snap.sites;
+        self.ssl_status = snap.ssl_status;
+        self.tunnel_status = snap.tunnel_status;
+        self.bugs = snap.bugs;
+        self.log_sources = snap.log_sources;
+        if self.selected_log_source.is_empty() {
+            self.selected_log_source = self
+                .log_sources
                 .iter()
-                .find(|r| r.is_active)
-                .or_else(|| self.discovery.php.last())
-                .map(|r| r.path.clone())
+                .find(|s| s.exists)
+                .or_else(|| self.log_sources.first())
+                .map(|s| s.id.clone())
                 .unwrap_or_default();
         }
-        self.reload_php_ini(cx);
-
+        if let Some(m) = snap.metrics {
+            self.cpu_history.push(m.cpu_percent);
+            if self.cpu_history.len() > 48 {
+                self.cpu_history.remove(0);
+            }
+            self.ram_history.push(m.memory_percent);
+            if self.ram_history.len() > 48 {
+                self.ram_history.remove(0);
+            }
+            self.metrics = Some(m);
+        }
+        if let Some(ms) = snap.migration_sources {
+            self.laragon_detected = ms
+                .iter()
+                .find(|s| s.kind == "laragon")
+                .map(|s| s.path.clone());
+            if self.migration_selected_path.is_empty() {
+                self.migration_selected_path =
+                    ms.first().map(|s| s.path.clone()).unwrap_or_default();
+            }
+            if self.laragon_detected.is_some() {
+                self.wizard_tab = "laragon".into();
+            }
+            self.migration_sources = ms;
+        }
+        if let Some((php_dir, ini)) = snap.php_ini {
+            self.selected_php_dir = php_dir;
+            let get = |k: &str, d: &str| ini.settings.get(k).cloned().unwrap_or_else(|| d.into());
+            let m = get("memory_limit", "512M");
+            let u = get("upload_max_filesize", "256M");
+            let po = get("post_max_size", "256M");
+            let ex = get("max_execution_time", "300");
+            self.php_mem_input.update(cx, |i, cx| i.set_value(m, cx));
+            self.php_upload_input.update(cx, |i, cx| i.set_value(u, cx));
+            self.php_post_input.update(cx, |i, cx| i.set_value(po, cx));
+            self.php_exec_input.update(cx, |i, cx| i.set_value(ex, cx));
+            self.php_ini = Some(ini);
+        }
+        if self.compat_site.is_empty() {
+            self.compat_site = self.sites.first().map(|s| s.name.clone()).unwrap_or_default();
+        }
+        if self.compat_php.is_empty() {
+            self.compat_php = self
+                .discovery
+                .php
+                .last()
+                .map(|r| r.folder_name.clone())
+                .unwrap_or_default();
+        }
+        if self.new_bug_site == "general" {
+            if let Some(first) = self.sites.first() {
+                self.new_bug_site = first.name.clone();
+            }
+        }
+        if snap.is_initial {
+            let has_core_stack = !self.discovery.php.is_empty()
+                && !self.discovery.mysql.is_empty()
+                && (!self.discovery.apache.is_empty() || !self.discovery.nginx.is_empty());
+            if !self.config.setup_wizard_completed && !has_core_stack && self.active_modal.is_none()
+            {
+                self.active_modal = Some(ActiveModal::StackWizard);
+            }
+            if self.tray.is_none() {
+                self.tray = TrayController::create(&profile, &self.services, &self.sites).ok();
+            }
+        }
         if let Some(ref mut tray) = self.tray {
             tray.refresh_if_changed(&profile, &self.services, &self.sites, false);
         }
-
-        // Keep Settings inputs synchronized with active profile
-        let root_dir = profile.root_dir.clone();
-        let www_dir = profile.document_root.clone();
-        let data_dir = profile.data_dir.clone();
-        let tpl = profile.hostname_template.clone();
-        let dbpass = profile.db_root_password.clone();
-        self.set_root_input.update(cx, |i, cx| i.set_value(root_dir, cx));
-        self.set_www_input.update(cx, |i, cx| i.set_value(www_dir, cx));
-        self.set_data_input.update(cx, |i, cx| i.set_value(data_dir, cx));
-        self.set_tpl_input.update(cx, |i, cx| i.set_value(tpl, cx));
-        self.set_dbpass_input.update(cx, |i, cx| i.set_value(dbpass, cx));
-
+        self.set_root_input.update(cx, |i, cx| i.set_value(profile.root_dir.clone(), cx));
+        self.set_www_input.update(cx, |i, cx| i.set_value(profile.document_root.clone(), cx));
+        self.set_data_input.update(cx, |i, cx| i.set_value(profile.data_dir.clone(), cx));
+        self.set_tpl_input.update(cx, |i, cx| i.set_value(profile.hostname_template.clone(), cx));
+        self.set_dbpass_input.update(cx, |i, cx| i.set_value(profile.db_root_password.clone(), cx));
         self.sync_input_palettes(cx);
         cx.notify();
     }
@@ -776,59 +895,48 @@ impl NeoApp {
         })
         .detach();
 
-        // 1.5s live telemetry & services heartbeat
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(1500))
-                    .await;
-                let res = this.update(cx, |app, cx| {
-                    let profile = app.core.active_profile();
-                    let statuses = {
-                        let mut running = app.core.services.lock().unwrap();
-                        services::collect_statuses(&profile, &mut running)
-                    };
-                    let tracked: Vec<(String, Option<u32>, u64)> = statuses
-                        .iter()
-                        .map(|s| (s.id.clone(), s.pid, s.uptime_secs))
-                        .collect();
-                    let metrics = {
-                        let mut sys = app.core.sys.lock().unwrap();
-                        monitor::collect_system_metrics(&mut sys, &profile, &tracked)
-                    };
-                    app.services = statuses;
-                    app.cpu_history.push(metrics.cpu_percent);
-                    if app.cpu_history.len() > 48 {
-                        app.cpu_history.remove(0);
-                    }
-                    app.ram_history.push(metrics.memory_percent);
-                    if app.ram_history.len() > 48 {
-                        app.ram_history.remove(0);
-                    }
-                    app.metrics = Some(metrics);
-                    app.tunnel_status = tunnel::collect_tunnel_status(
-                        Path::new(&profile.root_dir),
-                        &app.core.tunnels,
-                    );
-
-                    // Pick up notices from background www/ site watcher or auto-start
-                    let auto_notice = app.core.auto_sync_notice.lock().unwrap().take();
-                    if let Some(notice) = auto_notice {
-                        app.sites = sites::scan_sites(&profile);
-                        app.push_toast(ToastKind::Info, notice, cx);
-                    }
-
-                    if let Some(ref mut tray) = app.tray {
-                        tray.refresh_if_changed(&profile, &app.services, &app.sites, false);
-                    }
-                    cx.notify();
-                });
-                if res.is_err() {
-                    break;
-                }
-            }
-        })
-        .detach();
+        // Fully off-main-thread 2.0s telemetry & service heartbeat worker:
+        // zero syscalls, TCP queries, or process scans ever touch the GPUI UI thread!
+        let core_hb = Arc::clone(&self.core);
+        let q_hb = Arc::clone(&self.bg_queue);
+        let disc_hb = Arc::clone(&self.shared_discovery);
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(2000));
+            let profile = core_hb.active_profile();
+            let disc_snap = disc_hb.lock().unwrap().clone();
+            let statuses = {
+                let Ok(mut running) = core_hb.services.try_lock() else {
+                    continue;
+                };
+                let Ok(mut sys) = core_hb.sys.try_lock() else {
+                    continue;
+                };
+                services::collect_statuses_fast(&profile, &mut running, &disc_snap, &mut sys)
+            };
+            let tracked: Vec<(String, Option<u32>, u64)> = statuses
+                .iter()
+                .map(|s| (s.id.clone(), s.pid, s.uptime_secs))
+                .collect();
+            let metrics = {
+                let mut sys = core_hb.sys.lock().unwrap();
+                monitor::collect_system_metrics(&mut sys, &profile, &tracked)
+            };
+            let tunnel_status =
+                tunnel::collect_tunnel_status(Path::new(&profile.root_dir), &core_hb.tunnels);
+            let auto_notice = core_hb.auto_sync_notice.lock().unwrap().take();
+            let sites_updated = if auto_notice.is_some() {
+                Some(sites::scan_sites(&profile))
+            } else {
+                None
+            };
+            q_hb.lock().unwrap().push(BgMsg::TelemetryTick {
+                services: statuses,
+                metrics,
+                tunnel_status,
+                sites_updated,
+                auto_notice,
+            });
+        });
     }
 
     fn drain_bg_messages(&mut self, cx: &mut Context<Self>) {
@@ -843,6 +951,37 @@ impl NeoApp {
             match msg {
                 BgMsg::Toast(k, m) => self.push_toast(k, m, cx),
                 BgMsg::RefreshAll => self.refresh_all(cx),
+                BgMsg::WorkspaceSnapshot(snap) => self.apply_workspace_snapshot(*snap, cx),
+                BgMsg::TelemetryTick {
+                    services,
+                    metrics,
+                    tunnel_status,
+                    sites_updated,
+                    auto_notice,
+                } => {
+                    self.services = services;
+                    self.cpu_history.push(metrics.cpu_percent);
+                    if self.cpu_history.len() > 48 {
+                        self.cpu_history.remove(0);
+                    }
+                    self.ram_history.push(metrics.memory_percent);
+                    if self.ram_history.len() > 48 {
+                        self.ram_history.remove(0);
+                    }
+                    self.metrics = Some(metrics);
+                    self.tunnel_status = tunnel_status;
+                    if let Some(new_sites) = sites_updated {
+                        self.sites = new_sites;
+                    }
+                    if let Some(notice) = auto_notice {
+                        self.push_toast(ToastKind::Info, notice, cx);
+                    }
+                    if let Some(ref mut tray) = self.tray {
+                        let profile = self.config.active_profile();
+                        tray.refresh_if_changed(profile, &self.services, &self.sites, false);
+                    }
+                    cx.notify();
+                }
                 BgMsg::InstallProgress(p) => {
                     self.install_progress = Some(p);
                     cx.notify();
@@ -1897,7 +2036,7 @@ impl NeoApp {
                     ),
             )
             .child(
-                // Footer metrics
+                // Footer metrics + non-overlapping live busy indicator
                 div()
                     .px(px(14.))
                     .py(px(12.))
@@ -1905,7 +2044,36 @@ impl NeoApp {
                     .border_color(p.border)
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(5.))
+                    .when_some(self.busy_label.clone(), |el, msg| {
+                        el.child(
+                            div()
+                                .w_full()
+                                .px(px(8.))
+                                .py(px(5.))
+                                .mb(px(2.))
+                                .rounded(px(7.))
+                                .bg(p.accent_soft)
+                                .border_1()
+                                .border_color(p.accent)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .overflow_hidden()
+                                .child(status_dot(p.accent, 6.5))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .text_size(px(11.))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.accent)
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .child(SharedString::from(msg)),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
@@ -2117,7 +2285,9 @@ impl NeoApp {
                     .flex()
                     .items_center()
                     .gap(px(7.))
+                    .flex_1()
                     .min_w(px(0.))
+                    .overflow_hidden()
                     .child(
                         // Profile dropdown trigger (captures click position for exact anchoring)
                         div()
@@ -2200,20 +2370,7 @@ impl NeoApp {
                             .child(brand_icon("php", None, 19., p))
                             .child(SharedString::from(php_label))
                             .child(icon("chevron-down", 13., p.muted)),
-                    )
-                    .when_some(self.busy_label.clone(), |el, msg| {
-                        el.child(
-                            div()
-                                .px(px(9.))
-                                .py(px(4.))
-                                .rounded(px(7.))
-                                .bg(p.accent_soft)
-                                .text_color(p.accent)
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(SharedString::from(msg)),
-                        )
-                    }),
+                    ),
             )
             .child(right)
     }

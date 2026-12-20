@@ -48,27 +48,47 @@ pub struct CoreState {
 }
 
 impl CoreState {
-    pub fn init() -> Arc<Self> {
-        let mut cfg = AppConfig::load();
+    /// Instant startup initializer for the GUI (< 2ms): loads config & opens the window immediately
+    /// without blocking Frame 1 on filesystem scans or subprocesses. Call `finish_background_init()`
+    /// on a worker thread right after opening the window.
+    pub fn init_fast() -> Arc<Self> {
+        let cfg = AppConfig::load();
         config::ensure_default_workspace(cfg.active_profile());
-        seed_bundled_runtimes_if_empty(cfg.active_profile());
+        Arc::new(Self {
+            config: Mutex::new(cfg),
+            services: Mutex::new(HashMap::new()),
+            tunnels: Mutex::new(HashMap::new()),
+            cancel_install: Arc::new(AtomicBool::new(false)),
+            sys: Mutex::new(System::new()),
+            auto_sync_notice: Mutex::new(None),
+        })
+    }
+
+    /// Runs the deferred workspace seeding, auto-selection, and standalone PHP/phpMyAdmin readiness
+    /// checks off the main UI thread.
+    pub fn finish_background_init(&self) {
+        let profile = self.active_profile();
+        seed_bundled_runtimes_if_empty(&profile);
         let disc = discovery::discover_all_with_pma(
-            Path::new(&cfg.active_profile().root_dir),
-            &cfg.active_profile().active_versions,
-            &cfg.active_profile().active_phpmyadmin,
+            Path::new(&profile.root_dir),
+            &profile.active_versions,
+            &profile.active_phpmyadmin,
         );
-        discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
-        // Ensure standalone profiles have php.ini & phpMyAdmin PHP 8.4 guard immediately (never mutate linked Laragon dirs).
-        if cfg.active_profile().linked_from.is_none() {
-            let root_path = std::path::PathBuf::from(&cfg.active_profile().root_dir);
+        {
+            let mut cfg = self.config.lock().unwrap();
+            discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
+            let _ = cfg.save();
+        }
+        let updated = self.active_profile();
+        if updated.linked_from.is_none() {
+            let root_path = std::path::PathBuf::from(&updated.root_dir);
             for php_rt in &disc.php {
                 let php_dir = Path::new(&php_rt.path);
                 if !php_dir.join("php.ini").is_file() {
                     let _ = runtime_installer::configure_php_ready(php_dir, &root_path);
                 }
             }
-            let db_port = cfg
-                .active_profile()
+            let db_port = updated
                 .services
                 .get("mysql")
                 .map(|s| s.port)
@@ -81,19 +101,13 @@ impl CoreState {
                 );
             }
         }
-        let _ = cfg.save();
+        self.sys.lock().unwrap().refresh_cpu_usage();
+    }
 
-        let mut sys = System::new();
-        sys.refresh_cpu_usage();
-
-        Arc::new(Self {
-            config: Mutex::new(cfg),
-            services: Mutex::new(HashMap::new()),
-            tunnels: Mutex::new(HashMap::new()),
-            cancel_install: Arc::new(AtomicBool::new(false)),
-            sys: Mutex::new(sys),
-            auto_sync_notice: Mutex::new(None),
-        })
+    pub fn init() -> Arc<Self> {
+        let state = Self::init_fast();
+        state.finish_background_init();
+        state
     }
 
     pub fn active_profile(&self) -> Profile {
@@ -507,14 +521,26 @@ impl CoreState {
     }
 
     pub fn phpmyadmin_url(&self, db_name: Option<&str>) -> String {
-        let base = format!("{}/phpmyadmin/", self.localhost_url().trim_end_matches('/'));
-        match db_name.map(str::trim) {
-            Some(db) if !db.is_empty() => {
-                let encoded = encode_uri_component(db);
-                format!("{base}index.php?route=/database/structure&server=1&db={encoded}")
-            }
-            _ => base,
-        }
+        let prof = self.active_profile();
+        // Fast O(1) path check first so clicking phpMyAdmin never triggers a full bin/ scan.
+        let pma_dir: Option<std::path::PathBuf> = prof
+            .active_phpmyadmin
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_dir())
+            .or_else(|| {
+                let disc = discovery::discover_all_with_pma(
+                    Path::new(&prof.root_dir),
+                    &prof.active_versions,
+                    &prof.active_phpmyadmin,
+                );
+                disc.phpmyadmin
+                    .iter()
+                    .find(|p| p.is_active)
+                    .or_else(|| disc.phpmyadmin.last())
+                    .map(|p| std::path::PathBuf::from(&p.path))
+            });
+        phpmyadmin_url_for_dir(&self.localhost_url(), pma_dir.as_deref(), db_name)
     }
 
     pub fn cancel_install(&self) {
@@ -608,6 +634,28 @@ impl CoreState {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }
         });
+    }
+}
+
+/// Builds the direct phpMyAdmin URL. phpMyAdmin 6+ serves from `public/index.php` and redirects
+/// root `index.php` via meta-refresh without preserving query strings, so targeting `public/index.php`
+/// directly preserves `?route=/database/structure&db=<name>`.
+pub fn phpmyadmin_url_for_dir(
+    localhost_base: &str,
+    pma_dir: Option<&Path>,
+    db_name: Option<&str>,
+) -> String {
+    let base = format!("{}/phpmyadmin/", localhost_base.trim_end_matches('/'));
+    let uses_public = pma_dir
+        .map(|d| d.join("public").join("index.php").is_file())
+        .unwrap_or(false);
+    let prefix = if uses_public { "public/" } else { "" };
+    match db_name.map(str::trim) {
+        Some(db) if !db.is_empty() => {
+            let encoded = encode_uri_component(db);
+            format!("{base}{prefix}index.php?route=/database/structure&db={encoded}")
+        }
+        _ => format!("{base}{prefix}"),
     }
 }
 
@@ -714,5 +762,35 @@ pub fn seed_bundled_runtimes_if_empty(profile: &Profile) {
                 let _ = fs::copy(p, &target);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phpmyadmin_url_handles_v5_and_v6_public_entrypoint() {
+        let root = std::env::temp_dir().join(format!("nls_pma_url_{}", uuid::Uuid::new_v4()));
+        let v5 = root.join("pma5");
+        let v6 = root.join("pma6");
+        fs::create_dir_all(&v5).unwrap();
+        fs::create_dir_all(v6.join("public")).unwrap();
+        fs::write(v5.join("index.php"), b"<?php").unwrap();
+        fs::write(v6.join("public/index.php"), b"<?php").unwrap();
+
+        assert_eq!(
+            phpmyadmin_url_for_dir("https://localhost", Some(&v5), Some("bagstudio")),
+            "https://localhost/phpmyadmin/index.php?route=/database/structure&db=bagstudio"
+        );
+        assert_eq!(
+            phpmyadmin_url_for_dir("https://localhost", Some(&v6), Some("bagstudio")),
+            "https://localhost/phpmyadmin/public/index.php?route=/database/structure&db=bagstudio"
+        );
+        assert_eq!(
+            phpmyadmin_url_for_dir("https://localhost", Some(&v6), None),
+            "https://localhost/phpmyadmin/public/"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

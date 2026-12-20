@@ -517,7 +517,7 @@ pub struct RuntimeGuidance {
     pub official_label: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SystemRecommendations {
     pub os_arch: String,
     pub vc_runtime: String,

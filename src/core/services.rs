@@ -596,9 +596,62 @@ pub fn external_process_matches_service(service_id: &str, proc_name: &str) -> bo
     }
 }
 
+/// Instant zero-I/O placeholder service statuses derived purely from config so GPUI paints
+/// Frame 1 immediately (< 1ms) before the background hydration thread supplies live PIDs & discovery.
+pub fn placeholder_statuses(profile: &Profile) -> Vec<ServiceStatus> {
+    SERVICE_ORDER
+        .iter()
+        .map(|(id, display_name)| {
+            let cfg = profile.services.get(*id);
+            let active_opt = match *id {
+                "apache" => profile.active_versions.apache.clone(),
+                "nginx" => profile.active_versions.nginx.clone(),
+                "mysql" => profile.active_versions.mysql.clone(),
+                "redis" => profile.active_versions.redis.clone(),
+                "memcached" => profile.active_versions.memcached.clone(),
+                "mailpit" => profile.active_versions.mailpit.clone(),
+                "postgresql" => profile.active_versions.postgresql.clone(),
+                "mongodb" => profile.active_versions.mongodb.clone(),
+                _ => None,
+            };
+            ServiceStatus {
+                id: (*id).into(),
+                name: (*display_name).into(),
+                enabled: cfg.map(|c| c.enabled).unwrap_or(false),
+                installed: active_opt.is_some(),
+                running: false,
+                external: false,
+                pid: None,
+                uptime_secs: 0,
+                port: cfg.map(|c| c.port).unwrap_or(0),
+                ssl_port: cfg.and_then(|c| c.ssl_port),
+                ssl_enabled: cfg.map(|c| c.ssl_enabled).unwrap_or(false),
+                ui_port: cfg.and_then(|c| c.ui_port),
+                active_version: active_opt,
+                engine: None,
+                executable: None,
+                php_mode: None,
+            }
+        })
+        .collect()
+}
+
 pub fn collect_statuses(
     profile: &Profile,
     running: &mut HashMap<String, RunningService>,
+) -> Vec<ServiceStatus> {
+    let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
+    let mut sys = sysinfo::System::new();
+    collect_statuses_fast(profile, running, &disc, &mut sys)
+}
+
+/// Fast service status collector that reuses an already-computed `DiscoveryResult` and queries
+/// ONLY the handful of PIDs listening on configured service ports (instead of enumerating all OS processes).
+pub fn collect_statuses_fast(
+    profile: &Profile,
+    running: &mut HashMap<String, RunningService>,
+    disc: &crate::discovery::DiscoveryResult,
+    sys: &mut sysinfo::System,
 ) -> Vec<ServiceStatus> {
     // Reap exited children first
     let dead: Vec<String> = running
@@ -612,12 +665,23 @@ pub fn collect_statuses(
         running.remove(&k);
     }
 
-    let disc = discover_all(Path::new(&profile.root_dir), &profile.active_versions);
     let port_map = get_listening_port_map();
-    let mut ext_sys = sysinfo::System::new();
-    if !port_map.is_empty() {
-        ext_sys.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::All,
+    let candidate_pids: Vec<sysinfo::Pid> = SERVICE_ORDER
+        .iter()
+        .filter_map(|(id, _)| {
+            if running.contains_key(*id) {
+                return None;
+            }
+            let port = profile.services.get(*id).map(|c| c.port).unwrap_or(0);
+            if port == 0 {
+                return None;
+            }
+            port_map.get(&port).map(|(pid, _)| sysinfo::Pid::from_u32(*pid))
+        })
+        .collect();
+    if !candidate_pids.is_empty() {
+        sys.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::Some(&candidate_pids),
             true,
             sysinfo::ProcessRefreshKind::nothing(),
         );
@@ -655,7 +719,7 @@ pub fn collect_statuses(
             let managed = running.get(*id);
             let external_hit = if managed.is_none() && port > 0 {
                 port_map.get(&port).and_then(|(pid, addr)| {
-                    let pname = ext_sys
+                    let pname = sys
                         .process(sysinfo::Pid::from_u32(*pid))
                         .map(|p| p.name().to_string_lossy().into_owned())
                         .unwrap_or_default();

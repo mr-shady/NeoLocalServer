@@ -2,6 +2,14 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.6] - 2026-12-20
+- **Zero-Freeze Performance & Instant Startup Architecture**:
+  - Replaced repeated `netstat.exe -ano -p tcp` subprocess spawns with native Win32 **`GetExtendedTcpTable`** (`iphlpapi.dll`) kernel queries (~0.15ms, zero child process overhead).
+  - Moved the live telemetry & service heartbeat **100% off the GPUI main UI thread** onto a non-blocking background worker reusing cached runtime discovery and querying only the 2–6 service PIDs (instead of enumerating all Windows processes every 1.5 seconds).
+  - Made GUI launch open & paint Frame 1 immediately (`CoreState::init_fast()` + placeholder service cards + async background workspace hydration) so there is zero blank-window pause on startup, and made `refresh_all()` non-blocking with 60s TTL caching on Windows Root CA `certutil` checks and 15s disk stats caching.
+- **Fixed phpMyAdmin 6 Direct-to-Database Links**: Automatically detects phpMyAdmin 6's `public/index.php` entry point and opens `https://localhost/phpmyadmin/public/index.php?route=/database/structure&db=<name>` directly so phpMyAdmin 6's root meta-refresh never drops the `db` query parameter.
+- **Fixed Topbar Busy Pill Overlap**: Moved the live `Starting services…` / busy status pill out of the crowded topbar (where it could collide with `localhost`) into a dedicated full-width indicator in the Sidebar footer, and clipped topbar left items safely.
+
 ## [2.0.5] - 2026-12-20
 - **Built-in MCP Server for AI Agents (`neo-local-server.exe --mcp`)**: Embedded JSON-RPC 2.0 stdio Model Context Protocol (`2024-11-05`) server exposing **17 tools** (`nls_get_status`, `nls_list_sites`, `nls_create_site`, `nls_start/stop/reload_service`, `nls_start/stop_all`, `nls_list_runtimes`, `nls_switch_version`, `nls_list_databases`, `nls_create_database`, `nls_run_sql_query`, `nls_read_logs`, `nls_list_bugs`, `nls_create_bug`, `nls_sync_sites_ssl`), plus a new **Settings → AI & MCP** tab with 1-click JSON config copy and live stdio handshake test.
 - **Safe Runtime Version Deletion & Single-Active phpMyAdmin**: Added a safe red Delete button + path-verified confirmation modal for unused/old runtime builds (strictly contained inside managed `bin/` or `etc/apps/phpmyadmin*` folders), fixed duplicate `Active` badges when multiple `phpmyadmin` folders exist (`bin\phpmyadmin` vs `etc\apps\phpmyadmin`), and added relative path subtitles so every copy is immediately distinguishable.
