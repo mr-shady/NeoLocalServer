@@ -57,26 +57,28 @@ impl CoreState {
             &cfg.active_profile().active_phpmyadmin,
         );
         discovery::auto_select_defaults(cfg.active_profile_mut(), &disc);
-        // Ensure any installed PHP without php.ini and any phpMyAdmin (PHP 8.4 deprecation guard) are ready immediately.
-        let root_path = std::path::PathBuf::from(&cfg.active_profile().root_dir);
-        for php_rt in &disc.php {
-            let php_dir = Path::new(&php_rt.path);
-            if !php_dir.join("php.ini").is_file() {
-                let _ = runtime_installer::configure_php_ready(php_dir, &root_path);
+        // Ensure standalone profiles have php.ini & phpMyAdmin PHP 8.4 guard immediately (never mutate linked Laragon dirs).
+        if cfg.active_profile().linked_from.is_none() {
+            let root_path = std::path::PathBuf::from(&cfg.active_profile().root_dir);
+            for php_rt in &disc.php {
+                let php_dir = Path::new(&php_rt.path);
+                if !php_dir.join("php.ini").is_file() {
+                    let _ = runtime_installer::configure_php_ready(php_dir, &root_path);
+                }
             }
-        }
-        let db_port = cfg
-            .active_profile()
-            .services
-            .get("mysql")
-            .map(|s| s.port)
-            .unwrap_or(3306);
-        for pma in &disc.phpmyadmin {
-            let _ = runtime_installer::configure_phpmyadmin_ready(
-                Path::new(&pma.path),
-                db_port,
-                false,
-            );
+            let db_port = cfg
+                .active_profile()
+                .services
+                .get("mysql")
+                .map(|s| s.port)
+                .unwrap_or(3306);
+            for pma in &disc.phpmyadmin {
+                let _ = runtime_installer::configure_phpmyadmin_ready(
+                    Path::new(&pma.path),
+                    db_port,
+                    false,
+                );
+            }
         }
         let _ = cfg.save();
 

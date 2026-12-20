@@ -416,6 +416,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
     // phpMyAdmin special controls
     if cat == "phpmyadmin" {
+        let pma_installed = app.is_phpmyadmin_installed();
         let pma_enabled = profile.phpmyadmin_enabled;
         root = root.child(
             card(p)
@@ -435,22 +436,58 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             div()
                                 .flex()
                                 .flex_col()
+                                .gap(px(3.))
                                 .child(
                                     div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(p.text)
-                                        .child("phpMyAdmin Web Alias (/phpmyadmin)"),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(p.text)
+                                                .child("phpMyAdmin Web Alias (/phpmyadmin)"),
+                                        )
+                                        .child(if !pma_installed {
+                                            pill("Not installed", p.warning_soft, p.warning, p.warning)
+                                        } else if pma_enabled {
+                                            pill("Ready", p.success_soft, p.success, p.success)
+                                        } else {
+                                            pill("Disabled", p.elevated, p.muted, p.border)
+                                        }),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.))
                                         .text_color(p.muted)
-                                        .child("Auto-mounted on Apache & Nginx with PHP 8.4 deprecation guard & local root login."),
+                                        .child(if pma_installed {
+                                            "Auto-mounted on Apache & Nginx with PHP 8.4 deprecation guard & local root login."
+                                        } else {
+                                            "Not installed in this workspace yet. Install phpMyAdmin to enable /phpmyadmin on Apache & Nginx."
+                                        }),
                                 ),
                         ),
                 )
-                .child(
+                .child(if !pma_installed {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            btn_primary_icon("pma-install", "download", "Install phpMyAdmin", p)
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    if let Some(pma_cat) =
+                                        this.catalog.iter().find(|c| c.category == "phpmyadmin")
+                                    {
+                                        this.selected_catalog_ids.insert(pma_cat.id.clone());
+                                    }
+                                    this.add_runtime_tab = "catalog".into();
+                                    this.active_modal = Some(ActiveModal::AddRuntime);
+                                    cx.notify();
+                                })),
+                        )
+                } else {
                     div()
                         .flex()
                         .items_center()
@@ -482,11 +519,11 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         )
                         .child(
                             btn_primary_icon("pma-open", "external-link", "Open phpMyAdmin", p)
-                                .on_click(cx.listener(|this, _ev, _w, _cx| {
-                                    open_url(&this.core.phpmyadmin_url(None));
+                                .on_click(cx.listener(|this, _ev, _w, cx| {
+                                    this.open_or_prompt_phpmyadmin(None, cx);
                                 })),
-                        ),
-                ),
+                        )
+                }),
         );
     }
 

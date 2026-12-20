@@ -949,7 +949,12 @@ impl NeoApp {
                     "hosts" => {
                         let _ = hosts::open_hosts_in_editor(Path::new(&profile.root_dir));
                     }
-                    "phpmyadmin" => open_url(&self.core.phpmyadmin_url(None)),
+                    "phpmyadmin" => {
+                        if !self.is_phpmyadmin_ready() {
+                            window.activate_window();
+                        }
+                        self.open_or_prompt_phpmyadmin(None, cx);
+                    }
                     "mailpit" => {
                         let ui = profile
                             .services
@@ -1561,6 +1566,38 @@ impl NeoApp {
         }
         list.iter()
             .any(|r| r.folder_name.eq_ignore_ascii_case(&item.folder_name) || r.version == item.version)
+    }
+
+    pub fn is_phpmyadmin_installed(&self) -> bool {
+        !self.discovery.phpmyadmin.is_empty()
+    }
+
+    pub fn is_phpmyadmin_ready(&self) -> bool {
+        self.is_phpmyadmin_installed() && self.config.active_profile().phpmyadmin_enabled
+    }
+
+    pub fn open_or_prompt_phpmyadmin(&mut self, db_name: Option<&str>, cx: &mut Context<Self>) {
+        if !self.is_phpmyadmin_installed() {
+            self.runtime_category = "phpmyadmin".into();
+            self.navigate(Page::Runtimes, cx);
+            self.push_toast(
+                ToastKind::Error,
+                "phpMyAdmin is not installed in this profile. Click '+ Add Runtime / Module' to install it.",
+                cx,
+            );
+            return;
+        }
+        if !self.config.active_profile().phpmyadmin_enabled {
+            self.runtime_category = "phpmyadmin".into();
+            self.navigate(Page::Runtimes, cx);
+            self.push_toast(
+                ToastKind::Info,
+                "phpMyAdmin is disabled in this profile. Enable it in Runtimes → phpMyAdmin.",
+                cx,
+            );
+            return;
+        }
+        open_url(&self.core.phpmyadmin_url(db_name));
     }
 
     pub fn is_catalog_item_installed(&self, item: &CatalogItem) -> bool {

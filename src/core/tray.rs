@@ -14,24 +14,22 @@ pub enum TrayHealth {
 }
 
 impl TrayHealth {
-    pub fn from_services(services: &[ServiceStatus]) -> Self {
-        let enabled: Vec<&ServiceStatus> =
-            services.iter().filter(|s| s.enabled && s.installed).collect();
-        if enabled.is_empty() {
-            let any_running = services.iter().any(|s| s.running);
-            return if any_running {
-                Self::AllRunning
-            } else {
-                Self::Stopped
-            };
-        }
-        let running = enabled.iter().filter(|s| s.running).count();
-        if running == 0 {
-            Self::Stopped
-        } else if running == enabled.len() {
+    /// Green when the 3 core pillars are active: Web Server (Apache or Nginx) + Database (MySQL/MariaDB/PostgreSQL/MongoDB) + PHP.
+    pub fn from_stack(services: &[ServiceStatus], has_php: bool) -> Self {
+        let web_running = services
+            .iter()
+            .any(|s| matches!(s.id.as_str(), "apache" | "nginx") && s.running);
+        let db_running = services
+            .iter()
+            .any(|s| matches!(s.id.as_str(), "mysql" | "postgresql" | "mongodb") && s.running);
+        let any_running = services.iter().any(|s| s.running);
+
+        if web_running && db_running && has_php {
             Self::AllRunning
-        } else {
+        } else if any_running {
             Self::Partial
+        } else {
+            Self::Stopped
         }
     }
 
@@ -163,7 +161,7 @@ pub fn build_tray_menu(
     sites: &[SiteInfo],
 ) -> Result<Menu, String> {
     let running_count = services.iter().filter(|s| s.running).count();
-    let health = TrayHealth::from_services(services);
+    let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
     let php_label = profile
         .active_versions
         .php
@@ -272,7 +270,7 @@ impl TrayController {
         services: &[ServiceStatus],
         sites: &[SiteInfo],
     ) -> Result<Self, String> {
-        let health = TrayHealth::from_services(services);
+        let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
         let running_ids: Vec<String> = services
             .iter()
             .filter(|s| s.running)
@@ -309,7 +307,7 @@ impl TrayController {
         sites: &[SiteInfo],
         force: bool,
     ) {
-        let health = TrayHealth::from_services(services);
+        let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
         let running_ids: Vec<String> = services
             .iter()
             .filter(|s| s.running)
@@ -360,5 +358,47 @@ mod tests {
             assert_eq!(h_px, 32);
             assert_eq!(rgba.len(), 32 * 32 * 4);
         }
+    }
+
+    #[test]
+    fn tray_health_turns_green_when_web_db_and_php_are_active() {
+        let mk = |id: &str, running: bool| ServiceStatus {
+            id: id.into(),
+            name: id.into(),
+            enabled: true,
+            installed: true,
+            running,
+            external: false,
+            pid: None,
+            uptime_secs: 0,
+            port: 0,
+            ssl_port: None,
+            ssl_enabled: false,
+            ui_port: None,
+            active_version: None,
+            engine: None,
+            executable: None,
+            php_mode: None,
+        };
+        assert_eq!(
+            TrayHealth::from_stack(&[mk("apache", true), mk("mysql", true), mk("mailpit", false)], true),
+            TrayHealth::AllRunning
+        );
+        assert_eq!(
+            TrayHealth::from_stack(&[mk("nginx", true), mk("mysql", true)], true),
+            TrayHealth::AllRunning
+        );
+        assert_eq!(
+            TrayHealth::from_stack(&[mk("apache", true), mk("mysql", false)], true),
+            TrayHealth::Partial
+        );
+        assert_eq!(
+            TrayHealth::from_stack(&[mk("apache", true), mk("mysql", true)], false),
+            TrayHealth::Partial
+        );
+        assert_eq!(
+            TrayHealth::from_stack(&[mk("apache", false), mk("mysql", false)], true),
+            TrayHealth::Stopped
+        );
     }
 }

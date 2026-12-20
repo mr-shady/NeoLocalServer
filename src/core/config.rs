@@ -398,7 +398,17 @@ function nls_detect_stack(string $dir): string {
         <input id="q" type="search" placeholder="Search projects..." autocomplete="off">
         <kbd>/</kbd>
       </label>
-      <a class="btn btn-primary" href="/phpmyadmin">phpMyAdmin</a>
+      <?php
+        $rootUp = dirname(__DIR__);
+        $hasPma = is_file($rootUp . '/bin/phpmyadmin/index.php')
+          || is_file($rootUp . '/etc/apps/phpmyadmin/index.php')
+          || is_file($rootUp . '/etc/apps/phpmyadmin6/index.php');
+      ?>
+      <?php if ($hasPma): ?>
+        <a class="btn btn-primary" href="/phpmyadmin/">phpMyAdmin</a>
+      <?php else: ?>
+        <span class="btn" style="opacity:.58;cursor:not-allowed" title="Install phpMyAdmin from NeoLocalServer → Runtimes">phpMyAdmin (Not installed)</span>
+      <?php endif; ?>
       <a class="btn" href="?info=1" target="_blank">phpinfo()</a>
       <button class="btn" id="themeBtn" type="button" title="Toggle theme">Theme</button>
     </div>

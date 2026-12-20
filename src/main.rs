@@ -15,7 +15,73 @@ use gpui::{
     px, size, App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
 };
 
+#[cfg(windows)]
+mod single_instance {
+    use std::ffi::c_void;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_RESTORE: i32 = 9;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(attrs: *const c_void, initial_owner: i32, name: *const u16) -> *mut c_void;
+        fn GetLastError() -> u32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+    }
+
+    pub struct Guard(*mut c_void);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// Acquires a per-user named mutex. If NeoLocalServer is already running, focuses its existing window and returns None.
+    pub fn acquire_or_focus_existing() -> Option<Guard> {
+        let mutex_name = to_wide("Local\\NeoLocalServer_SingleInstance_v2");
+        unsafe {
+            let handle = CreateMutexW(std::ptr::null(), 1, mutex_name.as_ptr());
+            if handle.is_null() {
+                return Some(Guard(std::ptr::null_mut()));
+            }
+            if GetLastError() == ERROR_ALREADY_EXISTS {
+                let title = to_wide("NeoLocalServer");
+                let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+                if !hwnd.is_null() {
+                    ShowWindow(hwnd, SW_RESTORE);
+                    SetForegroundWindow(hwnd);
+                }
+                CloseHandle(handle);
+                return None;
+            }
+            Some(Guard(handle))
+        }
+    }
+}
+
 fn main() {
+    #[cfg(windows)]
+    let _instance_guard = match single_instance::acquire_or_focus_existing() {
+        Some(g) => g,
+        None => return,
+    };
+
     let core = CoreState::init();
     core.spawn_background_watcher();
 

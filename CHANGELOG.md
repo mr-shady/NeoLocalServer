@@ -2,6 +2,12 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.0.3] - 2026-12-20
+- **Single-Instance Guard (No Duplicate Processes / Tray Icons)**: Launching NeoLocalServer when it is already running now focuses/restores the existing window instead of spawning a second instance or duplicate system tray icon.
+- **Core Stack Green System Tray Beacon**: The system tray beacon now turns **Emerald Green** as soon as the 3 core pillars are active — Web Server (**Apache** or **Nginx**) + Database (**MariaDB/MySQL/PostgreSQL/MongoDB**) + **PHP** — even when optional services like Mailpit or Redis are stopped.
+- **Laragon `etc/apps/phpmyadmin` Auto-Discovery (Fixes `404 Not Found` on Linked Laragon)**: Automatically discovers phpMyAdmin & phpMyAdmin6 installed under `<root>/etc/apps/` (Laragon's standard folder) in addition to `<root>/bin/` and mounts `/phpmyadmin` & `/phpmyadmin6` read-only without mutating `C:\laragon`.
+- **Clear "Not Installed" Indicators Everywhere for phpMyAdmin & Mailpit**: Dashboard Quick Tools, Databases header & per-DB actions, Runtimes → phpMyAdmin, System Tray, and the built-in `www/index.php` portal now clearly display **`Not installed`** / **`Disabled`** status badges and guide directly to 1-click installation instead of opening a broken `404 Not Found` URL.
+
 ## [2.0.2] - 2026-12-20
 - **Zero-Zombie Service Stop (Fixes `502 Bad Gateway` & Stuck Toggles)**: `stop_service` now terminates full process trees (`/F /T`) for Apache (`httpd.exe` parent + child workers) and Nginx (`nginx.exe` master + workers + `php-cgi.exe`), sweeps any remaining matching workers on HTTP/HTTPS/:9000 ports, and makes **Stop All** stop both managed and external services cleanly.
 - **Verified Service Startup & Exact Port Conflict Diagnostics**: `start_service` now checks ports before launching and verifies actual listening socket bind (up to 1.4s) so Apache/Nginx/Mailpit never report a false "Started" toast when a port conflict occurs; instead they immediately report the exact blocking process and PID.

@@ -1,4 +1,4 @@
-use crate::core::{database, open_url};
+use crate::core::database;
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
     brand_icon, btn_danger_icon, btn_primary_icon, btn_small_icon, btn_surface_icon, card, icon,
@@ -87,7 +87,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 })),
                         )
                     })
-                    .child(
+                    .child({
+                        let pma_installed = app.is_phpmyadmin_installed();
+                        let pma_enabled = app.config.active_profile().phpmyadmin_enabled;
                         div()
                             .id("db-open-pma")
                             .px(px(11.))
@@ -95,25 +97,39 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .rounded(px(8.))
                             .bg(p.elevated)
                             .border_1()
-                            .border_color(p.border)
+                            .border_color(if !pma_installed { p.warning } else { p.border })
                             .cursor_pointer()
                             .flex()
                             .items_center()
                             .gap(px(7.))
                             .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-                            .on_click(cx.listener(|this, _ev, _w, _cx| {
-                                open_url(&this.core.phpmyadmin_url(None));
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.open_or_prompt_phpmyadmin(None, cx);
                             }))
                             .child(brand_icon("phpmyadmin", None, 20., p))
                             .child(
                                 div()
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::MEDIUM)
-                                    .text_color(p.text)
-                                    .child("Open phpMyAdmin"),
+                                    .text_color(if pma_installed { p.text } else { p.muted })
+                                    .child(if !pma_installed {
+                                        "Install phpMyAdmin"
+                                    } else if !pma_enabled {
+                                        "Enable phpMyAdmin"
+                                    } else {
+                                        "Open phpMyAdmin"
+                                    }),
                             )
-                            .child(icon("external-link", 12.5, p.muted)),
-                    )
+                            .when(!pma_installed, |el| {
+                                el.child(pill("Not installed", p.warning_soft, p.warning, p.warning))
+                            })
+                            .when(pma_installed && !pma_enabled, |el| {
+                                el.child(pill("Disabled", p.elevated, p.muted, p.border))
+                            })
+                            .when(pma_installed && pma_enabled, |el| {
+                                el.child(icon("external-link", 12.5, p.muted))
+                            })
+                    })
                     .child(
                         btn_surface_icon("db-refresh", "refresh-cw", "Refresh", p).on_click(
                             cx.listener(|this, _ev, _w, cx| {
@@ -239,17 +255,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
-                                .child(
+                                .child({
+                                    let pma_ready = app.is_phpmyadmin_ready();
                                     btn_small_icon(
                                         SharedString::from(format!("db-pma-{db}")),
-                                        "external-link",
-                                        "phpMyAdmin",
+                                        if pma_ready { "external-link" } else { "download" },
+                                        if pma_ready { "phpMyAdmin" } else { "phpMyAdmin (Missing)" },
                                         p,
                                     )
-                                    .on_click(cx.listener(move |this, _ev, _w, _cx| {
-                                        open_url(&this.core.phpmyadmin_url(Some(&db_pma)));
-                                    })),
-                                )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.open_or_prompt_phpmyadmin(Some(&db_pma), cx);
+                                    }))
+                                })
                                 .child(
                                     btn_small_icon(
                                         SharedString::from(format!("db-sql-{db}")),

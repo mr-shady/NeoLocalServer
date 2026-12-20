@@ -368,22 +368,24 @@ pub fn discover_all_with_pma(
         }
     }
 
-    // phpMyAdmin (supports bin/phpmyadmin, bin/phpmyadmin6, and subfolders inside bin/phpmyadmin/*)
+    // phpMyAdmin (supports bin/phpmyadmin*, etc/apps/phpmyadmin* for Laragon, and subfolders with index.php)
     let mut pma_dirs: Vec<PathBuf> = Vec::new();
-    if let Ok(rd) = fs::read_dir(&bin) {
-        for e in rd.flatten() {
-            let p = e.path();
-            if !p.is_dir() {
-                continue;
-            }
-            let n = folder_name(&p).to_ascii_lowercase();
-            if n.starts_with("phpmyadmin") {
-                if p.join("index.php").is_file() {
-                    pma_dirs.push(p);
-                } else {
-                    for sub in list_subdirs(&p) {
-                        if sub.join("index.php").is_file() {
-                            pma_dirs.push(sub);
+    for search_root in [bin.clone(), root.join("etc").join("apps")] {
+        if let Ok(rd) = fs::read_dir(&search_root) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if !p.is_dir() {
+                    continue;
+                }
+                let n = folder_name(&p).to_ascii_lowercase();
+                if n.starts_with("phpmyadmin") {
+                    if p.join("index.php").is_file() {
+                        pma_dirs.push(p);
+                    } else {
+                        for sub in list_subdirs(&p) {
+                            if sub.join("index.php").is_file() {
+                                pma_dirs.push(sub);
+                            }
                         }
                     }
                 }
@@ -391,6 +393,7 @@ pub fn discover_all_with_pma(
         }
     }
     pma_dirs.sort_by(|a, b| a.cmp(b));
+    pma_dirs.dedup();
     for d in pma_dirs {
         let fnm = folder_name(&d);
         let ver = detect_phpmyadmin_version(&d, &fnm);
@@ -752,12 +755,15 @@ mod tests {
         create("bin/php/php-8.4.5-nts/ext/php_xdebug.dll");
         create("bin/mysql/mariadb-12.0.2-winx64/bin/mariadbd.exe");
         create("bin/mysql/mysql-8.4.3-winx64/bin/mysqld.exe");
+        create("etc/apps/phpmyadmin/index.php");
 
         let disc = discover_all(&root, &ActiveVersions::default());
         assert_eq!(disc.apache.len(), 1);
         assert_eq!(disc.apache[0].version, "2.4.62");
         assert_eq!(disc.nginx.len(), 1);
         assert_eq!(disc.php.len(), 2);
+        assert_eq!(disc.phpmyadmin.len(), 1);
+        assert_eq!(disc.phpmyadmin[0].folder_name, "phpmyadmin");
         let ts = disc.php.iter().find(|p| p.folder_name.contains("8.3.16")).unwrap();
         let nts = disc.php.iter().find(|p| p.folder_name.contains("8.4.5")).unwrap();
         assert_eq!(ts.thread_safe, Some(true));

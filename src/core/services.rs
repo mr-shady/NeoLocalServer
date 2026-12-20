@@ -152,12 +152,14 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
             .find(|p| p.is_active)
             .or_else(|| pma_disc.phpmyadmin.last())
         {
-            let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
-            let _ = crate::runtime_installer::configure_phpmyadmin_ready(
-                Path::new(&active_pma.path),
-                db_port,
-                false,
-            );
+            if profile.linked_from.is_none() {
+                let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+                let _ = crate::runtime_installer::configure_phpmyadmin_ready(
+                    Path::new(&active_pma.path),
+                    db_port,
+                    false,
+                );
+            }
             conf.push_str(&format!(
                 "\nAlias /phpmyadmin \"{p}\"\n\
                 <Directory \"{p}\">\n\
@@ -172,8 +174,11 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
                 p = to_unix_slashes(Path::new(&active_pma.path))
             ));
         }
-        let pma6_dir = PathBuf::from(&profile.root_dir).join("bin/phpmyadmin6");
-        if pma6_dir.is_dir() && pma6_dir.join("index.php").is_file() {
+        if let Some(pma6) = pma_disc
+            .phpmyadmin
+            .iter()
+            .find(|p| p.folder_name.eq_ignore_ascii_case("phpmyadmin6"))
+        {
             conf.push_str(&format!(
                 "\nAlias /phpmyadmin6 \"{p}\"\n\
                 <Directory \"{p}\">\n\
@@ -181,7 +186,7 @@ pub fn generate_apache_config(profile: &Profile, apache: &RuntimeEntry, php: Opt
                     AllowOverride All\n\
                     Require all granted\n\
                 </Directory>\n",
-                p = to_unix_slashes(&pma6_dir)
+                p = to_unix_slashes(Path::new(&pma6.path))
             ));
         }
     }
@@ -371,12 +376,14 @@ pub fn generate_nginx_config(profile: &Profile, nginx: &RuntimeEntry) -> Result<
             .find(|p| p.is_active)
             .or_else(|| pma_disc.phpmyadmin.last())
             .map(|pma| {
-                let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
-                let _ = crate::runtime_installer::configure_phpmyadmin_ready(
-                    Path::new(&pma.path),
-                    db_port,
-                    false,
-                );
+                if profile.linked_from.is_none() {
+                    let db_port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+                    let _ = crate::runtime_installer::configure_phpmyadmin_ready(
+                        Path::new(&pma.path),
+                        db_port,
+                        false,
+                    );
+                }
                 format!(
                     "                location = /phpmyadmin {{ return 301 /phpmyadmin/; }}\n\
                 location ^~ /phpmyadmin/ {{\n\

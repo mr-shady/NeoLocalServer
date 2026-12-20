@@ -635,7 +635,9 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         },
                     )),
                 )
-                .child(
+                .child({
+                    let pma_installed = app.is_phpmyadmin_installed();
+                    let pma_enabled = app.config.active_profile().phpmyadmin_enabled;
                     div()
                         .id("qt-pma")
                         .px(px(11.))
@@ -643,24 +645,30 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .rounded(px(8.))
                         .bg(p.elevated)
                         .border_1()
-                        .border_color(p.border)
+                        .border_color(if !pma_installed { p.warning } else { p.border })
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .gap(px(7.))
                         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-                        .on_click(cx.listener(|this, _ev, _w, _cx| {
-                            open_url(&this.core.phpmyadmin_url(None));
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.open_or_prompt_phpmyadmin(None, cx);
                         }))
                         .child(brand_icon("phpmyadmin", None, 20., p))
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
+                                .text_color(if pma_installed { p.text } else { p.muted })
                                 .child("phpMyAdmin"),
-                        ),
-                )
+                        )
+                        .when(!pma_installed, |el| {
+                            el.child(pill("Not installed", p.warning_soft, p.warning, p.warning))
+                        })
+                        .when(pma_installed && !pma_enabled, |el| {
+                            el.child(pill("Disabled", p.elevated, p.muted, p.border))
+                        })
+                })
                 .child(
                     btn_surface_icon("qt-term", "terminal", "Terminal", p).on_click(cx.listener(
                         |this, _ev, _w, cx| {
@@ -699,7 +707,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         },
                     )),
                 )
-                .child(
+                .child({
+                    let mailpit_installed = !app.discovery.mailpit.is_empty();
                     div()
                         .id("qt-mailpit")
                         .px(px(11.))
@@ -707,24 +716,37 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .rounded(px(8.))
                         .bg(p.elevated)
                         .border_1()
-                        .border_color(p.border)
+                        .border_color(if !mailpit_installed { p.warning } else { p.border })
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .gap(px(7.))
                         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-                        .on_click(cx.listener(move |_this, _ev, _w, _cx| {
-                            open_url(&format!("http://localhost:{mailpit_ui}"));
+                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                            if !mailpit_installed {
+                                this.runtime_category = "mailpit".into();
+                                this.navigate(Page::Runtimes, cx);
+                                this.push_toast(
+                                    ToastKind::Error,
+                                    "Mailpit is not installed in this profile. Install it from Runtimes → Mailpit.",
+                                    cx,
+                                );
+                            } else {
+                                open_url(&format!("http://localhost:{mailpit_ui}"));
+                            }
                         }))
                         .child(brand_icon("mailpit", None, 20., p))
                         .child(
                             div()
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(p.text)
+                                .text_color(if mailpit_installed { p.text } else { p.muted })
                                 .child("Mailpit"),
-                        ),
-                ),
+                        )
+                        .when(!mailpit_installed, |el| {
+                            el.child(pill("Not installed", p.warning_soft, p.warning, p.warning))
+                        })
+                }),
         );
 
     root
