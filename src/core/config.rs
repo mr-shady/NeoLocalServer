@@ -1,4 +1,4 @@
-use crate::util::{atomic_write, default_root_dir, legacy_appdata_dir, neo_data_dir, silent_cmd};
+use crate::util::{atomic_write, default_root_dir, neo_data_dir, silent_cmd};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -254,13 +254,82 @@ impl Profile {
     }
 }
 
-/// Built-in sleek Obsidian Cobalt / Light-mode localhost dashboard template (`www/index.php`).
+/// Built-in Studio Obsidian / Light-mode localhost dashboard template (`www/index.php`).
 pub fn default_index_php_template() -> &'static str {
     r##"<?php
+// NeoLocalServer Dashboard v2.1
 if (isset($_GET['info'])) {
     phpinfo();
     exit;
 }
+
+function nls_find_favicon(string $dir): ?string {
+    $direct = [
+        'favicon.svg', 'favicon.png', 'favicon.ico', 'apple-touch-icon.png',
+        'public/favicon.svg', 'public/favicon.png', 'public/favicon.ico', 'public/apple-touch-icon.png',
+        'assets/favicon.svg', 'assets/favicon.png', 'assets/favicon.ico',
+        'assets/img/favicon.svg', 'assets/img/favicon.png', 'assets/img/favicon.ico',
+        'assets/images/favicon.svg', 'assets/images/favicon.png', 'assets/images/favicon.ico',
+        'assets/site/apple-touch-icon.png',
+        'images/favicon.svg', 'images/favicon.png', 'images/favicon.ico',
+        'img/favicon.svg', 'img/favicon.png', 'img/favicon.ico',
+        'public/adminpanel/images/apple-touch-icon.png', 'public/adminpanel/images/favicon.ico',
+    ];
+    foreach ($direct as $rel) {
+        $p = $dir . '/' . $rel;
+        if (is_file($p) && filesize($p) > 0) return $p;
+    }
+    $globs = [
+        'templates/*/images/favicon.{svg,png,ico}',
+        'template/*/images/favicon.{svg,png,ico}',
+        'template/*/img/favicon.{svg,png,ico}',
+        'template/*/img/apple-touch-icon*.png',
+        'wp-content/themes/*/favicon.{svg,png,ico}',
+        'wp-content/themes/*/assets/images/favicon.{svg,png,ico}',
+        '_brand/src/favicon.{svg,png,ico}',
+    ];
+    $fallback = null;
+    foreach ($globs as $pat) {
+        $matches = glob($dir . '/' . $pat, GLOB_BRACE) ?: [];
+        foreach ($matches as $m) {
+            if (!is_file($m) || filesize($m) <= 0) continue;
+            $low = strtolower(str_replace('\\', '/', $m));
+            if (str_contains($low, '/default/') || str_contains($low, '/green/')) {
+                $fallback = $fallback ?? $m;
+                continue;
+            }
+            return $m;
+        }
+    }
+    return $fallback;
+}
+
+if (isset($_GET['favicon'])) {
+    $site = basename((string)$_GET['favicon']);
+    $base = realpath(__DIR__);
+    if ($site !== '' && $site[0] !== '.' && $base !== false) {
+        $fav = nls_find_favicon($base . DIRECTORY_SEPARATOR . $site);
+        $real = $fav !== null ? realpath($fav) : false;
+        $basePrefix = rtrim(strtolower($base), '\\/') . DIRECTORY_SEPARATOR;
+        if ($real !== false && str_starts_with(strtolower($real), $basePrefix) && is_file($real)) {
+            $ext = strtolower(pathinfo($real, PATHINFO_EXTENSION));
+            $mime = match ($ext) {
+                'svg' => 'image/svg+xml',
+                'png' => 'image/png',
+                'webp' => 'image/webp',
+                'jpg', 'jpeg' => 'image/jpeg',
+                default => 'image/x-icon',
+            };
+            header('Content-Type: ' . $mime);
+            header('Cache-Control: public, max-age=3600');
+            readfile($real);
+            exit;
+        }
+    }
+    http_response_code(404);
+    exit;
+}
+
 $dirs = array_values(array_filter(
     glob(__DIR__ . '/*') ?: [],
     fn($p) => is_dir($p) && !str_starts_with(basename($p), '.')
@@ -282,116 +351,154 @@ $palette = [
     ['bg' => 'rgba(6,182,212,.16)',  'fg' => '#22d3ee', 'bd' => 'rgba(6,182,212,.32)'],
     ['bg' => 'rgba(239,68,68,.16)',  'fg' => '#f87171', 'bd' => 'rgba(239,68,68,.32)'],
 ];
-function nls_detect_stack(string $dir): string {
-    if (file_exists($dir . '/artisan')) return 'Laravel';
-    if (file_exists($dir . '/wp-config.php') || file_exists($dir . '/wp-login.php')) return 'WordPress';
-    if (file_exists($dir . '/composer.json')) return 'PHP';
-    if (file_exists($dir . '/package.json')) return 'Node';
-    return 'Site';
+function nls_detect_stack(string $dir): array {
+    if (file_exists($dir . '/artisan')) return ['Laravel', '#f97316', 'rgba(249,115,22,.14)'];
+    if (file_exists($dir . '/wp-config.php') || file_exists($dir . '/wp-login.php')) return ['WordPress', '#38bdf8', 'rgba(56,189,248,.14)'];
+    if (file_exists($dir . '/engine/engine.php') || is_dir($dir . '/engine/inc')) return ['DLE', '#c084fc', 'rgba(192,132,252,.14)'];
+    if (file_exists($dir . '/symfony.lock') || file_exists($dir . '/bin/console')) return ['Symfony', '#a3e635', 'rgba(163,230,53,.14)'];
+    if (file_exists($dir . '/core/lib/Drupal.php')) return ['Drupal', '#60a5fa', 'rgba(96,165,250,.14)'];
+    if (file_exists($dir . '/composer.json')) return ['PHP', '#818cf8', 'rgba(129,140,248,.14)'];
+    if (file_exists($dir . '/package.json')) return ['Node', '#34d399', 'rgba(52,211,153,.14)'];
+    return ['Site', '#94a3b8', 'rgba(148,163,184,.14)'];
 }
+$rootUp = dirname(__DIR__);
+$hasPma = is_file($rootUp . '/bin/phpmyadmin/index.php')
+  || is_file($rootUp . '/etc/apps/phpmyadmin/index.php')
+  || is_file($rootUp . '/etc/apps/phpmyadmin6/index.php')
+  || is_file($rootUp . '/etc/apps/phpmyadmin6/public/index.php');
+$brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="c" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#171e30"/><stop offset="1" stop-color="#0a0d16"/></linearGradient><linearGradient id="p" x1="0" y1="28" x2="0" y2="100" gradientUnits="userSpaceOnUse"><stop stop-color="#f1f5f9"/><stop offset="1" stop-color="#94a3b8"/></linearGradient><linearGradient id="b" x1="42" y1="32" x2="86" y2="96" gradientUnits="userSpaceOnUse"><stop stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect x="6" y="6" width="116" height="116" rx="27" fill="url(#c)" stroke="#64748b" stroke-opacity=".45" stroke-width="2.5"/><path d="M43 34 85 94" stroke="url(#b)" stroke-width="15" stroke-linecap="round"/><path d="M43 34 85 94" stroke="#dbeafe" stroke-width="3.5" stroke-linecap="round" stroke-opacity=".85"/><rect x="27" y="29" width="23" height="70" rx="6" fill="url(#p)"/><rect x="32.5" y="41" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="32.5" y="52" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="32.5" y="63" width="12" height="3.6" rx="1.8" fill="#0f172a"/><circle cx="38.5" cy="86" r="3.4" fill="#f59e0b"/><rect x="78" y="29" width="23" height="70" rx="6" fill="url(#p)"/><rect x="83.5" y="41" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="83.5" y="52" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="83.5" y="63" width="12" height="3.6" rx="1.8" fill="#0f172a"/><circle cx="89.5" cy="86" r="3.4" fill="#3b82f6"/></svg>';
 ?><!doctype html>
 <html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>NeoLocalServer — Local Development Dashboard</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<?= rawurlencode($brandSvg) ?>">
 <style>
   :root{
-    --bg:#090c14;--bg2:#0e1422;--card:#111726;--card-hover:#151d30;
-    --border:rgba(148,163,184,.12);--border-hover:rgba(59,130,246,.45);
+    --bg:#070a12;--bg2:#0e1422;--card:rgba(15,21,36,.78);--card-hover:rgba(21,30,50,.92);
+    --border:rgba(148,163,184,.14);--border-hover:rgba(59,130,246,.48);
     --fg:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-soft:rgba(59,130,246,.14);
-    --shadow:0 8px 30px rgba(0,0,0,.35);
+    --grid-line:rgba(148,163,184,.055);
+    --orb1:rgba(59,130,246,.22);--orb2:rgba(99,102,241,.18);--orb3:rgba(16,185,129,.12);
+    --shadow:0 12px 34px rgba(0,0,0,.38);
   }
   [data-theme="light"]{
-    --bg:#f4f7fb;--bg2:#ffffff;--card:#ffffff;--card-hover:#f8fafc;
-    --border:rgba(15,23,42,.09);--border-hover:rgba(37,99,235,.45);
+    --bg:#f2f6fc;--bg2:#ffffff;--card:rgba(255,255,255,.82);--card-hover:#ffffff;
+    --border:rgba(15,23,42,.09);--border-hover:rgba(37,99,235,.46);
     --fg:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);
-    --shadow:0 8px 24px rgba(15,23,42,.06);
+    --grid-line:rgba(15,23,42,.045);
+    --orb1:rgba(59,130,246,.16);--orb2:rgba(139,92,246,.12);--orb3:rgba(16,185,129,.10);
+    --shadow:0 10px 28px rgba(15,23,42,.07);
   }
   *{box-sizing:border-box}
   body{
     margin:0;min-height:100vh;font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;
-    background:radial-gradient(900px 420px at 80% -10%, rgba(59,130,246,.14), transparent 60%), var(--bg);
-    color:var(--fg);padding:32px 24px 56px;transition:background .2s,color .2s;
+    background:var(--bg);color:var(--fg);padding:32px 24px 56px;transition:background .25s,color .25s;overflow-x:hidden;
   }
-  .wrap{max-width:1200px;margin:0 auto}
-  .topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:24px}
+  .bg-fx{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .bg-grid{
+    position:absolute;inset:0;
+    background-image:linear-gradient(var(--grid-line) 1px,transparent 1px),linear-gradient(90deg,var(--grid-line) 1px,transparent 1px);
+    background-size:44px 44px;
+    mask-image:radial-gradient(ellipse 80% 70% at 50% 15%,#000 35%,transparent 100%);
+    -webkit-mask-image:radial-gradient(ellipse 80% 70% at 50% 15%,#000 35%,transparent 100%);
+  }
+  .orb{position:absolute;border-radius:50%;filter:blur(72px);will-change:transform}
+  .orb-a{width:520px;height:520px;top:-160px;right:-80px;background:var(--orb1);animation:orbFloatA 20s ease-in-out infinite}
+  .orb-b{width:460px;height:460px;bottom:-140px;left:-100px;background:var(--orb2);animation:orbFloatB 24s ease-in-out infinite}
+  .orb-c{width:320px;height:320px;top:38%;left:42%;background:var(--orb3);animation:orbFloatC 18s ease-in-out infinite}
+  @keyframes orbFloatA{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(-70px,60px,0) scale(1.12)}}
+  @keyframes orbFloatB{0%,100%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(85px,-55px,0) scale(1.1)}}
+  @keyframes orbFloatC{0%,100%{transform:translate3d(-20px,0,0) scale(.95)}50%{transform:translate3d(35px,-40px,0) scale(1.08)}}
+  @media(prefers-reduced-motion:reduce){.orb{animation:none}}
+  .wrap{position:relative;z-index:1;max-width:1220px;margin:0 auto}
+  .topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:26px}
   .brand{display:flex;align-items:center;gap:14px}
   .logo{
-    width:44px;height:44px;border-radius:12px;background:linear-gradient(145deg,#131b2e,#0b101d);
-    border:1px solid rgba(148,163,184,.22);display:grid;place-items:center;box-shadow:var(--shadow);flex-shrink:0;
+    width:46px;height:46px;border-radius:13px;background:linear-gradient(145deg,#131b2e,#0b101d);
+    border:1px solid rgba(148,163,184,.24);display:grid;place-items:center;box-shadow:var(--shadow);flex-shrink:0;
   }
-  h1{margin:0;font-size:21px;font-weight:700;letter-spacing:-.02em}
+  .logo svg{width:30px;height:30px;display:block}
+  h1{margin:0;font-size:21px;font-weight:750;letter-spacing:-.025em}
   .sub{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
-  .sub code{font-family:ui-monospace,Consolas,monospace;color:var(--fg);opacity:.85}
-  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+  .sub code{font-family:ui-monospace,Consolas,monospace;color:var(--fg);opacity:.86}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
   .search{
-    display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);
-    border-radius:11px;padding:0 12px;height:38px;min-width:250px;transition:border-color .15s,box-shadow .15s;
+    display:flex;align-items:center;gap:8px;background:var(--card);backdrop-filter:blur(12px);
+    border:1px solid var(--border);border-radius:11px;padding:0 12px;height:38px;min-width:240px;
+    transition:border-color .18s,box-shadow .18s;
   }
   .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
   .search input{background:none;border:none;outline:none;color:var(--fg);font-size:13px;width:100%}
   .search kbd{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-family:ui-monospace,monospace}
   .btn{
-    display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 14px;border-radius:11px;
-    background:var(--card);border:1px solid var(--border);color:var(--fg);font-size:12.5px;font-weight:600;
-    text-decoration:none;cursor:pointer;transition:all .15s ease;
+    display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 13px;border-radius:11px;
+    background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--border);color:var(--fg);
+    font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;transition:all .16s ease;
   }
   .btn:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-1px)}
   .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
   .btn-primary:hover{filter:brightness(1.08);background:var(--accent)}
   .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:28px}
-  @media(max-width:1024px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  @media(max-width:1040px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
   @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .stat{
-    background:var(--card);border:1px solid var(--border);border-radius:14px;padding:14px 16px;
-    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--border);
+    border-radius:14px;padding:14px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;
+    transition:border-color .18s,transform .18s;
   }
-  .stat label{display:block;font-size:11px;color:var(--muted);margin-top:2px}
-  .stat strong{display:block;font-size:15px;font-weight:700;font-family:ui-monospace,Consolas,monospace;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:130px}
-  .stat-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex-shrink:0;font-size:14px}
+  .stat:hover{border-color:var(--border-hover);transform:translateY(-1px)}
+  .stat label{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+  .stat strong{display:block;font-size:14.5px;font-weight:700;font-family:ui-monospace,Consolas,monospace;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:126px}
+  .stat-ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex-shrink:0}
+  .stat-ico svg{width:18px;height:18px;display:block}
   .sec-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
   .sec-title{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:700}
   .pill{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
-  .view-toggle{display:inline-flex;background:var(--card);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
+  .view-toggle{display:inline-flex;background:var(--card);backdrop-filter:blur(12px);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
   .view-toggle button{
-    border:none;background:transparent;color:var(--muted);width:30px;height:28px;border-radius:7px;
+    border:none;background:transparent;color:var(--muted);width:32px;height:28px;border-radius:7px;
     display:grid;place-items:center;cursor:pointer;transition:.15s;
   }
   .view-toggle button.active{background:var(--accent);color:#fff}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:12px}
   .grid.list{grid-template-columns:1fr}
   .site{
-    display:flex;align-items:center;gap:13px;padding:14px 15px;background:var(--card);
+    display:flex;align-items:center;gap:13px;padding:13px 14px;background:var(--card);backdrop-filter:blur(12px);
     border:1px solid var(--border);border-radius:14px;color:inherit;text-decoration:none;
-    transition:border-color .15s,transform .15s,background .15s,box-shadow .15s;cursor:pointer;
+    transition:border-color .16s,transform .16s,background .16s,box-shadow .16s;cursor:pointer;
   }
   .site:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-2px);box-shadow:var(--shadow)}
   .av{
-    width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
-    font-weight:800;font-size:16px;flex-shrink:0;border:1px solid transparent;
+    width:42px;height:42px;border-radius:11px;display:grid;place-items:center;
+    font-weight:800;font-size:16px;flex-shrink:0;border:1px solid transparent;overflow:hidden;position:relative;
   }
+  .av-fav{background:rgba(255,255,255,.06);border-color:var(--border);padding:5px}
+  [data-theme="light"] .av-fav{background:rgba(15,23,42,.04)}
+  .av-fav img{width:100%;height:100%;object-fit:contain;display:block;border-radius:6px}
+  .av-fb{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:16px;border-radius:10px}
   .meta{min-width:0;flex:1}
   .meta-row{display:flex;align-items:center;gap:7px}
   .meta b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tag{font-size:10px;font-weight:600;padding:1.5px 6px;border-radius:6px;background:var(--accent-soft);color:var(--accent);flex-shrink:0}
+  .tag{font-size:10px;font-weight:650;padding:1.5px 6.5px;border-radius:6px;flex-shrink:0;letter-spacing:.01em}
   .meta span{display:block;margin-top:2px;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .empty{padding:44px 24px;text-align:center;border:1px dashed var(--border);border-radius:16px;color:var(--muted);font-size:13.5px;background:var(--card)}
-  .tools-bar{margin-top:30px;padding-top:20px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+  .empty{padding:44px 24px;text-align:center;border:1px dashed var(--border);border-radius:16px;color:var(--muted);font-size:13.5px;background:var(--card);backdrop-filter:blur(12px)}
+  .tools-bar{margin-top:32px;padding-top:20px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
   .tools-links{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 </head>
 <body>
+<div class="bg-fx" aria-hidden="true">
+  <div class="orb orb-a"></div>
+  <div class="orb orb-b"></div>
+  <div class="orb orb-c"></div>
+  <div class="bg-grid"></div>
+</div>
 <div class="wrap">
   <header class="topbar">
     <div class="brand">
-      <div class="logo" aria-hidden="true">
-        <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
-          <path d="M21 19 L43 45" stroke="#3b82f6" stroke-width="6.5" stroke-linecap="round"/>
-          <rect x="13" y="14" width="11" height="36" rx="4" fill="#e2e8f0"/>
-          <rect x="40" y="14" width="11" height="36" rx="4" fill="#cbd5e1"/>
-        </svg>
-      </div>
+      <div class="logo" aria-hidden="true"><?= $brandSvg ?></div>
       <div>
         <h1>NeoLocalServer</h1>
         <p class="sub">Local Development Dashboard • <code><?= htmlspecialchars(__DIR__) ?></code></p>
@@ -399,50 +506,65 @@ function nls_detect_stack(string $dir): string {
     </div>
     <div class="controls">
       <label class="search">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="color:var(--muted)"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
         <input id="q" type="search" placeholder="Search projects..." autocomplete="off">
         <kbd>/</kbd>
       </label>
-      <?php
-        $rootUp = dirname(__DIR__);
-        $hasPma = is_file($rootUp . '/bin/phpmyadmin/index.php')
-          || is_file($rootUp . '/etc/apps/phpmyadmin/index.php')
-          || is_file($rootUp . '/etc/apps/phpmyadmin6/index.php');
-      ?>
       <?php if ($hasPma): ?>
-        <a class="btn btn-primary" href="/phpmyadmin/">phpMyAdmin</a>
+        <a class="btn btn-primary" href="/phpmyadmin/">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>
+          phpMyAdmin
+        </a>
       <?php else: ?>
         <span class="btn" style="opacity:.58;cursor:not-allowed" title="Install phpMyAdmin from NeoLocalServer → Runtimes">phpMyAdmin (Not installed)</span>
       <?php endif; ?>
-      <a class="btn" href="?info=1" target="_blank">phpinfo()</a>
-      <button class="btn" id="themeBtn" type="button" title="Toggle theme">Theme</button>
+      <a class="btn" href="?info=1" target="_blank">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+        phpinfo()
+      </a>
+      <button class="btn" id="themeBtn" type="button" title="Toggle theme">
+        <span id="themeIco" style="display:grid;place-items:center"></span>
+        <span id="themeLbl">Theme</span>
+      </button>
     </div>
   </header>
 
   <section class="stats">
     <div class="stat">
       <div><strong><?= htmlspecialchars(PHP_VERSION) ?></strong><label>PHP Version</label></div>
-      <div class="stat-ico" style="background:rgba(99,102,241,.16);color:#818cf8">&lt;/&gt;</div>
+      <div class="stat-ico" style="background:rgba(99,102,241,.15);color:#818cf8">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+      </div>
     </div>
     <div class="stat">
       <div><strong><?= count($dirs) ?></strong><label>Projects</label></div>
-      <div class="stat-ico" style="background:rgba(16,185,129,.16);color:#34d399">■</div>
+      <div class="stat-ico" style="background:rgba(16,185,129,.15);color:#34d399">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </div>
     </div>
     <div class="stat">
       <div><strong title="<?= htmlspecialchars($serverRaw) ?>"><?= htmlspecialchars($serverShort) ?></strong><label>Web Server</label></div>
-      <div class="stat-ico" style="background:rgba(245,158,11,.16);color:#fbbf24">⚡</div>
+      <div class="stat-ico" style="background:rgba(245,158,11,.15);color:#fbbf24">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>
+      </div>
     </div>
     <div class="stat">
       <div><strong><?= $arch ?></strong><label>Architecture</label></div>
-      <div class="stat-ico" style="background:rgba(59,130,246,.16);color:#60a5fa">CPU</div>
+      <div class="stat-ico" style="background:rgba(59,130,246,.15);color:#60a5fa">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
+      </div>
     </div>
     <div class="stat">
       <div><strong><?= htmlspecialchars($memLimit) ?></strong><label>PHP Memory</label></div>
-      <div class="stat-ico" style="background:rgba(168,85,247,.16);color:#c084fc">MEM</div>
+      <div class="stat-ico" style="background:rgba(168,85,247,.15);color:#c084fc">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3"/><rect x="2" y="7" width="20" height="9" rx="2"/><path d="M6 11h2M11 11h2M16 11h2"/></svg>
+      </div>
     </div>
     <div class="stat">
       <div><strong><?= htmlspecialchars($maxExecLabel) ?></strong><label>Max Execution</label></div>
-      <div class="stat-ico" style="background:rgba(236,72,153,.16);color:#f472b6">⏱</div>
+      <div class="stat-ico" style="background:rgba(236,72,153,.15);color:#f472b6">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6M12 2v3"/></svg>
+      </div>
     </div>
   </section>
 
@@ -452,8 +574,12 @@ function nls_detect_stack(string $dir): string {
       <span class="pill" id="countPill"><?= count($dirs) ?></span>
     </div>
     <div class="view-toggle" role="group" aria-label="Layout toggle">
-      <button id="gridBtn" class="active" type="button" title="Grid View">⊞</button>
-      <button id="listBtn" type="button" title="List View">☰</button>
+      <button id="gridBtn" class="active" type="button" title="Grid View">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+      </button>
+      <button id="listBtn" type="button" title="List View">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+      </button>
     </div>
   </div>
 
@@ -467,15 +593,23 @@ function nls_detect_stack(string $dir): string {
         $name = basename($d);
         $host = strtolower($name) . '.test';
         $letter = strtoupper(substr($name, 0, 1));
-        $c = $palette[crc32(strtolower($name)) % count($palette)];
-        $stack = nls_detect_stack($d);
+        $c = $palette[abs(crc32(strtolower($name))) % count($palette)];
+        [$stack, $sFg, $sBg] = nls_detect_stack($d);
+        $hasFav = nls_find_favicon($d) !== null;
       ?>
         <a class="site" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= $scheme ?>://<?= htmlspecialchars($host) ?>">
-          <div class="av" style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>;border-color:<?= $c['bd'] ?>"><?= htmlspecialchars($letter) ?></div>
+          <?php if ($hasFav): ?>
+            <div class="av av-fav">
+              <img src="?favicon=<?= rawurlencode($name) ?>" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+              <span class="av-fb" style="display:none;background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>"><?= htmlspecialchars($letter) ?></span>
+            </div>
+          <?php else: ?>
+            <div class="av" style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>;border-color:<?= $c['bd'] ?>"><?= htmlspecialchars($letter) ?></div>
+          <?php endif; ?>
           <div class="meta">
             <div class="meta-row">
               <b><?= htmlspecialchars($name) ?></b>
-              <span class="tag"><?= $stack ?></span>
+              <span class="tag" style="background:<?= $sBg ?>;color:<?= $sFg ?>"><?= $stack ?></span>
             </div>
             <span><?= htmlspecialchars($host) ?></span>
           </div>
@@ -485,24 +619,30 @@ function nls_detect_stack(string $dir): string {
   <?php endif; ?>
 
   <footer class="tools-bar">
-    <span>NeoLocalServer • Fast Rust Local Environment</span>
+    <span>NeoLocalServer • Pure Rust Local Environment</span>
     <div class="tools-links">
-      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="/phpmyadmin">phpMyAdmin</a>
-      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="http://localhost:8025" target="_blank">Mailpit :8025</a>
-      <a class="btn" style="height:30px;padding:0 11px;font-size:12px" href="?info=1" target="_blank">PHP Info</a>
+      <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="/phpmyadmin/">phpMyAdmin</a>
+      <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="http://localhost:8025" target="_blank">Mailpit :8025</a>
+      <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="?info=1" target="_blank">PHP Info</a>
     </div>
   </footer>
 </div>
 <script>
 (function(){
   const root = document.documentElement;
-  const savedTheme = localStorage.getItem('nls-www-theme') || 'dark';
-  root.setAttribute('data-theme', savedTheme);
-  document.getElementById('themeBtn').onclick = () => {
-    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
-    root.setAttribute('data-theme', next);
-    localStorage.setItem('nls-www-theme', next);
-  };
+  const sunSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>';
+  const moonSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
+  const tIco = document.getElementById('themeIco');
+  const tLbl = document.getElementById('themeLbl');
+  function applyTheme(t){
+    root.setAttribute('data-theme', t);
+    tIco.innerHTML = t === 'dark' ? sunSvg : moonSvg;
+    tLbl.textContent = t === 'dark' ? 'Light' : 'Dark';
+    localStorage.setItem('nls-www-theme', t);
+  }
+  applyTheme(localStorage.getItem('nls-www-theme') || 'dark');
+  document.getElementById('themeBtn').onclick = () => applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+
   const grid = document.getElementById('grid');
   const gBtn = document.getElementById('gridBtn');
   const lBtn = document.getElementById('listBtn');
@@ -550,11 +690,14 @@ pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf
     fs::create_dir_all(www).map_err(|e| format!("Failed creating www dir: {e}"))?;
     let idx = www.join("index.php");
     if idx.is_file() && !force {
-        // Auto-upgrade our own legacy v1.0/v1.1 green index.php, while never clobbering user-authored files.
+        // Auto-upgrade our own earlier NeoLocalServer index.php templates without clobbering user files.
         let existing = fs::read_to_string(&idx).unwrap_or_default();
-        let is_legacy_nls = existing.contains("background:#071311")
+        let is_legacy_v1 = existing.contains("background:#071311")
             && existing.contains("NeoLocalServer — Localhost");
-        if !is_legacy_nls {
+        let is_legacy_v2 = existing.contains("NeoLocalServer — Local Development Dashboard")
+            && existing.contains("nls_detect_stack")
+            && !existing.contains("NeoLocalServer Dashboard v2.1");
+        if !is_legacy_v1 && !is_legacy_v2 {
             return Ok(idx);
         }
     }
@@ -630,18 +773,8 @@ impl AppConfig {
 
     pub fn load() -> Self {
         let primary_path = Self::config_path();
-        let legacy_path = legacy_appdata_dir().join("config.json");
-
-        let read_path = if primary_path.is_file() {
-            Some(primary_path.clone())
-        } else if legacy_path.is_file() {
-            Some(legacy_path)
-        } else {
-            None
-        };
-
-        let mut cfg = if let Some(p) = read_path {
-            fs::read_to_string(&p)
+        let mut cfg = if primary_path.is_file() {
+            fs::read_to_string(&primary_path)
                 .ok()
                 .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok())
                 .unwrap_or_default()
@@ -1264,5 +1397,49 @@ mod tests {
         let roundtrip: AppConfig =
             serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
         assert!(roundtrip.dismiss_laragon_banner);
+    }
+
+    #[test]
+    fn default_config_starts_with_single_clean_profile() {
+        let cfg = AppConfig::default();
+        assert_eq!(cfg.profiles.len(), 1);
+        assert_eq!(cfg.profiles[0].id, "default");
+        assert_eq!(cfg.profiles[0].name, "NeoLocalServer");
+    }
+
+    #[test]
+    fn index_php_v21_includes_favicon_proxy_animation_and_safe_upgrade() {
+        let tpl = default_index_php_template();
+        assert!(tpl.contains("NeoLocalServer Dashboard v2.1"));
+        assert!(tpl.contains("nls_find_favicon"));
+        assert!(tpl.contains("$_GET['favicon']"));
+        assert!(tpl.contains("@keyframes"));
+        assert!(tpl.contains("realpath"));
+
+        let dir = std::env::temp_dir().join(format!("nls_idx_upg_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut prof = Profile::default_standalone();
+        prof.document_root = dir.to_string_lossy().into_owned();
+
+        // Upgrades our own v2.0 template automatically
+        fs::write(
+            dir.join("index.php"),
+            "<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
+        )
+        .unwrap();
+        write_default_index_php(&prof, false).unwrap();
+        assert!(fs::read_to_string(dir.join("index.php"))
+            .unwrap()
+            .contains("NeoLocalServer Dashboard v2.1"));
+
+        // Never overwrites user-authored index.php
+        fs::write(dir.join("index.php"), "<?php echo 'custom user page';").unwrap();
+        write_default_index_php(&prof, false).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("index.php")).unwrap(),
+            "<?php echo 'custom user page';"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

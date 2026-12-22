@@ -850,11 +850,23 @@ impl NeoApp {
                 self.active_modal = Some(ActiveModal::StackWizard);
             }
             if self.tray.is_none() {
-                self.tray = TrayController::create(&profile, &self.services, &self.sites).ok();
+                self.tray = TrayController::create(
+                    &profile,
+                    &self.services,
+                    &self.sites,
+                    &self.discovery.php,
+                )
+                .ok();
             }
         }
         if let Some(ref mut tray) = self.tray {
-            tray.refresh_if_changed(&profile, &self.services, &self.sites, false);
+            tray.refresh_if_changed(
+                &profile,
+                &self.services,
+                &self.sites,
+                &self.discovery.php,
+                false,
+            );
         }
         self.set_root_input.update(cx, |i, cx| i.set_value(profile.root_dir.clone(), cx));
         self.set_www_input.update(cx, |i, cx| i.set_value(profile.document_root.clone(), cx));
@@ -1053,7 +1065,13 @@ impl NeoApp {
                     }
                     if let Some(ref mut tray) = self.tray {
                         let profile = self.config.active_profile();
-                        tray.refresh_if_changed(profile, &self.services, &self.sites, false);
+                        tray.refresh_if_changed(
+                            profile,
+                            &self.services,
+                            &self.sites,
+                            &self.discovery.php,
+                            false,
+                        );
                     }
                     cx.notify();
                 }
@@ -1356,6 +1374,10 @@ impl NeoApp {
             }
             if let Some(svc_id) = id.strip_prefix("svc::") {
                 self.toggle_service_async(svc_id.to_string(), cx);
+                continue;
+            }
+            if let Some(php_folder) = id.strip_prefix("php::") {
+                self.switch_runtime_version_async("php".into(), php_folder.to_string(), cx);
                 continue;
             }
             if let Some(tool) = id.strip_prefix("tool::") {

@@ -1,10 +1,10 @@
-; NeoLocalServer v2.1.0 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
+; NeoLocalServer v2.1.1 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
 ; Upgrades overwrite ONLY neo-local-server.exe & uninstall.exe and NEVER touch www/, bin/, data/, etc/, backup/.
 
 !include "MUI2.nsh"
 
 !define APP_NAME "NeoLocalServer"
-!define APP_VERSION "2.1.0"
+!define APP_VERSION "2.1.1"
 !define APP_PUBLISHER "Reza Nemati (reza-nemati.ir)"
 !define APP_URL "https://reza-nemati.ir"
 !define APP_EXE "neo-local-server.exe"
@@ -80,13 +80,21 @@ Section "Uninstall"
   nsExec::ExecToLog 'taskkill /IM "${APP_EXE}" /T /F'
   Sleep 400
 
-  ; Remove ONLY binaries & shortcuts — keep www/, bin/, data/, etc/, backup/ safe!
+  ; Remove ONLY binaries, shortcuts & stale legacy v1 AppData — keep www/, bin/, data/, backup/ safe!
   Delete "$INSTDIR\${APP_EXE}"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$DESKTOP\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
+  RMDir /r "$APPDATA\${APP_NAME}"
+
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \
+    "Also reset saved NeoLocalServer settings & profiles (config.json)?$\r$\n$\r$\nYour projects (www/), databases (data/), and runtimes (bin/) will NOT be deleted." \
+    IDNO keep_config
+    Delete "$INSTDIR\etc\config.json"
+    Delete "$INSTDIR\etc\config.json.bak*"
+  keep_config:
 
   DeleteRegKey HKCU "${UNINST_KEY}"
   DeleteRegKey HKCU "Software\${APP_NAME}"

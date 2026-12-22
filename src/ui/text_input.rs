@@ -1,8 +1,9 @@
 use crate::ui::theme::Palette;
 use gpui::{
-    div, prelude::*, px, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, SharedString, Window,
+    div, prelude::*, px, rgba, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
+    KeyDownEvent, MouseButton, SharedString, Task, Window,
 };
+use std::time::Duration;
 
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
@@ -21,6 +22,9 @@ pub struct TextInput {
     password: bool,
     max_height_px: Option<f32>,
     palette: Palette,
+    cursor_visible: bool,
+    was_focused: bool,
+    blink_task: Option<Task<()>>,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -50,7 +54,36 @@ impl TextInput {
             password: false,
             max_height_px: None,
             palette,
+            cursor_visible: false,
+            was_focused: false,
+            blink_task: None,
         }
+    }
+
+    fn reset_blink(&mut self, cx: &mut Context<Self>) {
+        self.cursor_visible = true;
+        self.blink_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(530))
+                    .await;
+                let keep_going = this
+                    .update(cx, |input, cx| {
+                        if !input.was_focused {
+                            input.cursor_visible = false;
+                            input.blink_task = None;
+                            return false;
+                        }
+                        input.cursor_visible = !input.cursor_visible;
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
     }
 
     pub fn multiline(mut self, max_h: f32) -> Self {
@@ -116,6 +149,7 @@ impl TextInput {
 
     fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.clamp_cursor();
+        self.reset_blink(cx);
         let ks = &event.keystroke;
         let ctrl = ks.modifiers.control || ks.modifiers.platform;
 
@@ -248,31 +282,24 @@ impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let focused = self.focus.is_focused(window);
+        if focused && !self.was_focused {
+            self.was_focused = true;
+            self.reset_blink(cx);
+        } else if !focused && self.was_focused {
+            self.was_focused = false;
+            self.cursor_visible = false;
+            self.blink_task = None;
+        }
         let is_empty = self.value.is_empty();
-
-        let displayed = if is_empty {
-            self.placeholder.clone()
-        } else if self.password {
-            let masked: String = self.value.chars().map(|_| '•').collect();
-            if focused {
-                format!("{masked}│")
-            } else {
-                masked
-            }
-        } else if focused {
-            let mut s = String::with_capacity(self.value.len() + 3);
-            let c = self.cursor.min(self.value.len());
-            if self.value.is_char_boundary(c) {
-                s.push_str(&self.value[..c]);
-                s.push('│');
-                s.push_str(&self.value[c..]);
-            } else {
-                s.push_str(&self.value);
-                s.push('│');
-            }
-            s
-        } else {
-            self.value.clone()
+        let caret_h = if self.monospace { 14.5 } else { 15.5 };
+        let caret_vis = focused && self.cursor_visible;
+        let make_caret = |vis: bool| {
+            div()
+                .w(px(1.5))
+                .h(px(caret_h))
+                .rounded(px(1.))
+                .flex_shrink_0()
+                .bg(if vis { p.accent } else { rgba(0x00000000).into() })
         };
 
         let mut el = div()
@@ -284,6 +311,8 @@ impl Render for TextInput {
                 MouseButton::Left,
                 cx.listener(|this, _ev, window, cx| {
                     window.focus(&this.focus);
+                    this.was_focused = true;
+                    this.reset_blink(cx);
                     cx.notify();
                 }),
             )
@@ -294,6 +323,7 @@ impl Render for TextInput {
             .bg(p.input_bg)
             .border_1()
             .border_color(if focused { p.accent } else { p.border })
+            .when(focused, |s| s.shadow_sm())
             .text_size(px(if self.monospace { 12. } else { 13. }))
             .text_color(if is_empty { p.muted } else { p.text })
             .cursor_text();
@@ -305,18 +335,151 @@ impl Render for TextInput {
         }
 
         if let Some(mh) = self.max_height_px {
+            let mut body = div().w_full().flex().flex_col();
+            if is_empty {
+                let row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .when(focused, |r| r.child(make_caret(caret_vis)))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(SharedString::from(self.placeholder.clone())),
+                    );
+                body = body.child(row);
+            } else {
+                let (before_lines, cur_before, cur_after, after_lines) =
+                    split_multiline_cursor(&self.value, self.cursor);
+                for line in before_lines {
+                    body = body.child(
+                        div()
+                            .min_h(px(caret_h))
+                            .child(SharedString::from(if line.is_empty() {
+                                " ".to_string()
+                            } else {
+                                line
+                            })),
+                    );
+                }
+                let mut active_row = div().min_h(px(caret_h)).flex().items_center();
+                if !cur_before.is_empty() {
+                    active_row = active_row.child(SharedString::from(cur_before));
+                }
+                if focused {
+                    active_row = active_row.child(make_caret(caret_vis));
+                }
+                if !cur_after.is_empty() {
+                    active_row = active_row.child(SharedString::from(cur_after));
+                }
+                body = body.child(active_row);
+                for line in after_lines {
+                    body = body.child(
+                        div()
+                            .min_h(px(caret_h))
+                            .child(SharedString::from(if line.is_empty() {
+                                " ".to_string()
+                            } else {
+                                line
+                            })),
+                    );
+                }
+            }
             el = el
                 .min_h(px(mh.min(180.)))
                 .max_h(px(mh))
                 .overflow_y_scroll()
-                .child(div().w_full().child(SharedString::from(displayed)));
+                .child(body);
         } else {
-            el = el
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(SharedString::from(displayed));
+            let content = if is_empty {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .when(focused, |r| r.child(make_caret(caret_vis)))
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .child(SharedString::from(self.placeholder.clone())),
+                    )
+            } else {
+                let source = if self.password {
+                    let chars_before = self.value[..self.cursor.min(self.value.len())].chars().count();
+                    let total_chars = self.value.chars().count();
+                    let masked: String = std::iter::repeat('•').take(total_chars).collect();
+                    let split_byte = chars_before * '•'.len_utf8();
+                    let (b, a) = masked.split_at(split_byte.min(masked.len()));
+                    (b.to_string(), a.to_string())
+                } else {
+                    let mut c = self.cursor.min(self.value.len());
+                    while c > 0 && !self.value.is_char_boundary(c) {
+                        c -= 1;
+                    }
+                    (self.value[..c].to_string(), self.value[c..].to_string())
+                };
+                let mut row = div().flex().items_center().whitespace_nowrap();
+                if !source.0.is_empty() {
+                    row = row.child(SharedString::from(source.0));
+                }
+                if focused {
+                    row = row.child(make_caret(caret_vis));
+                }
+                if !source.1.is_empty() {
+                    row = row.child(SharedString::from(source.1));
+                }
+                row
+            };
+            el = el.overflow_hidden().whitespace_nowrap().child(content);
         }
 
         el
+    }
+}
+
+pub fn split_multiline_cursor(text: &str, cursor: usize) -> (Vec<String>, String, String, Vec<String>) {
+    let mut c = cursor.min(text.len());
+    while c > 0 && !text.is_char_boundary(c) {
+        c -= 1;
+    }
+    let before_all = &text[..c];
+    let after_all = &text[c..];
+
+    let mut before_parts: Vec<&str> = before_all.split('\n').collect();
+    let cur_before = before_parts.pop().unwrap_or("").to_string();
+    let before_lines = before_parts.into_iter().map(|s| s.to_string()).collect();
+
+    let mut after_parts: Vec<&str> = after_all.split('\n').collect();
+    let cur_after = if after_parts.is_empty() {
+        String::new()
+    } else {
+        after_parts.remove(0).to_string()
+    };
+    let after_lines = after_parts.into_iter().map(|s| s.to_string()).collect();
+
+    (before_lines, cur_before, cur_after, after_lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn splits_multiline_cursor_cleanly_including_utf8() {
+        let (bl, cb, ca, al) = split_multiline_cursor("hello", 2);
+        assert!(bl.is_empty());
+        assert_eq!(cb, "he");
+        assert_eq!(ca, "llo");
+        assert!(al.is_empty());
+
+        let (bl, cb, ca, al) = split_multiline_cursor("line1\nخط دو\nline3", "line1\nخط".len());
+        assert_eq!(bl, vec!["line1"]);
+        assert_eq!(cb, "خط");
+        assert_eq!(ca, " دو");
+        assert_eq!(al, vec!["line3"]);
+
+        // Non-boundary index inside multi-byte Persian char clamps safely without panicking
+        let mid = "خط".len() - 1;
+        let (_bl, cb, ca, _al) = split_multiline_cursor("خط", mid);
+        assert_eq!(format!("{cb}{ca}"), "خط");
     }
 }

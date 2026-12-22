@@ -1,4 +1,5 @@
 use crate::config::Profile;
+use crate::discovery::RuntimeEntry;
 use crate::services::ServiceStatus;
 use crate::sites::SiteInfo;
 use tray_icon::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -155,97 +156,149 @@ pub fn render_tray_icon(health: TrayHealth) -> Result<Icon, String> {
     Icon::from_rgba(rgba, w, h).map_err(|e| format!("Tray icon error: {e}"))
 }
 
+pub fn compact_tray_header(health: TrayHealth, running: usize, php_short: &str) -> String {
+    let base = match health {
+        TrayHealth::AllRunning => format!("● Running ({running})"),
+        TrayHealth::Partial => format!("◐ Partial ({running})"),
+        TrayHealth::Stopped => "○ Stopped".to_string(),
+        TrayHealth::Error => "● Error".to_string(),
+    };
+    if php_short.is_empty() {
+        base
+    } else {
+        format!("{base} • {php_short}")
+    }
+}
+
+fn short_php_label(profile: &Profile) -> String {
+    profile
+        .active_versions
+        .php
+        .as_deref()
+        .map(|raw| {
+            let ver = raw
+                .strip_prefix("php-")
+                .unwrap_or(raw)
+                .split('-')
+                .next()
+                .unwrap_or(raw);
+            let mut parts = ver.split('.');
+            match (parts.next(), parts.next()) {
+                (Some(ma), Some(mi)) => format!("PHP {ma}.{mi}"),
+                _ => format!("PHP {ver}"),
+            }
+        })
+        .unwrap_or_default()
+}
+
 pub fn build_tray_menu(
     profile: &Profile,
     services: &[ServiceStatus],
     sites: &[SiteInfo],
+    php_versions: &[RuntimeEntry],
 ) -> Result<Menu, String> {
     let running_count = services.iter().filter(|s| s.running).count();
     let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
-    let php_label = profile
-        .active_versions
-        .php
-        .as_deref()
-        .unwrap_or("No PHP")
-        .split('-')
-        .take(2)
-        .collect::<Vec<_>>()
-        .join(" ");
+    let php_short = short_php_label(profile);
 
     let menu = Menu::new();
     let header = MenuItem::with_id(
         "status_hdr",
-        format!(
-            "NeoLocalServer v{} — {} ({}) • {}",
-            env!("CARGO_PKG_VERSION"),
-            health.label(),
-            running_count,
-            php_label
-        ),
+        compact_tray_header(health, running_count, &php_short),
         false,
         None,
     );
-    let open_item = MenuItem::with_id("open", "Open Dashboard", true, None);
-    let localhost_item = MenuItem::with_id("tool::localhost", "Open localhost", true, None);
-    let start_all = MenuItem::with_id("start_all", "Start All Services", true, None);
-    let stop_all = MenuItem::with_id("stop_all", "Stop All Services", true, None);
-    let reload_web = MenuItem::with_id("reload_web", "Reload Web Server", true, None);
+    let open_item = MenuItem::with_id("open", "Dashboard", true, None);
+    let start_all = MenuItem::with_id("start_all", "Start All", true, None);
+    let stop_all = MenuItem::with_id("stop_all", "Stop All", true, None);
+    let reload_web = MenuItem::with_id("reload_web", "Reload Web", true, None);
 
-    // Sites submenu (up to 16 projects)
+    let localhost_item = MenuItem::with_id("tool::localhost", "Open localhost", true, None);
+    let pma_item = MenuItem::with_id("tool::phpmyadmin", "phpMyAdmin", true, None);
+    let term_item = MenuItem::with_id("tool::terminal", "Terminal", true, None);
+    let www_item = MenuItem::with_id("tool::www", "WWW Folder", true, None);
+
+    // Compact Sites submenu (up to 20 projects, domain only to stay narrow)
     let sites_menu = Submenu::new(format!("Sites ({})", sites.len()), true);
-    for site in sites.iter().take(16) {
+    for site in sites.iter().take(20) {
         let url = if site.ssl_enabled {
             &site.url_https
         } else {
             &site.url_http
         };
-        let item = MenuItem::with_id(
-            format!("site::{url}"),
-            format!("{}  ({})", site.name, site.domain),
-            true,
-            None,
-        );
+        let item = MenuItem::with_id(format!("site::{url}"), site.domain.clone(), true, None);
         let _ = sites_menu.append(&item);
     }
     if !sites.is_empty() {
         let _ = sites_menu.append(&PredefinedMenuItem::separator());
     }
-    let _ = sites_menu.append(&MenuItem::with_id("tool::www", "Open WWW Folder", true, None));
     let _ = sites_menu.append(&MenuItem::with_id("tool::sync", "Sync Hosts & SSL", true, None));
 
-    // Services submenu with native Windows checkmarks (CheckMenuItem)
+    // Services submenu with native Windows checkmarks
     let services_menu = Submenu::new("Services", true);
     for svc in services {
         if !svc.installed && !svc.running {
             continue;
         }
-        let label = format!("{}  (:{})", svc.name, svc.port);
+        let label = format!("{} (:{})", svc.name, svc.port);
         let item = CheckMenuItem::with_id(format!("svc::{}", svc.id), label, true, svc.running, None);
         let _ = services_menu.append(&item);
     }
 
-    // Quick Tools submenu
-    let tools_menu = Submenu::new("Quick Tools", true);
-    let _ = tools_menu.append(&MenuItem::with_id("tool::terminal", "Terminal (Active PATH)", true, None));
-    let _ = tools_menu.append(&MenuItem::with_id("tool::phpmyadmin", "phpMyAdmin", true, None));
-    let _ = tools_menu.append(&MenuItem::with_id("tool::mailpit", "Mailpit Inbox (:8025)", true, None));
-    let _ = tools_menu.append(&MenuItem::with_id("tool::hosts", "Edit Windows Hosts", true, None));
-    let _ = tools_menu.append(&MenuItem::with_id("tool::root", "Open Environment Root", true, None));
+    // 1-click PHP Version Switcher submenu
+    let php_menu = if !php_versions.is_empty() {
+        let sm = Submenu::new("PHP Version", true);
+        for rt in php_versions {
+            let mode = match rt.thread_safe {
+                Some(true) => " (TS)",
+                Some(false) => " (NTS)",
+                None => "",
+            };
+            let item = CheckMenuItem::with_id(
+                format!("php::{}", rt.folder_name),
+                format!("{}{mode}", rt.version),
+                true,
+                rt.is_active,
+                None,
+            );
+            let _ = sm.append(&item);
+        }
+        Some(sm)
+    } else {
+        None
+    };
 
-    let check_updates = MenuItem::with_id("check_updates", "Check for Updates…", true, None);
-    let quit_item = MenuItem::with_id("quit", "Quit NeoLocalServer", true, None);
+    // Compact Tools submenu
+    let tools_menu = Submenu::new("Tools", true);
+    let _ = tools_menu.append(&MenuItem::with_id("tool::mailpit", "Mailpit (:8025)", true, None));
+    let _ = tools_menu.append(&MenuItem::with_id("tool::hosts", "Edit Hosts", true, None));
+    let _ = tools_menu.append(&MenuItem::with_id("tool::root", "Root Folder", true, None));
+    let _ = tools_menu.append(&MenuItem::with_id("tool::sync", "Sync Hosts & SSL", true, None));
+
+    let check_updates = MenuItem::with_id("check_updates", "Updates…", true, None);
+    let quit_item = MenuItem::with_id("quit", "Quit", true, None);
 
     menu.append_items(&[
         &header,
         &PredefinedMenuItem::separator(),
         &open_item,
-        &localhost_item,
         &start_all,
         &stop_all,
         &reload_web,
         &PredefinedMenuItem::separator(),
+        &localhost_item,
+        &pma_item,
+        &term_item,
+        &www_item,
+        &PredefinedMenuItem::separator(),
         &sites_menu,
         &services_menu,
+    ])
+    .map_err(|e| format!("Failed building tray menu: {e}"))?;
+    if let Some(ref pm) = php_menu {
+        let _ = menu.append(pm);
+    }
+    menu.append_items(&[
         &tools_menu,
         &PredefinedMenuItem::separator(),
         &check_updates,
@@ -262,6 +315,7 @@ pub struct TrayController {
     last_running_ids: Vec<String>,
     last_site_count: usize,
     last_profile_id: String,
+    last_php_version: Option<String>,
 }
 
 impl TrayController {
@@ -269,6 +323,7 @@ impl TrayController {
         profile: &Profile,
         services: &[ServiceStatus],
         sites: &[SiteInfo],
+        php_versions: &[RuntimeEntry],
     ) -> Result<Self, String> {
         let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
         let running_ids: Vec<String> = services
@@ -278,7 +333,7 @@ impl TrayController {
             .collect();
         let running = running_ids.len();
         let icon_img = render_tray_icon(health)?;
-        let menu = build_tray_menu(profile, services, sites)?;
+        let menu = build_tray_menu(profile, services, sites, php_versions)?;
         let tray = TrayIconBuilder::new()
             .with_icon(icon_img)
             .with_menu(Box::new(menu))
@@ -297,6 +352,7 @@ impl TrayController {
             last_running_ids: running_ids,
             last_site_count: sites.len(),
             last_profile_id: profile.id.clone(),
+            last_php_version: profile.active_versions.php.clone(),
         })
     }
 
@@ -305,6 +361,7 @@ impl TrayController {
         profile: &Profile,
         services: &[ServiceStatus],
         sites: &[SiteInfo],
+        php_versions: &[RuntimeEntry],
         force: bool,
     ) {
         let health = TrayHealth::from_stack(services, profile.active_versions.php.is_some());
@@ -319,6 +376,7 @@ impl TrayController {
             && running_ids == self.last_running_ids
             && sites.len() == self.last_site_count
             && profile.id == self.last_profile_id
+            && profile.active_versions.php == self.last_php_version
         {
             return;
         }
@@ -326,6 +384,7 @@ impl TrayController {
         self.last_running_ids = running_ids;
         self.last_site_count = sites.len();
         self.last_profile_id = profile.id.clone();
+        self.last_php_version = profile.active_versions.php.clone();
 
         if let Ok(img) = render_tray_icon(health) {
             let _ = self.icon.set_icon(Some(img));
@@ -335,7 +394,7 @@ impl TrayController {
             env!("CARGO_PKG_VERSION"),
             health.label()
         )));
-        if let Ok(menu) = build_tray_menu(profile, services, sites) {
+        if let Ok(menu) = build_tray_menu(profile, services, sites, php_versions) {
             self.icon.set_menu(Some(Box::new(menu)));
         }
     }
@@ -400,5 +459,18 @@ mod tests {
             TrayHealth::from_stack(&[mk("apache", false), mk("mysql", false)], true),
             TrayHealth::Stopped
         );
+    }
+
+    #[test]
+    fn compact_tray_header_stays_narrow() {
+        for h in [
+            TrayHealth::AllRunning,
+            TrayHealth::Partial,
+            TrayHealth::Stopped,
+            TrayHealth::Error,
+        ] {
+            let hdr = compact_tray_header(h, 3, "PHP 8.4");
+            assert!(hdr.chars().count() <= 30, "header too wide: {hdr}");
+        }
     }
 }
