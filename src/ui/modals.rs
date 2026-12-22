@@ -1,5 +1,5 @@
 use crate::core::bugs::{self, CreateBugInput};
-use crate::core::{hosts, open_url, sites};
+use crate::core::{hosts, open_in_explorer, open_url, services, sites};
 use crate::ui::app::{ActiveModal, NeoApp, PickTarget, ToastKind};
 use crate::ui::widgets::{
     brand_icon, btn_accent_soft, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon,
@@ -51,6 +51,7 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
         }
         ActiveModal::NewProfile => render_new_profile(app, cx),
         ActiveModal::NewBug => render_new_bug(app, cx),
+        ActiveModal::TransferDatabases => render_transfer_databases(app, cx),
     };
 
     let modal_w = (app.viewport_w - 40.0).max(320.0).min(spec.width_px);
@@ -69,7 +70,7 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _ev, _w, cx| {
-                    if this.busy_label.is_none() {
+                    if this.busy_label.is_none() && !this.db_transfer_running {
                         this.active_modal = None;
                         cx.notify();
                     }
@@ -328,7 +329,7 @@ fn render_stack_wizard(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
                 })),
         );
     } else {
-        body = body.child(render_catalog_selector(app, cx));
+        body = body.child(render_catalog_selector(app, false, cx));
     }
 
     let mut footer_col = div().flex().flex_col().gap(px(10.));
@@ -413,208 +414,792 @@ fn render_stack_wizard(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
 
 fn catalog_matches_filter(cat: &str, filter: &str) -> bool {
     match filter {
-        "php" => cat == "php",
+        "all" => true,
         "web" => matches!(cat, "apache" | "nginx"),
         "db" => matches!(cat, "mysql" | "postgresql" | "mongodb" | "phpmyadmin"),
         "tools" => matches!(cat, "mailpit" | "redis" | "memcached" | "nodejs" | "python"),
-        _ => true,
+        exact => cat == exact,
     }
 }
 
-fn render_catalog_selector(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
-    let p = app.palette();
-    let cur_filter = app.catalog_filter.clone();
-    let fetching = app.catalog_fetching;
+const INSTALLER_GROUPS: &[(&str, &[(&str, &str)])] = &[
+    (
+        "CORE STACK",
+        &[
+            ("apache", "Apache"),
+            ("php", "PHP"),
+            ("mysql", "MariaDB / MySQL"),
+            ("phpmyadmin", "phpMyAdmin"),
+        ],
+    ),
+    (
+        "SERVICES",
+        &[
+            ("nginx", "Nginx"),
+            ("mailpit", "Mailpit"),
+            ("redis", "Redis"),
+            ("postgresql", "PostgreSQL"),
+            ("mongodb", "MongoDB"),
+        ],
+    ),
+    ("LANGUAGES", &[("nodejs", "Node.js"), ("python", "Python")]),
+];
 
-    let toolbar = div()
+fn installer_engine_label(cat: &str) -> &'static str {
+    for (_, items) in INSTALLER_GROUPS {
+        for (id, label) in *items {
+            if *id == cat {
+                return label;
+            }
+        }
+    }
+    "Runtime"
+}
+
+fn installed_list_for_cat<'a>(
+    disc: &'a crate::core::discovery::DiscoveryResult,
+    cat: &str,
+) -> &'a [crate::core::discovery::RuntimeEntry] {
+    match cat {
+        "apache" => &disc.apache,
+        "nginx" => &disc.nginx,
+        "php" => &disc.php,
+        "mysql" => &disc.mysql,
+        "redis" => &disc.redis,
+        "memcached" => &disc.memcached,
+        "mailpit" => &disc.mailpit,
+        "postgresql" => &disc.postgresql,
+        "mongodb" => &disc.mongodb,
+        "nodejs" => &disc.nodejs,
+        "python" => &disc.python,
+        "phpmyadmin" => &disc.phpmyadmin,
+        _ => &[],
+    }
+}
+
+fn render_catalog_item_row(
+    app: &NeoApp,
+    item: &crate::core::runtime_installer::CatalogItem,
+    cx: &mut Context<NeoApp>,
+) -> gpui::Stateful<gpui::Div> {
+    let p = app.palette();
+    let installed = app.is_catalog_item_installed(item);
+    let selected = app.selected_catalog_ids.contains(&item.id);
+    let id_owned = item.id.clone();
+    let lbl_low = item.label.to_ascii_lowercase();
+    let is_lts = lbl_low.contains(" lts");
+    let is_rolling = lbl_low.contains("rolling");
+    let is_snapshot = lbl_low.contains("snapshot") || lbl_low.contains("-dev");
+    let is_nts = item.category == "php" && item.folder_name.to_ascii_lowercase().contains("-nts-");
+    let is_ts = item.category == "php" && !is_nts;
+
+    div()
+        .id(SharedString::from(format!("cat-item-{}", item.id)))
+        .px(px(11.))
+        .py(px(8.5))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .bg(if selected { p.accent_soft } else { p.elevated })
+        .border_1()
+        .border_color(if selected {
+            p.accent
+        } else if installed {
+            p.border
+        } else {
+            p.border_strong
+        })
         .flex()
         .items_center()
         .justify_between()
-        .flex_wrap()
-        .gap(px(8.))
-        .pb(px(4.))
+        .gap(px(10.))
+        .hover(move |s| {
+            if selected {
+                s.bg(p.accent_soft_hover)
+            } else {
+                s.bg(p.hover)
+            }
+        })
+        .on_click(cx.listener(move |this, _ev, _w, cx| {
+            if this.selected_catalog_ids.contains(&id_owned) {
+                this.selected_catalog_ids.remove(&id_owned);
+            } else {
+                this.selected_catalog_ids.insert(id_owned.clone());
+            }
+            cx.notify();
+        }))
         .child(
             div()
                 .flex()
                 .items_center()
-                .flex_wrap()
-                .gap(px(5.))
-                .children(
-                    [
-                        ("all", "All"),
-                        ("php", "PHP"),
-                        ("web", "Web"),
-                        ("db", "Database"),
-                        ("tools", "Tools & Node"),
-                    ]
-                    .into_iter()
-                    .map(|(fid, label)| {
-                        let active = cur_filter == fid;
-                        let fid_owned = fid.to_string();
-                        div()
-                            .id(SharedString::from(format!("cat-flt-{fid}")))
-                            .px(px(9.))
-                            .py(px(4.5))
-                            .rounded(px(7.))
-                            .cursor_pointer()
-                            .bg(if active { p.accent } else { p.elevated })
-                            .border_1()
-                            .border_color(if active { p.accent } else { p.border })
-                            .text_color(if active { p.accent_text } else { p.text })
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .hover(move |s| {
-                                if active {
-                                    s.bg(p.accent_hover)
-                                } else {
-                                    s.bg(p.hover)
-                                }
-                            })
-                            .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                this.catalog_filter = fid_owned.clone();
-                                cx.notify();
-                            }))
-                            .child(label)
-                    }),
+                .gap(px(9.))
+                .flex_1()
+                .min_w(px(0.))
+                // Crisp checkbox indicator
+                .child(
+                    div()
+                        .w(px(17.))
+                        .h(px(17.))
+                        .rounded(px(5.))
+                        .flex_shrink_0()
+                        .bg(if selected { p.accent } else { p.input_bg })
+                        .border_1()
+                        .border_color(if selected { p.accent } else { p.border_strong })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(selected, |el| el.child(icon("check", 11., p.accent_text))),
+                )
+                .child(brand_icon(&item.category, None, 26., p))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .flex_wrap()
+                                .gap(px(5.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.2))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(p.text)
+                                        .child(SharedString::from(item.label.clone())),
+                                )
+                                .when(is_lts, |el| {
+                                    el.child(pill("LTS", p.success_soft, p.success, p.success))
+                                })
+                                .when(is_rolling, |el| {
+                                    el.child(pill("Rolling", p.accent_soft, p.accent, p.accent))
+                                })
+                                .when(is_snapshot, |el| {
+                                    el.child(pill("Snapshot", p.warning_soft, p.warning, p.warning))
+                                })
+                                .when(is_ts, |el| {
+                                    el.child(pill("TS", p.accent_soft, p.accent, p.accent))
+                                })
+                                .when(is_nts, |el| {
+                                    el.child(pill("NTS", p.card, p.text_secondary, p.border))
+                                })
+                                .when(item.recommended && !is_lts && !installed, |el| {
+                                    el.child(pill("Recommended", p.accent_soft, p.accent, p.accent))
+                                })
+                                .child(
+                                    div()
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(10.5))
+                                        .text_color(p.muted)
+                                        .child(SharedString::from(item.size_hint.clone())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.8))
+                                .text_color(p.muted)
+                                .child(SharedString::from(item.note.clone())),
+                        ),
                 ),
         )
         .child(
             div()
                 .flex()
                 .items_center()
+                .gap(px(6.))
+                .flex_shrink_0()
+                .when(installed, |el| {
+                    el.child(pill("Installed", p.success_soft, p.success, p.success))
+                })
+                .child(pill(
+                    if selected {
+                        if installed { "Reinstall" } else { "Queued" }
+                    } else if installed {
+                        "Reinstall"
+                    } else {
+                        "Available"
+                    },
+                    if selected {
+                        p.accent
+                    } else if installed {
+                        p.card
+                    } else {
+                        p.accent_soft
+                    },
+                    if selected {
+                        p.accent_text
+                    } else if installed {
+                        p.muted
+                    } else {
+                        p.accent
+                    },
+                    if selected { p.accent } else { p.border },
+                )),
+        )
+}
+
+fn render_installed_chips(
+    installed: &[crate::core::discovery::RuntimeEntry],
+    cat: &str,
+    compact: bool,
+    p: crate::ui::theme::Palette,
+) -> gpui::Div {
+    let mut row = div().flex().items_center().flex_wrap().gap(px(6.));
+    if installed.is_empty() {
+        return row.child(
+            div()
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(if compact {
+                    "Not installed"
+                } else {
+                    "No versions installed yet — select a build below to install & auto-configure."
+                }),
+        );
+    }
+    let limit = if compact { 3 } else { installed.len() };
+    for entry in installed.iter().take(limit) {
+        let mut label = format!("v{}", entry.version);
+        if cat == "php" {
+            if let Some(ts) = entry.thread_safe {
+                label.push_str(if ts { " TS" } else { " NTS" });
+            }
+        }
+        if entry.is_active {
+            label.push_str(" • Active");
+        }
+        row = row.child(
+            div()
+                .px(px(if compact { 6.5 } else { 8.5 }))
+                .py(px(if compact { 2. } else { 3.5 }))
+                .rounded(px(6.))
+                .bg(if entry.is_active { p.success_soft } else { p.elevated })
+                .border_1()
+                .border_color(if entry.is_active { p.success } else { p.border })
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .when(entry.is_active, |el| el.child(icon("check", 10.5, p.success)))
+                .child(
+                    div()
+                        .font_family("JetBrains Mono")
+                        .text_size(px(if compact { 10. } else { 11. }))
+                        .font_weight(if entry.is_active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if entry.is_active { p.success } else { p.text_secondary })
+                        .child(SharedString::from(label)),
+                ),
+        );
+    }
+    if compact && installed.len() > limit {
+        row = row.child(
+            div()
+                .text_size(px(10.))
+                .text_color(p.muted)
+                .child(SharedString::from(format!("+{} more", installed.len() - limit))),
+        );
+    }
+    row
+}
+
+fn render_catalog_selector(
+    app: &NeoApp,
+    use_sidebar: bool,
+    cx: &mut Context<NeoApp>,
+) -> impl IntoElement {
+    let p = app.palette();
+    let cur_filter = app.catalog_filter.clone();
+    let fetching = app.catalog_fetching;
+
+    let status_bar = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .flex_wrap()
+        .gap(px(8.))
+        .child(
+            div()
+                .flex()
+                .items_center()
                 .gap(px(7.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text)
+                        .child(SharedString::from(if cur_filter == "all" {
+                            "All Runtime Categories".to_string()
+                        } else if matches!(cur_filter.as_str(), "web" | "db" | "tools") {
+                            format!("Category: {}", cur_filter.to_uppercase())
+                        } else {
+                            installer_engine_label(&cur_filter).to_string()
+                        })),
+                )
                 .when_some(app.catalog_live_sources, |el, n| {
                     el.child(pill(
-                        SharedString::from(format!("Live ({n} sources)")),
+                        SharedString::from(format!("Live • {n} sources")),
                         p.success_soft,
                         p.success,
                         p.success,
                     ))
-                })
-                .child(if fetching {
-                    btn_loading("cat-fetch-live", "Fetching…", app.anim_phase, false, p)
-                        .py(px(4.5))
-                        .px(px(9.5))
-                        .into_any_element()
-                } else {
-                    btn_accent_soft(
-                        "cat-fetch-live",
-                        "refresh-cw",
-                        "Fetch Latest Online",
-                        p,
-                    )
+                }),
+        )
+        .child(if fetching {
+            btn_loading("cat-fetch-live", "Fetching…", app.anim_phase, false, p)
+                .py(px(4.5))
+                .px(px(9.5))
+                .into_any_element()
+        } else {
+            btn_accent_soft("cat-fetch-live", "refresh-cw", "Fetch Latest Online", p)
+                .py(px(4.5))
+                .px(px(9.5))
+                .on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.fetch_live_catalog_async(cx);
+                }))
+                .into_any_element()
+        });
+
+    if !use_sidebar {
+        // Compact pill toolbar mode for Stack Setup Wizard
+        let toolbar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(5.))
+                    .children(
+                        [
+                            ("all", "All"),
+                            ("php", "PHP"),
+                            ("web", "Web"),
+                            ("db", "Database"),
+                            ("tools", "Tools & Lang"),
+                        ]
+                        .into_iter()
+                        .map(|(fid, label)| {
+                            let active = cur_filter == fid;
+                            let fid_owned = fid.to_string();
+                            div()
+                                .id(SharedString::from(format!("cat-flt-{fid}")))
+                                .px(px(9.))
+                                .py(px(4.5))
+                                .rounded(px(7.))
+                                .cursor_pointer()
+                                .bg(if active { p.accent } else { p.elevated })
+                                .border_1()
+                                .border_color(if active { p.accent } else { p.border })
+                                .text_color(if active { p.accent_text } else { p.text })
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .hover(move |s| {
+                                    if active {
+                                        s.bg(p.accent_hover)
+                                    } else {
+                                        s.bg(p.hover)
+                                    }
+                                })
+                                .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                    this.catalog_filter = fid_owned.clone();
+                                    cx.notify();
+                                }))
+                                .child(label)
+                        }),
+                    ),
+            )
+            .child(if fetching {
+                btn_loading("wiz-fetch-live", "Fetching…", app.anim_phase, false, p)
+                    .py(px(4.5))
+                    .px(px(9.5))
+                    .into_any_element()
+            } else {
+                btn_accent_soft("wiz-fetch-live", "refresh-cw", "Fetch Latest", p)
                     .py(px(4.5))
                     .px(px(9.5))
                     .on_click(cx.listener(|this, _ev, _w, cx| {
                         this.fetch_live_catalog_async(cx);
                     }))
                     .into_any_element()
-                }),
-        );
+            });
 
-    let filtered: Vec<_> = app
-        .catalog
-        .iter()
-        .filter(|item| catalog_matches_filter(&item.category, &cur_filter))
-        .collect();
+        let filtered: Vec<_> = app
+            .catalog
+            .iter()
+            .filter(|item| catalog_matches_filter(&item.category, &cur_filter))
+            .collect();
 
-    div()
+        return div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(toolbar)
+            .children(filtered.into_iter().map(|item| render_catalog_item_row(app, item, cx)))
+            .into_any_element();
+    }
+
+    // Pro Categorized Two-Pane Installer for AddRuntime modal
+    let mut sidebar = div()
+        .w(px(196.))
+        .flex_shrink_0()
+        .pr(px(8.))
+        .border_r_1()
+        .border_color(p.border)
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .child(toolbar)
-        .children(filtered.into_iter().map(|item| {
-            let installed = app.is_catalog_item_installed(item);
-            let selected = app.selected_catalog_ids.contains(&item.id);
-            let id_owned = item.id.clone();
+        .gap(px(4.));
 
+    let total_installed_all = app.discovery.apache.len()
+        + app.discovery.php.len()
+        + app.discovery.mysql.len()
+        + app.discovery.phpmyadmin.len()
+        + app.discovery.nginx.len()
+        + app.discovery.mailpit.len()
+        + app.discovery.redis.len()
+        + app.discovery.postgresql.len()
+        + app.discovery.mongodb.len()
+        + app.discovery.nodejs.len()
+        + app.discovery.python.len();
+    let total_queued = app.selected_catalog_ids.len();
+    let all_active = cur_filter == "all";
+    sidebar = sidebar.child(
+        div()
+            .id("inst-cat-all")
+            .px(px(9.))
+            .py(px(6.5))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .bg(if all_active { p.accent_soft } else { gpui::rgba(0x00000000).into() })
+            .border_1()
+            .border_color(if all_active { p.accent } else { gpui::rgba(0x00000000).into() })
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(6.))
+            .hover(move |s| if all_active { s.bg(p.accent_soft_hover) } else { s.bg(p.hover) })
+            .on_click(cx.listener(|this, _ev, _w, cx| {
+                this.catalog_filter = "all".into();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(icon("layers", 14., if all_active { p.accent } else { p.muted }))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if all_active { p.accent } else { p.text })
+                            .child("All Runtimes"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .when(total_queued > 0, |el| {
+                        el.child(pill(
+                            SharedString::from(format!("+{total_queued}")),
+                            p.accent,
+                            p.accent_text,
+                            p.accent,
+                        ))
+                    })
+                    .child(
+                        div()
+                            .font_family("JetBrains Mono")
+                            .text_size(px(10.5))
+                            .text_color(p.muted)
+                            .child(SharedString::from(total_installed_all.to_string())),
+                    ),
+            ),
+    );
+
+    for (group_title, items) in INSTALLER_GROUPS {
+        let mut grp = div().flex().flex_col().gap(px(1.)).child(
             div()
-                .id(SharedString::from(format!("cat-item-{}", item.id)))
-                .px(px(12.))
-                .py(px(8.5))
-                .rounded(px(9.))
-                .cursor_pointer()
-                .bg(if selected { p.accent_soft } else { p.elevated })
+                .px(px(8.))
+                .pt(px(3.))
+                .pb(px(1.))
+                .text_size(px(9.2))
+                .font_weight(FontWeight::BOLD)
+                .text_color(p.muted)
+                .child(*group_title),
+        );
+        for (id, label) in *items {
+            let active = cur_filter == *id;
+            let inst_cnt = installed_list_for_cat(&app.discovery, id).len();
+            let q_cnt = app
+                .catalog
+                .iter()
+                .filter(|c| c.category == *id && app.selected_catalog_ids.contains(&c.id))
+                .count();
+            let id_owned = (*id).to_string();
+            grp = grp.child(
+                div()
+                    .id(SharedString::from(format!("inst-cat-{id}")))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .bg(if active { p.accent_soft } else { gpui::rgba(0x00000000).into() })
+                    .border_1()
+                    .border_color(if active { p.accent } else { gpui::rgba(0x00000000).into() })
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.))
+                    .hover(move |s| if active { s.bg(p.accent_soft_hover) } else { s.bg(p.hover) })
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        this.catalog_filter = id_owned.clone();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(7.))
+                            .min_w(px(0.))
+                            .child(brand_icon(id, None, 18., p))
+                            .child(
+                                div()
+                                    .text_size(px(11.8))
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(if active { p.accent } else { p.text })
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(*label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(4.))
+                            .flex_shrink_0()
+                            .when(q_cnt > 0, |el| {
+                                el.child(pill(
+                                    SharedString::from(format!("+{q_cnt}")),
+                                    p.accent,
+                                    p.accent_text,
+                                    p.accent,
+                                ))
+                            })
+                            .child(if inst_cnt > 0 {
+                                div()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(5.))
+                                    .bg(p.success_soft)
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(10.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(p.success)
+                                    .child(SharedString::from(inst_cnt.to_string()))
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(p.muted)
+                                    .child("—")
+                                    .into_any_element()
+                            }),
+                    ),
+            );
+        }
+        sidebar = sidebar.child(grp);
+    }
+
+    let mut right = div()
+        .flex_1()
+        .min_w(px(0.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(status_bar);
+
+    let is_single_engine = cur_filter != "all"
+        && !matches!(cur_filter.as_str(), "web" | "db" | "tools");
+
+    if is_single_engine {
+        let installed = installed_list_for_cat(&app.discovery, &cur_filter);
+        // 1. Installed Versions Summary Card
+        right = right.child(
+            div()
+                .p(px(11.))
+                .rounded(px(10.))
+                .bg(p.input_bg)
                 .border_1()
-                .border_color(if selected { p.accent } else { p.border })
+                .border_color(if installed.is_empty() { p.border } else { p.success })
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(10.))
-                .hover(move |s| {
-                    if selected {
-                        s.bg(p.accent_soft_hover)
-                    } else {
-                        s.bg(p.hover)
-                    }
-                })
-                .on_click(cx.listener(move |this, _ev, _w, cx| {
-                    if this.selected_catalog_ids.contains(&id_owned) {
-                        this.selected_catalog_ids.remove(&id_owned);
-                    } else {
-                        this.selected_catalog_ids.insert(id_owned.clone());
-                    }
-                    cx.notify();
-                }))
+                .flex_col()
+                .gap(px(7.))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
-                        .flex_1()
-                        .min_w(px(0.))
-                        .child(brand_icon(&item.category, None, 28., p))
+                        .justify_between()
                         .child(
                             div()
                                 .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.))
+                                .items_center()
+                                .gap(px(7.))
+                                .child(brand_icon(&cur_filter, None, 20., p))
+                                .child(
+                                    div()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(if installed.is_empty() {
+                                            p.muted
+                                        } else {
+                                            p.success
+                                        })
+                                        .child(SharedString::from(format!(
+                                            "INSTALLED ON THIS PC ({})",
+                                            installed.len()
+                                        ))),
+                                ),
+                        ),
+                )
+                .child(render_installed_chips(installed, &cur_filter, false, p)),
+        );
+
+        // 2. Available Releases (uninstalled first, then already installed)
+        let mut items: Vec<_> = app
+            .catalog
+            .iter()
+            .filter(|c| c.category == cur_filter)
+            .collect();
+        items.sort_by_key(|c| app.is_catalog_item_installed(c));
+        let avail_count = items.iter().filter(|c| !app.is_catalog_item_installed(c)).count();
+
+        right = right.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(p.muted)
+                        .child(SharedString::from(format!(
+                            "AVAILABLE TO INSTALL ({avail_count} NEW • {} TOTAL)",
+                            items.len()
+                        ))),
+                ),
+        );
+
+        if items.is_empty() {
+            right = right.child(
+                div()
+                    .p(px(18.))
+                    .rounded(px(9.))
+                    .bg(p.elevated)
+                    .border_1()
+                    .border_color(p.border)
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child("No online packages listed for this engine yet. Click 'Fetch Latest Online' or use 'Install Local ZIP / Folder'."),
+            );
+        } else {
+            right = right.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .children(items.into_iter().map(|it| render_catalog_item_row(app, it, cx))),
+            );
+        }
+    } else {
+        // Grouped view for "All Runtimes" or group keys
+        for (_, group_items) in INSTALLER_GROUPS {
+            for (cat_id, cat_label) in *group_items {
+                if !catalog_matches_filter(cat_id, &cur_filter) {
+                    continue;
+                }
+                let mut items: Vec<_> = app
+                    .catalog
+                    .iter()
+                    .filter(|c| c.category == *cat_id)
+                    .collect();
+                if items.is_empty() {
+                    continue;
+                }
+                items.sort_by_key(|c| app.is_catalog_item_installed(c));
+                let installed = installed_list_for_cat(&app.discovery, cat_id);
+                let avail_new = items.iter().filter(|c| !app.is_catalog_item_installed(c)).count();
+
+                right = right.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .pt(px(4.))
+                                .pb(px(2.))
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .flex_wrap()
+                                .gap(px(6.))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.))
+                                        .flex_wrap()
+                                        .gap(px(7.))
+                                        .child(brand_icon(cat_id, None, 19., p))
                                         .child(
                                             div()
-                                                .text_size(px(12.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_size(px(12.2))
+                                                .font_weight(FontWeight::BOLD)
                                                 .text_color(p.text)
-                                                .child(SharedString::from(item.label.clone())),
+                                                .child(*cat_label),
                                         )
-                                        .child(
-                                            div()
-                                                .font_family("JetBrains Mono")
-                                                .text_size(px(10.5))
-                                                .text_color(p.muted)
-                                                .child(SharedString::from(item.size_hint.clone())),
-                                        ),
+                                        .child(render_installed_chips(installed, cat_id, true, p)),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.))
+                                        .font_family("JetBrains Mono")
+                                        .text_size(px(10.5))
                                         .text_color(p.muted)
-                                        .child(SharedString::from(item.note.clone())),
+                                        .child(SharedString::from(format!(
+                                            "{avail_new} new / {} total",
+                                            items.len()
+                                        ))),
                                 ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .flex_shrink_0()
-                        .when(installed, |el| {
-                            el.child(pill("Installed", p.success_soft, p.success, p.success))
-                        })
-                        .child(pill(
-                            if selected { "Selected" } else { "+ Queue" },
-                            if selected { p.accent } else { p.card },
-                            if selected { p.accent_text } else { p.muted },
-                            p.border,
-                        )),
-                )
-        }))
+                        )
+                        .children(items.into_iter().map(|it| render_catalog_item_row(app, it, cx))),
+                );
+            }
+        }
+    }
+
+    div()
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .child(sidebar)
+        .child(right)
+        .into_any_element()
 }
 
 fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
@@ -677,7 +1262,7 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     );
 
     if is_cat {
-        body = body.child(render_catalog_selector(app, cx));
+        body = body.child(render_catalog_selector(app, true, cx));
     } else {
         let cur_cat = app.local_install_category.clone();
         body = body
@@ -813,31 +1398,48 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
     }
 
     let footer_row = if is_cat {
+        let sel_count = app.selected_catalog_ids.len();
         div()
             .flex()
             .items_center()
             .justify_between()
-            .child(if is_busy {
-                btn_danger_icon("ar-cancel", "x", "Cancel Download", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
-                        this.core.cancel_install();
-                        this.push_toast(ToastKind::Info, "Cancelling active download…", cx);
-                    },
-                ))
-            } else {
-                btn_surface("ar-cancel", "Close", p).on_click(cx.listener(|this, _ev, _w, cx| {
-                    this.active_modal = None;
-                    cx.notify();
-                }))
-            })
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(if is_busy {
+                        btn_danger_icon("ar-cancel", "x", "Cancel Download", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.core.cancel_install();
+                                this.push_toast(ToastKind::Info, "Cancelling active download…", cx);
+                            }))
+                            .into_any_element()
+                    } else {
+                        btn_surface("ar-cancel", "Close", p)
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.active_modal = None;
+                                cx.notify();
+                            }))
+                            .into_any_element()
+                    })
+                    .when(!is_busy && sel_count > 0, |el| {
+                        el.child(
+                            btn_small_icon("ar-clear-sel", "x", "Clear Selection", p).on_click(
+                                cx.listener(|this, _ev, _w, cx| {
+                                    this.selected_catalog_ids.clear();
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                    }),
+            )
             .child(
                 btn_primary_icon(
                     "ar-install-sel",
                     "download",
-                    SharedString::from(format!(
-                        "Install Selected ({})",
-                        app.selected_catalog_ids.len()
-                    )),
+                    SharedString::from(format!("Install Selected ({sel_count})")),
                     p,
                 )
                 .on_click(cx.listener(|this, _ev, _w, cx| {
@@ -861,8 +1463,8 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
 
     ModalSpec {
         icon_name: "layers",
-        title: "Add Runtime or Module".into(),
-        width_px: 760.0,
+        title: "Runtime & Module Installer".into(),
+        width_px: if is_cat { 880.0 } else { 700.0 },
         body: body.into_any_element(),
         footer: Some(footer_col.child(footer_row).into_any_element()),
     }
@@ -2330,6 +2932,342 @@ fn render_new_bug(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
         icon_name: "bug",
         title: "New Bug Ticket".into(),
         width_px: 520.0,
+        body: body.into_any_element(),
+        footer: Some(footer.into_any_element()),
+    }
+}
+
+fn render_transfer_databases(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
+    let p = app.palette();
+    let profile = app.config.active_profile();
+    let entries = &app.discovery.mysql;
+    let src_sel = app.db_transfer_src.clone();
+    let dst_sel = app.db_transfer_dst.clone();
+    let running = app.db_transfer_running;
+
+    let src_rt = entries.iter().find(|r| r.folder_name.eq_ignore_ascii_case(&src_sel));
+    let dst_rt = entries.iter().find(|r| r.folder_name.eq_ignore_ascii_case(&dst_sel));
+    let src_dd = src_rt.map(|r| services::resolve_mysql_data_dir(profile, r));
+    let dst_dd = dst_rt.map(|r| services::versioned_mysql_data_dir(profile, r));
+    let same_dir = matches!((&src_dd, &dst_dd), (Some(a), Some(b)) if a == b);
+    let same_ver = src_sel.is_empty() || dst_sel.is_empty() || src_sel.eq_ignore_ascii_case(&dst_sel);
+    let can_run = !running && !same_ver && !same_dir;
+
+    let build_col = |is_src: bool, selected_name: &str| {
+        let mut col = div()
+            .flex_1()
+            .min_w(px(0.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(p.muted)
+                    .child(if is_src {
+                        "FROM (SOURCE — READ-ONLY)"
+                    } else {
+                        "TO (TARGET — CLEAN DATA)"
+                    }),
+            );
+        for (idx, rt) in entries.iter().enumerate() {
+            let fname = rt.folder_name.clone();
+            let is_sel = fname.eq_ignore_ascii_case(selected_name);
+            let dd_label = if is_src {
+                services::resolve_mysql_data_dir(profile, rt)
+            } else {
+                services::versioned_mysql_data_dir(profile, rt)
+            };
+            let dd_name = dd_label
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("data")
+                .to_string();
+            let eng = rt.engine.as_deref().unwrap_or("mysql").to_uppercase();
+            col = col.child(
+                div()
+                    .id(SharedString::from(format!(
+                        "xfer-{}-{idx}",
+                        if is_src { "src" } else { "dst" }
+                    )))
+                    .p(px(10.))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .bg(if is_sel { p.accent_soft } else { p.elevated })
+                    .border_1()
+                    .border_color(if is_sel { p.accent } else { p.border })
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .hover(move |s| {
+                        if is_sel {
+                            s.bg(p.accent_soft_hover)
+                        } else {
+                            s.bg(p.hover)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                        if this.db_transfer_running {
+                            return;
+                        }
+                        if is_src {
+                            this.db_transfer_src = fname.clone();
+                        } else {
+                            this.db_transfer_dst = fname.clone();
+                        }
+                        this.db_transfer_report = None;
+                        cx.notify();
+                    }))
+                    .child(brand_icon("mysql", rt.engine.as_deref(), 24., p))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w(px(0.))
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(p.text)
+                                            .child(SharedString::from(format!("v{}", rt.version))),
+                                    )
+                                    .child(pill(
+                                        SharedString::from(eng),
+                                        p.card,
+                                        p.text_secondary,
+                                        p.border,
+                                    ))
+                                    .when(rt.is_active, |el| {
+                                        el.child(pill("Active", p.success_soft, p.success, p.success))
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(10.5))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(format!("data\\{dd_name}"))),
+                            ),
+                    ),
+            );
+        }
+        col
+    };
+
+    let mut body = div()
+        .flex()
+        .flex_col()
+        .gap(px(13.))
+        .child(
+            div()
+                .p(px(10.5))
+                .rounded(px(9.))
+                .bg(p.success_soft)
+                .border_1()
+                .border_color(p.success)
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(div().flex_shrink_0().pt(px(1.)).child(icon("shield-check", 15., p.success)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(px(11.5))
+                        .text_color(p.text)
+                        .child("Creates a read-only SQL dump from Source, initializes an isolated data/ folder for Target, imports all databases, and activates Target. Source data stays 100% untouched and .sql backups are kept in backup\\db-transfer\\."),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap(px(12.))
+                .child(build_col(true, &src_sel))
+                .child(
+                    div()
+                        .pt(px(28.))
+                        .flex_shrink_0()
+                        .child(icon("arrow-left-right", 16., p.accent)),
+                )
+                .child(build_col(false, &dst_sel)),
+        );
+
+    if same_dir && !same_ver {
+        body = body.child(
+            div()
+                .p(px(10.))
+                .rounded(px(9.))
+                .bg(p.accent_soft)
+                .border_1()
+                .border_color(p.accent)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(div().flex_shrink_0().child(icon("info", 14., p.accent)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .text_size(px(11.5))
+                        .text_color(p.text)
+                        .child("Both versions are on the same major.minor branch and already share the same data folder. Use 'Set Active' directly — no transfer needed."),
+                ),
+        );
+    }
+
+    if let Some(ref prog) = app.db_transfer_progress {
+        if running {
+            body = body.child(
+                div()
+                    .p(px(11.))
+                    .rounded(px(9.))
+                    .bg(p.elevated)
+                    .border_1()
+                    .border_color(p.border_strong)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(spinner_canvas(app.anim_phase, 14., p.accent))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.text)
+                                    .child(SharedString::from(format!(
+                                        "{} ({}%)",
+                                        prog.message, prog.percent
+                                    ))),
+                            ),
+                    )
+                    .child(progress_bar(prog.percent, p.accent, p)),
+            );
+        }
+    }
+
+    if let Some(ref rep_res) = app.db_transfer_report {
+        match rep_res {
+            Ok(rep) => {
+                let bdir = rep.backup_dir.clone();
+                body = body.child(
+                    div()
+                        .p(px(12.))
+                        .rounded(px(9.))
+                        .bg(p.success_soft)
+                        .border_1()
+                        .border_color(p.success)
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.success)
+                                        .child(SharedString::from(format!(
+                                            "Transfer Complete — {}/{} DB(s) Imported",
+                                            rep.imported_count, rep.total_count
+                                        ))),
+                                )
+                                .child(
+                                    btn_small_icon("xfer-open-bkp", "folder-open", "Backup Folder", p)
+                                        .on_click(cx.listener(move |_this, _ev, _w, _cx| {
+                                            let _ = open_in_explorer(&bdir);
+                                        })),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.2))
+                                .text_color(p.text_secondary)
+                                .child(SharedString::from(format!(
+                                    "Target {} is now active using {}.",
+                                    rep.dst_folder, rep.dst_datadir
+                                ))),
+                        )
+                        .when(!rep.failed.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.warning)
+                                    .child(SharedString::from(format!(
+                                        "Skipped/Failed: {}",
+                                        rep.failed.join(", ")
+                                    ))),
+                            )
+                        }),
+                );
+            }
+            Err(e) => {
+                body = body.child(
+                    div()
+                        .p(px(11.))
+                        .rounded(px(9.))
+                        .bg(p.danger_soft)
+                        .border_1()
+                        .border_color(p.danger)
+                        .text_size(px(11.5))
+                        .text_color(p.danger)
+                        .child(SharedString::from(e.clone())),
+                );
+            }
+        }
+    }
+
+    let footer = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(
+            btn_surface("xfer-close", "Close", p).on_click(cx.listener(|this, _ev, _w, cx| {
+                if !this.db_transfer_running {
+                    this.active_modal = None;
+                    cx.notify();
+                }
+            })),
+        )
+        .child(if running {
+            btn_loading("xfer-go", "Transferring…", app.anim_phase, true, p).into_any_element()
+        } else {
+            let btn = btn_primary_icon(
+                "xfer-go",
+                "arrow-left-right",
+                "Dump, Transfer & Activate",
+                p,
+            );
+            if can_run {
+                btn.on_click(cx.listener(|this, _ev, _w, cx| {
+                    this.start_db_transfer_async(cx);
+                }))
+                .into_any_element()
+            } else {
+                btn.opacity(0.45).into_any_element()
+            }
+        });
+
+    ModalSpec {
+        icon_name: "arrow-left-right",
+        title: "Transfer Databases Between Versions".into(),
+        width_px: 650.0,
         body: body.into_any_element(),
         footer: Some(footer.into_any_element()),
     }

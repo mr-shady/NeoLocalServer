@@ -83,6 +83,316 @@ pub struct MigrationSummary {
     pub dump_dir: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DbTransferReport {
+    pub src_folder: String,
+    pub dst_folder: String,
+    pub src_datadir: String,
+    pub dst_datadir: String,
+    pub backup_dir: String,
+    pub imported_count: usize,
+    pub total_count: usize,
+    pub failed: Vec<String>,
+}
+
+/// Safely transfers all user databases from one installed MariaDB/MySQL runtime to another
+/// using a read-only SQL dump into `<root>/backup/db-transfer/<timestamp>/` and a clean isolated
+/// target data folder (`data/<engine>-<major>.<minor>`). Source data stays 100% untouched.
+pub fn transfer_databases_between_runtimes<F>(
+    profile: &Profile,
+    src_folder: &str,
+    dst_folder: &str,
+    mut on_progress: F,
+) -> Result<DbTransferReport, String>
+where
+    F: FnMut(MigrationProgress),
+{
+    if src_folder.eq_ignore_ascii_case(dst_folder) {
+        return Err("Source and target database versions must be different.".into());
+    }
+    let root = PathBuf::from(&profile.root_dir);
+    let disc = discover_all(&root, &profile.active_versions);
+    let src_rt = disc
+        .mysql
+        .iter()
+        .find(|r| r.folder_name.eq_ignore_ascii_case(src_folder))
+        .ok_or_else(|| format!("Source runtime '{src_folder}' is not installed."))?;
+    let dst_rt = disc
+        .mysql
+        .iter()
+        .find(|r| r.folder_name.eq_ignore_ascii_case(dst_folder))
+        .ok_or_else(|| format!("Target runtime '{dst_folder}' is not installed."))?;
+
+    let src_dd = crate::services::resolve_mysql_data_dir(profile, src_rt);
+    let dst_dd = crate::services::versioned_mysql_data_dir(profile, dst_rt);
+    if src_dd == dst_dd {
+        return Err(format!(
+            "Both versions share the same data folder ({}). Switch directly using 'Set Active' — no transfer needed.",
+            dst_dd.display()
+        ));
+    }
+
+    let src_tools = mysql_tools_from_bin_dir(&Path::new(&src_rt.path).join("bin"))
+        .ok_or_else(|| format!("Source executables missing inside '{}'.", src_rt.path))?;
+    let dst_tools = mysql_tools_from_bin_dir(&Path::new(&dst_rt.path).join("bin"))
+        .ok_or_else(|| format!("Target executables missing inside '{}'.", dst_rt.path))?;
+
+    let port = profile.services.get("mysql").map(|c| c.port).unwrap_or(3306);
+
+    on_progress(MigrationProgress {
+        step: "dumping".into(),
+        percent: 5,
+        message: format!("Connecting to source {src_folder}…"),
+        files_copied: 0,
+        bytes_copied: 0,
+        current_item: src_dd.to_string_lossy().into_owned(),
+    });
+
+    // 1. Read-only SQL dump from source (use live port if source is already running on it, else temp reader).
+    let live_src_ok = profile
+        .active_versions
+        .mysql
+        .as_deref()
+        .map(|s| s.eq_ignore_ascii_case(src_folder))
+        .unwrap_or(false)
+        && silent_cmd(&src_tools.client)
+            .args([
+                "-u",
+                "root",
+                "-h",
+                "127.0.0.1",
+                "-P",
+                &port.to_string(),
+                "-e",
+                "SELECT 1;",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+    let mut temp_guard: Option<TempDbGuard> = None;
+    let src_port = if live_src_ok {
+        port
+    } else {
+        if !src_dd.join("mysql").is_dir() {
+            return Err(format!(
+                "Source data folder '{}' has no initialized databases yet.",
+                src_dd.display()
+            ));
+        }
+        on_progress(MigrationProgress {
+            step: "dumping".into(),
+            percent: 10,
+            message: format!("Starting temporary read-only reader for {src_folder}…"),
+            files_copied: 0,
+            bytes_copied: 0,
+            current_item: src_dd.to_string_lossy().into_owned(),
+        });
+        let g = spawn_temp_source_db(&src_tools, &src_dd)?;
+        let p = g.port;
+        temp_guard = Some(g);
+        p
+    };
+
+    let list_out = silent_cmd(&src_tools.client)
+        .args([
+            "-u",
+            "root",
+            "-h",
+            "127.0.0.1",
+            "-P",
+            &src_port.to_string(),
+            "--batch",
+            "--skip-column-names",
+            "-e",
+            "SHOW DATABASES;",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("Failed listing source databases: {e}"))?;
+    if !list_out.status.success() {
+        return Err(format!(
+            "Could not list databases from {src_folder}: {}",
+            String::from_utf8_lossy(&list_out.stderr).trim()
+        ));
+    }
+    let db_names: Vec<String> = String::from_utf8_lossy(&list_out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| is_user_database_name(l))
+        .collect();
+
+    let stamp = chrono::Local::now().format("%Y%m%d_%H%M%S").to_string();
+    let backup_dir = root.join("backup").join("db-transfer").join(&stamp);
+    fs::create_dir_all(&backup_dir)
+        .map_err(|e| format!("Failed creating backup folder: {e}"))?;
+
+    let mut dumps: Vec<(String, PathBuf)> = Vec::new();
+    let mut failed: Vec<String> = Vec::new();
+    let dump_total = db_names.len().max(1);
+    for (idx, db) in db_names.iter().enumerate() {
+        let pct = 12 + (((idx + 1) * 38) / dump_total) as u8;
+        on_progress(MigrationProgress {
+            step: "dumping".into(),
+            percent: pct.min(50),
+            message: format!("Dumping DB {}/{}: {db}…", idx + 1, db_names.len()),
+            files_copied: idx,
+            bytes_copied: 0,
+            current_item: format!("{db}.sql"),
+        });
+        let sql_path = backup_dir.join(format!("{db}.sql"));
+        let Ok(file) = File::create(&sql_path) else {
+            failed.push(format!("{db} (cannot create dump file)"));
+            continue;
+        };
+        let args = build_mysqldump_args(src_port, db, "");
+        match silent_cmd(&src_tools.dumper)
+            .args(&args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::from(file))
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(out) if out.status.success() => dumps.push((db.clone(), sql_path)),
+            Ok(out) => {
+                let _ = fs::remove_file(&sql_path);
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let short = err.lines().next().unwrap_or("dump error").to_string();
+                failed.push(format!("{db} (dump: {short})"));
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&sql_path);
+                failed.push(format!("{db} (dump: {e})"));
+            }
+        }
+    }
+    // Explicitly release temporary source reader before booting target on the live port.
+    drop(temp_guard);
+
+    // 2. Gracefully stop active DB and prepare a clean isolated target data dir.
+    on_progress(MigrationProgress {
+        step: "preparing".into(),
+        percent: 53,
+        message: format!("Initializing clean isolated data folder for {dst_folder}…"),
+        files_copied: 0,
+        bytes_copied: 0,
+        current_item: dst_dd.to_string_lossy().into_owned(),
+    });
+    stop_all_mysql_processes_gracefully(port, Some(&dst_tools));
+
+    if dst_dd.exists() {
+        let archived = dst_dd.with_file_name(format!(
+            "{}.pre-transfer-{stamp}",
+            dst_dd.file_name().and_then(|s| s.to_str()).unwrap_or("data")
+        ));
+        let _ = fs::rename(&dst_dd, &archived);
+    }
+    init_fresh_datadir(dst_rt, &dst_dd)?;
+
+    let ini = crate::services::generate_mysql_config(profile, dst_rt, &dst_dd)?;
+    let child = silent_cmd(&dst_tools.daemon)
+        .arg(format!("--defaults-file={}", ini.display()))
+        .current_dir(&dst_tools.bin_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed starting target DB server {dst_folder}: {e}"))?;
+    let dst_guard = TempDbGuard {
+        child,
+        admin: dst_tools.admin.clone(),
+        port,
+    };
+    if !wait_for_mysql_ready(&dst_tools.client, port, Duration::from_secs(20)) {
+        return Err(format!("Target DB server {dst_folder} did not become ready on port {port}."));
+    }
+
+    // 3. Stream-import every .sql dump into the clean target instance.
+    let mut imported_count = 0usize;
+    let imp_total = dumps.len().max(1);
+    for (idx, (db, sql_path)) in dumps.iter().enumerate() {
+        let pct = 56 + (((idx + 1) * 39) / imp_total) as u8;
+        on_progress(MigrationProgress {
+            step: "importing".into(),
+            percent: pct.min(95),
+            message: format!("Importing DB {}/{}: {db}…", idx + 1, dumps.len()),
+            files_copied: idx,
+            bytes_copied: 0,
+            current_item: format!("{db}.sql"),
+        });
+        let mut child = match silent_cmd(&dst_tools.client)
+            .args([
+                "-u",
+                "root",
+                "-h",
+                "127.0.0.1",
+                "-P",
+                &port.to_string(),
+                "--default-character-set=utf8mb4",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                failed.push(format!("{db} (spawn client: {e})"));
+                continue;
+            }
+        };
+        let write_ok = if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(b"SET FOREIGN_KEY_CHECKS=0; SET UNIQUE_CHECKS=0; SET SQL_MODE='';\n");
+            let r = File::open(sql_path).and_then(|mut f| std::io::copy(&mut f, &mut stdin));
+            let _ = stdin.flush();
+            drop(stdin);
+            r
+        } else {
+            Err(std::io::Error::other("missing stdin"))
+        };
+        if let Err(e) = write_ok {
+            let _ = child.kill();
+            let _ = child.wait();
+            failed.push(format!("{db} ({e})"));
+            continue;
+        }
+        match child.wait_with_output() {
+            Ok(out) if out.status.success() => imported_count += 1,
+            Ok(out) => {
+                let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                let short = err.lines().next().unwrap_or("import error").to_string();
+                failed.push(format!("{db} ({short})"));
+            }
+            Err(e) => failed.push(format!("{db} ({e})")),
+        }
+    }
+
+    drop(dst_guard);
+
+    on_progress(MigrationProgress {
+        step: "done".into(),
+        percent: 100,
+        message: format!("Transferred {imported_count}/{} databases to {dst_folder}.", db_names.len()),
+        files_copied: imported_count,
+        bytes_copied: 0,
+        current_item: dst_dd.to_string_lossy().into_owned(),
+    });
+
+    Ok(DbTransferReport {
+        src_folder: src_folder.to_string(),
+        dst_folder: dst_folder.to_string(),
+        src_datadir: src_dd.to_string_lossy().into_owned(),
+        dst_datadir: dst_dd.to_string_lossy().into_owned(),
+        backup_dir: backup_dir.to_string_lossy().into_owned(),
+        imported_count,
+        total_count: db_names.len(),
+        failed,
+    })
+}
+
 /// Returns true for user schemas (excludes MariaDB/MySQL internal schemas).
 pub fn is_user_database_name(name: &str) -> bool {
     let t = name.trim();
@@ -1446,5 +1756,58 @@ mod tests {
         assert!(!is_user_database_name("sys"));
         assert!(!is_user_database_name("#innodb_temp"));
         assert!(!is_user_database_name(""));
+    }
+
+    #[test]
+    fn versioned_mysql_data_dir_isolates_major_minor_branches() {
+        let mut p = Profile::default_standalone();
+        p.root_dir = "C:/NLS".into();
+        p.data_dir = "C:/NLS/data".into();
+        let make_rt = |eng: &str, ver: &str, folder: &str| RuntimeEntry {
+            category: "mysql".into(),
+            version: ver.into(),
+            is_active: false,
+            folder_name: folder.into(),
+            path: format!("C:/NLS/bin/mysql/{folder}"),
+            executable: String::new(),
+            thread_safe: None,
+            engine: Some(eng.into()),
+            has_ini: false,
+            has_xdebug: false,
+        };
+        let d12 = crate::services::versioned_mysql_data_dir(
+            &p,
+            &make_rt("mariadb", "12.0.2", "mariadb-12.0.2-winx64"),
+        );
+        let d13 = crate::services::versioned_mysql_data_dir(
+            &p,
+            &make_rt("mariadb", "13.1.1", "mariadb-13.1.1-winx64"),
+        );
+        let dmy = crate::services::versioned_mysql_data_dir(
+            &p,
+            &make_rt("mysql", "8.4.4", "mysql-8.4.4-winx64"),
+        );
+        assert_eq!(d12.file_name().unwrap(), "mariadb-12.0");
+        assert_eq!(d13.file_name().unwrap(), "mariadb-13.1");
+        assert_eq!(dmy.file_name().unwrap(), "mysql-8.4");
+        assert_ne!(d12, d13);
+        assert_ne!(d13, dmy);
+    }
+
+    #[test]
+    fn db_transfer_guards_same_version_and_missing_runtimes() {
+        let base = std::env::temp_dir().join(format!("nls_xfer_guard_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let mut p = Profile::default_standalone();
+        p.root_dir = base.to_string_lossy().into_owned();
+        p.data_dir = base.join("data").to_string_lossy().into_owned();
+        let same = transfer_databases_between_runtimes(&p, "mariadb-12.0", "mariadb-12.0", |_| {});
+        assert!(same.is_err());
+        assert!(same.unwrap_err().contains("different"));
+
+        let missing = transfer_databases_between_runtimes(&p, "mariadb-12.0", "mariadb-13.1", |_| {});
+        assert!(missing.is_err());
+        assert!(missing.unwrap_err().contains("not installed"));
+        let _ = fs::remove_dir_all(&base);
     }
 }

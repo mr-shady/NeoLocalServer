@@ -603,8 +603,9 @@ pub fn generate_mysql_config(
     Ok(conf_path)
 }
 
-/// Resolves matching MySQL/MariaDB data directory inside profile.data_dir (e.g. mariadb-12.0 or mysql-8.4).
-pub fn resolve_mysql_data_dir(profile: &Profile, mysql_rt: &RuntimeEntry) -> PathBuf {
+/// Returns the canonical version-isolated data directory for a MySQL/MariaDB runtime
+/// (e.g. `<data_dir>/mariadb-13.1` or `<data_dir>/mysql-8.4`).
+pub fn versioned_mysql_data_dir(profile: &Profile, mysql_rt: &RuntimeEntry) -> PathBuf {
     let base = PathBuf::from(&profile.data_dir);
     let eng = mysql_rt.engine.as_deref().unwrap_or("mysql");
     let parts: Vec<&str> = mysql_rt.version.split('.').collect();
@@ -613,7 +614,14 @@ pub fn resolve_mysql_data_dir(profile: &Profile, mysql_rt: &RuntimeEntry) -> Pat
     } else {
         format!("{eng}-{}", mysql_rt.version)
     };
-    let candidate = base.join(&major_minor);
+    base.join(&major_minor)
+}
+
+/// Resolves matching MySQL/MariaDB data directory inside profile.data_dir (e.g. mariadb-12.0 or mysql-8.4).
+pub fn resolve_mysql_data_dir(profile: &Profile, mysql_rt: &RuntimeEntry) -> PathBuf {
+    let base = PathBuf::from(&profile.data_dir);
+    let eng = mysql_rt.engine.as_deref().unwrap_or("mysql");
+    let candidate = versioned_mysql_data_dir(profile, mysql_rt);
     if candidate.exists() {
         return candidate;
     }

@@ -1,10 +1,10 @@
-; NeoLocalServer v2.1.2 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
+; NeoLocalServer v2.1.3 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
 ; Upgrades overwrite ONLY neo-local-server.exe & uninstall.exe and NEVER touch www/, bin/, data/, etc/, backup/.
 
 !include "MUI2.nsh"
 
 !define APP_NAME "NeoLocalServer"
-!define APP_VERSION "2.1.2"
+!define APP_VERSION "2.1.3"
 !define APP_PUBLISHER "Reza Nemati (reza-nemati.ir)"
 !define APP_URL "https://reza-nemati.ir"
 !define APP_EXE "neo-local-server.exe"

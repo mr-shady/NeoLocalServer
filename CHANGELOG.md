@@ -2,6 +2,15 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.3] - 2026-12-23
+- **Redesigned Runtime & Module Installer Modal**: Replaced the flat catalog list with a professional categorized two-pane installer (`CORE STACK`, `SERVICES`, `LANGUAGES` sidebar with installed-count & queued badges), an **Installed on This PC** summary card displaying every installed version (highlighting Active builds & TS/NTS mode), and a clean **Available to Install** list with checkboxes, release badges (`LTS`, `Rolling`, `Snapshot`, `Recommended`), and `All Runtimes` grouped headers.
+- **Expanded Live Online Runtime Catalog & Versioned phpMyAdmin Installs**:
+  - Automatically fetches live upstream releases when opening **Add / Fetch Online**.
+  - **MariaDB**: Fetches up to 3 active `Stable` branches concurrently (Latest Rolling `13.1.x` + `12.3.x` LTS + `11.8.x` LTS) instead of only 1.
+  - **phpMyAdmin**: Fixed versioned side-by-side installs (`bin/phpmyadmin-<ver>`), fixed version-aware installed matching (so having `5.2.2` no longer blocks `5.2.3` or `6.0-dev`), and added the official **phpMyAdmin 6.0-dev Snapshot** feed alongside stable `5.2.3`.
+  - **Python**: Added live embeddable Win64 releases from `python.org/ftp/python/` (top 2 minor branches ≥ `3.12`).
+- **Safe 1-Click Database Transfer Between MariaDB / MySQL Versions (`Runtimes → MariaDB / MySQL`)**: Added a **Transfer DBs** modal and row actions that perform a strictly read-only SQL dump from Source into `backup/db-transfer/<timestamp>/`, initialize a clean isolated target `data/<engine>-<major>.<minor>` folder, stream-import all user databases with live progress, and activate Target — leaving Source data untouched. Also stopped silently auto-switching `active_versions.mysql` when installing a second DB version alongside an existing one.
+
 ## [2.1.2] - 2026-12-22
 - **Visible Text Selection & Highlight in All Inputs**: Upgraded `TextInput` with full mouse drag, double-click word / triple-click all, `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V`, `Shift+Left/Right/Home/End` selection, and crisp translucent cobalt highlight (`#3b82f6`) across both single-line and multiline (`Hosts`, `VHost`) inputs.
 - **1-Click Copy Database Name (`Databases`)**: Clicking any database name or the new Copy icon button beside it immediately copies the exact schema name to clipboard with a confirmation toast.

@@ -116,26 +116,48 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             size_hint: "~33 MB".into(),
         },
         CatalogItem {
+            id: "mariadb-13.1".into(),
+            category: "mysql".into(),
+            label: "MariaDB 13.1.1 Rolling (WinX64)".into(),
+            version: "13.1.1".into(),
+            folder_name: "mariadb-13.1.1-winx64".into(),
+            url: "https://downloads.mariadb.org/rest-api/mariadb/13.1.1/mariadb-13.1.1-winx64.zip".into(),
+            note: "Latest rolling stable release — Laragon-compatible SQL engine".into(),
+            recommended: false,
+            size_hint: "~88 MB".into(),
+        },
+        CatalogItem {
             id: "mariadb-12.3".into(),
             category: "mysql".into(),
-            label: "MariaDB 12.3.4 (WinX64)".into(),
+            label: "MariaDB 12.3.4 LTS (WinX64)".into(),
             version: "12.3.4".into(),
             folder_name: "mariadb-12.3.4-winx64".into(),
             url: "https://downloads.mariadb.org/rest-api/mariadb/12.3.4/mariadb-12.3.4-winx64.zip".into(),
-            note: "Default database engine (fast, Laragon-compatible)".into(),
+            note: "Default LTS database engine (fast, Laragon-compatible)".into(),
             recommended: true,
             size_hint: "~88 MB".into(),
         },
         CatalogItem {
-            id: "phpmyadmin-5.2".into(),
+            id: "phpmyadmin-5.2.3".into(),
             category: "phpmyadmin".into(),
             label: "phpMyAdmin 5.2.3 (All Languages)".into(),
             version: "5.2.3".into(),
-            folder_name: "phpmyadmin".into(),
+            folder_name: "phpmyadmin-5.2.3".into(),
             url: "https://files.phpmyadmin.net/phpMyAdmin/5.2.3/phpMyAdmin-5.2.3-all-languages.zip".into(),
-            note: "Web database manager auto-configured at /phpmyadmin".into(),
+            note: "Latest stable web database manager auto-mounted at /phpmyadmin".into(),
             recommended: true,
             size_hint: "~14 MB".into(),
+        },
+        CatalogItem {
+            id: "phpmyadmin-6.0-dev".into(),
+            category: "phpmyadmin".into(),
+            label: "phpMyAdmin 6.0-dev (Latest Snapshot)".into(),
+            version: "6.0.0-dev".into(),
+            folder_name: "phpmyadmin-6.0-dev".into(),
+            url: "https://files.phpmyadmin.net/snapshots/phpMyAdmin-6.0+snapshot-all-languages.zip".into(),
+            note: "Official 6.0 development snapshot — installs side-by-side in bin/phpmyadmin-6.0-dev".into(),
+            recommended: false,
+            size_hint: "~22 MB".into(),
         },
         CatalogItem {
             id: "nginx-1.31".into(),
@@ -192,7 +214,100 @@ pub fn get_runtime_catalog() -> Vec<CatalogItem> {
             recommended: false,
             size_hint: "~320 MB".into(),
         },
+        CatalogItem {
+            id: "python-3.13.3".into(),
+            category: "python".into(),
+            label: "Python 3.13.3 (Embeddable Win64)".into(),
+            version: "3.13.3".into(),
+            folder_name: "python-3.13.3-embed-amd64".into(),
+            url: "https://www.python.org/ftp/python/3.13.3/python-3.13.3-embed-amd64.zip".into(),
+            note: "Portable Python runtime from python.org".into(),
+            recommended: false,
+            size_hint: "~11 MB".into(),
+        },
     ]
+}
+
+/// Extracts up to `max_branches` Stable MariaDB major release IDs with their short support tag.
+pub fn extract_mariadb_stable_branches(
+    root_json: &serde_json::Value,
+    max_branches: usize,
+) -> Vec<(String, String)> {
+    let Some(majors) = root_json.get("major_releases").and_then(|m| m.as_array()) else {
+        return Vec::new();
+    };
+    majors
+        .iter()
+        .filter(|m| m.get("release_status").and_then(|s| s.as_str()) == Some("Stable"))
+        .filter_map(|m| {
+            let id = m.get("release_id")?.as_str()?.to_string();
+            let raw_sup = m
+                .get("release_support_type")
+                .and_then(|s| s.as_str())
+                .unwrap_or("Stable");
+            let tag = if raw_sup.to_ascii_lowercase().contains("long term") {
+                "LTS"
+            } else if raw_sup.eq_ignore_ascii_case("rolling") {
+                "Rolling"
+            } else {
+                "Stable"
+            };
+            Some((id, tag.to_string()))
+        })
+        .take(max_branches)
+        .collect()
+}
+
+/// Parses `https://www.python.org/ftp/python/` and returns the newest patch for the top 2 minor branches (>= 3.12).
+pub fn parse_python_ftp_listing(html: &str) -> Vec<String> {
+    let re = regex::Regex::new(r#"href="(3\.(1[2-9]|[2-9]\d)\.(\d+))/""#).unwrap();
+    let mut best_by_minor: HashMap<u32, (u32, String)> = HashMap::new();
+    for cap in re.captures_iter(html) {
+        let full = cap[1].to_string();
+        let Ok(minor) = cap[2].parse::<u32>() else {
+            continue;
+        };
+        let Ok(patch) = cap[3].parse::<u32>() else {
+            continue;
+        };
+        let replace = best_by_minor
+            .get(&minor)
+            .map(|(p, _)| patch > *p)
+            .unwrap_or(true);
+        if replace {
+            best_by_minor.insert(minor, (patch, full));
+        }
+    }
+    let mut minors: Vec<u32> = best_by_minor.keys().copied().collect();
+    minors.sort_by(|a, b| b.cmp(a));
+    minors
+        .into_iter()
+        .take(2)
+        .filter_map(|m| best_by_minor.remove(&m).map(|(_, v)| v))
+        .collect()
+}
+
+/// Version/folder-aware match checking whether a catalog item is already installed.
+pub fn catalog_item_matches_list(
+    list: &[crate::discovery::RuntimeEntry],
+    item: &CatalogItem,
+) -> bool {
+    if item.category == "phpmyadmin" {
+        return list.iter().any(|r| {
+            r.folder_name.eq_ignore_ascii_case(&item.folder_name)
+                || r.version == item.version
+                || (item.version.starts_with("6.0") && r.version.starts_with("6.0"))
+        });
+    }
+    if item.category == "php" {
+        let item_is_nts = item.folder_name.to_ascii_lowercase().contains("-nts-");
+        return list.iter().any(|r| {
+            r.folder_name.eq_ignore_ascii_case(&item.folder_name)
+                || (r.version == item.version && r.thread_safe == Some(!item_is_nts))
+        });
+    }
+    list.iter()
+        .any(|r| r.folder_name.eq_ignore_ascii_case(&item.folder_name) || r.version == item.version)
 }
 
 /// Parses the official `https://downloads.php.net/~windows/releases/` HTML index into sorted x64 TS/NTS PHP builds.
@@ -362,31 +477,54 @@ pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), St
 
     let c_pma = client.clone();
     let f_pma = async move {
-        let v: serde_json::Value = c_pma
+        let mut out = Vec::new();
+        if let Ok(resp) = c_pma
             .get("https://www.phpmyadmin.net/home_page/version.json")
             .send()
             .await
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        let ver = v.get("version")?.as_str()?.trim().to_string();
-        if ver.is_empty() {
-            return None;
+        {
+            if let Ok(v) = resp.json::<serde_json::Value>().await {
+                if let Some(ver) = v.get("version").and_then(|x| x.as_str()).map(str::trim) {
+                    if !ver.is_empty() {
+                        out.push(CatalogItem {
+                            id: format!("phpmyadmin-{ver}"),
+                            category: "phpmyadmin".into(),
+                            label: format!("phpMyAdmin {ver} (All Languages)"),
+                            version: ver.to_string(),
+                            folder_name: format!("phpmyadmin-{ver}"),
+                            url: format!(
+                                "https://files.phpmyadmin.net/phpMyAdmin/{ver}/phpMyAdmin-{ver}-all-languages.zip"
+                            ),
+                            note: "Live stable from phpmyadmin.net — auto-mounted at /phpmyadmin".into(),
+                            recommended: true,
+                            size_hint: "~14 MB".into(),
+                        });
+                    }
+                }
+            }
         }
-        Some(CatalogItem {
-            id: format!("phpmyadmin-{ver}"),
-            category: "phpmyadmin".into(),
-            label: format!("phpMyAdmin {ver} (All Languages)"),
-            version: ver.clone(),
-            folder_name: "phpmyadmin".into(),
-            url: format!(
-                "https://files.phpmyadmin.net/phpMyAdmin/{ver}/phpMyAdmin-{ver}-all-languages.zip"
-            ),
-            note: "Live from phpmyadmin.net — web database manager auto-mounted at /phpmyadmin".into(),
-            recommended: true,
-            size_hint: "~14 MB".into(),
-        })
+        let snap_url = "https://files.phpmyadmin.net/snapshots/phpMyAdmin-6.0+snapshot-all-languages.zip";
+        if let Ok(head) = c_pma.head(snap_url).send().await {
+            if head.status().is_success() {
+                let mb = head
+                    .content_length()
+                    .filter(|&b| b >= 2 * 1_048_576)
+                    .map(|b| format!("~{} MB", b / 1_048_576))
+                    .unwrap_or_else(|| "~22 MB".into());
+                out.push(CatalogItem {
+                    id: "phpmyadmin-6.0-dev".into(),
+                    category: "phpmyadmin".into(),
+                    label: "phpMyAdmin 6.0-dev (Latest Snapshot)".into(),
+                    version: "6.0.0-dev".into(),
+                    folder_name: "phpmyadmin-6.0-dev".into(),
+                    url: snap_url.into(),
+                    note: "Live 6.0 development snapshot — installs side-by-side without overwriting 5.2".into(),
+                    recommended: false,
+                    size_hint: mb,
+                });
+            }
+        }
+        if out.is_empty() { None } else { Some(out) }
     };
 
     let c_mdb = client.clone();
@@ -399,42 +537,65 @@ pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), St
             .json()
             .await
             .ok()?;
-        let majors = root_json.get("major_releases")?.as_array()?;
-        let stable = majors
-            .iter()
-            .find(|m| m.get("release_status").and_then(|s| s.as_str()) == Some("Stable"))?;
-        let major_id = stable.get("release_id")?.as_str()?;
-        let detail: serde_json::Value = c_mdb
-            .get(format!("https://downloads.mariadb.org/rest-api/mariadb/{major_id}/"))
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        let releases = detail.get("releases")?.as_object()?;
-        let (ver, rel_obj) = releases.iter().next()?;
-        let files = rel_obj.get("files")?.as_array()?;
-        let win_zip = files.iter().find(|f| {
-            f.get("file_name")
-                .and_then(|n| n.as_str())
-                .map(|n| n.ends_with("winx64.zip"))
-                .unwrap_or(false)
-        })?;
-        let fname = win_zip.get("file_name")?.as_str()?;
-        let raw_url = win_zip.get("file_download_url")?.as_str()?;
-        let https_url = raw_url.replacen("http://", "https://", 1);
-        Some(CatalogItem {
-            id: format!("mariadb-{ver}"),
-            category: "mysql".into(),
-            label: format!("MariaDB {ver} Stable (WinX64)"),
-            version: ver.clone(),
-            folder_name: fname.trim_end_matches(".zip").to_string(),
-            url: https_url,
-            note: "Live from mariadb.org — default Laragon-compatible SQL engine".into(),
-            recommended: true,
-            size_hint: "~88 MB".into(),
-        })
+        let branches = extract_mariadb_stable_branches(&root_json, 3);
+        if branches.is_empty() {
+            return None;
+        }
+        let futs = branches.into_iter().map(|(major_id, tag)| {
+            let c = c_mdb.clone();
+            async move {
+                let detail: serde_json::Value = c
+                    .get(format!("https://downloads.mariadb.org/rest-api/mariadb/{major_id}/"))
+                    .send()
+                    .await
+                    .ok()?
+                    .json()
+                    .await
+                    .ok()?;
+                let releases = detail.get("releases")?.as_object()?;
+                let (ver, rel_obj) = releases.iter().next()?;
+                let files = rel_obj.get("files")?.as_array()?;
+                let win_zip = files.iter().find(|f| {
+                    f.get("file_name")
+                        .and_then(|n| n.as_str())
+                        .map(|n| n.ends_with("winx64.zip"))
+                        .unwrap_or(false)
+                })?;
+                let fname = win_zip.get("file_name")?.as_str()?;
+                let raw_url = win_zip.get("file_download_url")?.as_str()?;
+                let https_url = raw_url.replacen("http://", "https://", 1);
+                Some((
+                    tag.clone(),
+                    CatalogItem {
+                        id: format!("mariadb-{ver}"),
+                        category: "mysql".into(),
+                        label: format!("MariaDB {ver} {tag} (WinX64)"),
+                        version: ver.clone(),
+                        folder_name: fname.trim_end_matches(".zip").to_string(),
+                        url: https_url,
+                        note: if tag == "LTS" {
+                            "Live LTS from mariadb.org — recommended Laragon-compatible SQL engine".into()
+                        } else {
+                            "Live Rolling release from mariadb.org — latest features".into()
+                        },
+                        recommended: false,
+                        size_hint: "~88 MB".into(),
+                    },
+                ))
+            }
+        });
+        let mut results: Vec<(String, CatalogItem)> =
+            futures_util::future::join_all(futs).await.into_iter().flatten().collect();
+        if results.is_empty() {
+            return None;
+        }
+        // Mark the newest LTS release as recommended (or first branch if none is LTS).
+        if let Some((_, item)) = results.iter_mut().find(|(t, _)| t == "LTS") {
+            item.recommended = true;
+        } else {
+            results[0].1.recommended = true;
+        }
+        Some(results.into_iter().map(|(_, item)| item).collect::<Vec<_>>())
     };
 
     let c_mp = client.clone();
@@ -525,8 +686,57 @@ pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), St
         if out.is_empty() { None } else { Some(out) }
     };
 
-    let (php_res, apache_res, nginx_res, pma_res, mdb_res, mailpit_res, node_res) =
-        tokio::join!(f_php, f_apache, f_nginx, f_pma, f_mariadb, f_mailpit, f_node);
+    let c_py = client.clone();
+    let f_python = async move {
+        let html = c_py
+            .get("https://www.python.org/ftp/python/")
+            .send()
+            .await
+            .ok()?
+            .text()
+            .await
+            .ok()?;
+        let versions = parse_python_ftp_listing(&html);
+        if versions.is_empty() {
+            return None;
+        }
+        let futs = versions.into_iter().map(|ver| {
+            let c = c_py.clone();
+            async move {
+                let folder = format!("python-{ver}-embed-amd64");
+                let url = format!("https://www.python.org/ftp/python/{ver}/{folder}.zip");
+                let head = c.head(&url).send().await.ok()?;
+                if !head.status().is_success() {
+                    return None;
+                }
+                let mb = head
+                    .content_length()
+                    .filter(|&b| b >= 2 * 1_048_576)
+                    .map(|b| format!("~{} MB", b / 1_048_576))
+                    .unwrap_or_else(|| "~11 MB".into());
+                Some(CatalogItem {
+                    id: format!("python-{ver}"),
+                    category: "python".into(),
+                    label: format!("Python {ver} (Embeddable Win64)"),
+                    version: ver,
+                    folder_name: folder,
+                    url,
+                    note: "Live from python.org — portable Windows x64 runtime".into(),
+                    recommended: false,
+                    size_hint: mb,
+                })
+            }
+        });
+        let out: Vec<CatalogItem> = futures_util::future::join_all(futs)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        if out.is_empty() { None } else { Some(out) }
+    };
+
+    let (php_res, apache_res, nginx_res, pma_res, mdb_res, mailpit_res, node_res, py_res) =
+        tokio::join!(f_php, f_apache, f_nginx, f_pma, f_mariadb, f_mailpit, f_node, f_python);
 
     let mut live_sources = 0usize;
     let mut merged: Vec<CatalogItem> = Vec::new();
@@ -546,16 +756,16 @@ pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), St
         merged.extend(fallback.iter().filter(|c| c.category == "php").cloned());
     }
 
-    if let Some(mdb) = mdb_res {
+    if let Some(mdbs) = mdb_res {
         live_sources += 1;
-        merged.push(mdb);
+        merged.extend(mdbs);
     } else {
         merged.extend(fallback.iter().filter(|c| c.category == "mysql").cloned());
     }
 
-    if let Some(pma) = pma_res {
+    if let Some(pmas) = pma_res {
         live_sources += 1;
-        merged.push(pma);
+        merged.extend(pmas);
     } else {
         merged.extend(fallback.iter().filter(|c| c.category == "phpmyadmin").cloned());
     }
@@ -577,6 +787,13 @@ pub async fn fetch_live_online_catalog() -> Result<(Vec<CatalogItem>, usize), St
     if let Some(nodes) = node_res {
         live_sources += 1;
         merged.extend(nodes);
+    }
+
+    if let Some(pys) = py_res {
+        live_sources += 1;
+        merged.extend(pys);
+    } else {
+        merged.extend(fallback.iter().filter(|c| c.category == "python").cloned());
     }
 
     // Always retain Redis, PostgreSQL, MongoDB from curated catalog
@@ -750,9 +967,7 @@ pub fn auto_configure_after_install(
             if let Some(svc) = profile.services.get_mut("mysql") {
                 svc.enabled = true;
             }
-            if profile.active_versions.mysql.is_none()
-                || folder_name.to_ascii_lowercase().contains("mariadb")
-            {
+            if profile.active_versions.mysql.is_none() {
                 profile.active_versions.mysql = Some(folder_name.to_string());
             }
         }
@@ -985,7 +1200,12 @@ pub fn install_runtime_folder(
     validate_safe_name(category)?;
     validate_safe_name(folder_name)?;
     let dest = if category == "phpmyadmin" {
-        PathBuf::from(&profile.root_dir).join("bin").join("phpmyadmin")
+        let pma_folder = if folder_name.to_ascii_lowercase().starts_with("phpmyadmin") {
+            folder_name
+        } else {
+            "phpmyadmin"
+        };
+        PathBuf::from(&profile.root_dir).join("bin").join(pma_folder)
     } else {
         PathBuf::from(&profile.root_dir)
             .join("bin")
@@ -1254,7 +1474,12 @@ where
     }
 
     let dest = if category == "phpmyadmin" {
-        PathBuf::from(&profile.root_dir).join("bin").join("phpmyadmin")
+        let pma_folder = if folder_name.to_ascii_lowercase().starts_with("phpmyadmin") {
+            folder_name
+        } else {
+            "phpmyadmin"
+        };
+        PathBuf::from(&profile.root_dir).join("bin").join(pma_folder)
     } else {
         PathBuf::from(&profile.root_dir)
             .join("bin")
@@ -1841,5 +2066,79 @@ mod tests {
             u81n,
             "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_nonts_vc16_x86-64.zip"
         );
+    }
+
+    #[test]
+    fn extracts_mariadb_stable_branches_and_python_ftp() {
+        let mdb_json = serde_json::json!({
+            "major_releases": [
+                { "release_id": "13.2", "release_status": "RC", "release_support_type": "Rolling" },
+                { "release_id": "13.1", "release_status": "Stable", "release_support_type": "Rolling" },
+                { "release_id": "12.3", "release_status": "Stable", "release_support_type": "Long Term Support" },
+                { "release_id": "11.8", "release_status": "Stable", "release_support_type": "Long Term Support" },
+                { "release_id": "11.4", "release_status": "Stable", "release_support_type": "Long Term Support" }
+            ]
+        });
+        let branches = extract_mariadb_stable_branches(&mdb_json, 3);
+        assert_eq!(
+            branches,
+            vec![
+                ("13.1".to_string(), "Rolling".to_string()),
+                ("12.3".to_string(), "LTS".to_string()),
+                ("11.8".to_string(), "LTS".to_string()),
+            ]
+        );
+
+        let py_html = r#"
+            <a href="3.11.9/">3.11.9/</a>
+            <a href="3.13.2/">3.13.2/</a>
+            <a href="3.13.3/">3.13.3/</a>
+            <a href="3.14.0/">3.14.0/</a>
+            <a href="3.15.1/">3.15.1/</a>
+            <a href="3.15.3/">3.15.3/</a>
+        "#;
+        assert_eq!(parse_python_ftp_listing(py_html), vec!["3.15.3", "3.14.0"]);
+    }
+
+    #[test]
+    fn phpmyadmin_catalog_matching_is_version_aware() {
+        let installed = vec![crate::discovery::RuntimeEntry {
+            category: "phpmyadmin".into(),
+            version: "5.2.2".into(),
+            is_active: true,
+            folder_name: "phpmyadmin".into(),
+            path: "C:/NeoLocalServer/bin/phpmyadmin".into(),
+            executable: "C:/NeoLocalServer/bin/phpmyadmin/index.php".into(),
+            thread_safe: None,
+            engine: Some("phpmyadmin".into()),
+            has_ini: true,
+            has_xdebug: false,
+        }];
+        let pma_522 = CatalogItem {
+            id: "phpmyadmin-5.2.2".into(),
+            category: "phpmyadmin".into(),
+            label: "phpMyAdmin 5.2.2".into(),
+            version: "5.2.2".into(),
+            folder_name: "phpmyadmin-5.2.2".into(),
+            url: String::new(),
+            note: String::new(),
+            recommended: false,
+            size_hint: String::new(),
+        };
+        let pma_523 = CatalogItem {
+            id: "phpmyadmin-5.2.3".into(),
+            version: "5.2.3".into(),
+            folder_name: "phpmyadmin-5.2.3".into(),
+            ..pma_522.clone()
+        };
+        let pma_60 = CatalogItem {
+            id: "phpmyadmin-6.0-dev".into(),
+            version: "6.0.0-dev".into(),
+            folder_name: "phpmyadmin-6.0-dev".into(),
+            ..pma_522.clone()
+        };
+        assert!(catalog_item_matches_list(&installed, &pma_522));
+        assert!(!catalog_item_matches_list(&installed, &pma_523));
+        assert!(!catalog_item_matches_list(&installed, &pma_60));
     }
 }

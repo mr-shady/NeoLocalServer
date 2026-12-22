@@ -8,8 +8,8 @@ use crate::core::discovery::{self, DiscoveryResult, SystemRecommendations};
 use crate::core::hosts::{self, HostsInfo};
 use crate::core::mcp;
 use crate::core::migration::{
-    self, MigrationInventory, MigrationProgress, MigrationRequest, MigrationSource,
-    MigrationSummary,
+    self, DbTransferReport, MigrationInventory, MigrationProgress, MigrationRequest,
+    MigrationSource, MigrationSummary,
 };
 use crate::core::monitor::{self, ActivePort, SystemMetrics};
 use crate::core::runtime_installer::{self, CatalogItem, InstallProgress};
@@ -96,6 +96,7 @@ pub enum ActiveModal {
     ConfirmDeleteProfile { id: String, name: String, root_dir: String },
     NewProfile,
     NewBug,
+    TransferDatabases,
 }
 
 #[derive(Clone, Debug)]
@@ -157,6 +158,8 @@ pub enum BgMsg {
     TunnelFinished(Result<String, String>),
     MigrationProgress(MigrationProgress),
     MigrationFinished(Result<MigrationSummary, String>),
+    DbTransferProgress(MigrationProgress),
+    DbTransferFinished(Result<DbTransferReport, String>),
     UpdateChecked(UpdateCheckResult),
     UpdateProgress(UpdateProgress),
     UpdateDownloadFailed(String),
@@ -275,6 +278,11 @@ pub struct NeoApp {
     pub tunnel_progress: Option<TunnelProgress>,
     pub migration_progress: Option<MigrationProgress>,
     pub update_progress: Option<UpdateProgress>,
+    pub db_transfer_src: String,
+    pub db_transfer_dst: String,
+    pub db_transfer_running: bool,
+    pub db_transfer_progress: Option<MigrationProgress>,
+    pub db_transfer_report: Option<Result<DbTransferReport, String>>,
     pub toasts: Vec<ToastItem>,
     next_toast_id: u64,
 
@@ -511,6 +519,11 @@ impl NeoApp {
             tunnel_progress: None,
             migration_progress: None,
             update_progress: None,
+            db_transfer_src: String::new(),
+            db_transfer_dst: String::new(),
+            db_transfer_running: false,
+            db_transfer_progress: None,
+            db_transfer_report: None,
             toasts: Vec::new(),
             next_toast_id: 1,
             site_search_input,
@@ -631,6 +644,7 @@ impl NeoApp {
             || self.install_progress.is_some()
             || self.tunnel_progress.is_some()
             || self.update_progress.is_some()
+            || self.db_transfer_running
             || self.catalog_fetching
     }
 
@@ -1168,6 +1182,30 @@ impl NeoApp {
                         }
                         Err(e) => self.push_toast(ToastKind::Error, e, cx),
                     }
+                }
+                BgMsg::DbTransferProgress(p) => {
+                    self.db_transfer_progress = Some(p);
+                    cx.notify();
+                }
+                BgMsg::DbTransferFinished(res) => {
+                    self.db_transfer_running = false;
+                    self.busy_label = None;
+                    match &res {
+                        Ok(rep) => {
+                            self.push_toast(
+                                ToastKind::Success,
+                                format!(
+                                    "Transferred {}/{} DB(s) to {} & activated.",
+                                    rep.imported_count, rep.total_count, rep.dst_folder
+                                ),
+                                cx,
+                            );
+                            self.refresh_all(cx);
+                        }
+                        Err(e) => self.push_toast(ToastKind::Error, e.clone(), cx),
+                    }
+                    self.db_transfer_report = Some(res);
+                    cx.notify();
                 }
                 BgMsg::UpdateChecked(info) => {
                     self.busy_label = None;
@@ -2333,6 +2371,82 @@ impl NeoApp {
         });
     }
 
+    pub fn open_db_transfer_modal(&mut self, preselect_dst: Option<String>, cx: &mut Context<Self>) {
+        let entries = &self.discovery.mysql;
+        let src = entries
+            .iter()
+            .find(|r| r.is_active)
+            .or_else(|| entries.first())
+            .map(|r| r.folder_name.clone())
+            .unwrap_or_default();
+        let dst = preselect_dst
+            .filter(|d| !d.eq_ignore_ascii_case(&src))
+            .or_else(|| {
+                entries
+                    .iter()
+                    .find(|r| !r.folder_name.eq_ignore_ascii_case(&src))
+                    .map(|r| r.folder_name.clone())
+            })
+            .unwrap_or_default();
+        self.db_transfer_src = src;
+        self.db_transfer_dst = dst;
+        self.db_transfer_running = false;
+        self.db_transfer_progress = None;
+        self.db_transfer_report = None;
+        self.active_modal = Some(ActiveModal::TransferDatabases);
+        cx.notify();
+    }
+
+    pub fn start_db_transfer_async(&mut self, cx: &mut Context<Self>) {
+        if self.db_transfer_running {
+            return;
+        }
+        let src = self.db_transfer_src.clone();
+        let dst = self.db_transfer_dst.clone();
+        if src.is_empty() || dst.is_empty() || src.eq_ignore_ascii_case(&dst) {
+            self.push_toast(ToastKind::Error, "Select two different database versions.", cx);
+            return;
+        }
+        self.db_transfer_running = true;
+        self.db_transfer_report = None;
+        self.db_transfer_progress = Some(MigrationProgress {
+            step: "dumping".into(),
+            percent: 2,
+            message: format!("Preparing safe SQL transfer from {src} to {dst}…"),
+            files_copied: 0,
+            bytes_copied: 0,
+            current_item: String::new(),
+        });
+        self.busy_label = Some(format!("Transferring databases to {dst}…"));
+        cx.notify();
+
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn_blocking(move || {
+            let profile = core.active_profile();
+            let q_prog = Arc::clone(&q);
+            let res = migration::transfer_databases_between_runtimes(&profile, &src, &dst, move |prog| {
+                q_prog.lock().unwrap().push(BgMsg::DbTransferProgress(prog));
+            });
+            match res {
+                Ok(report) => {
+                    if let Ok(new_cfg) = core.set_active_version("mysql", &dst) {
+                        q.lock().unwrap().push(BgMsg::ConfigUpdated(new_cfg));
+                    }
+                    let updated_profile = core.active_profile();
+                    {
+                        let mut running = core.services.lock().unwrap();
+                        let _ = services::start_service("mysql", &updated_profile, &mut running);
+                    }
+                    q.lock().unwrap().push(BgMsg::DbTransferFinished(Ok(report)));
+                }
+                Err(e) => {
+                    q.lock().unwrap().push(BgMsg::DbTransferFinished(Err(e)));
+                }
+            }
+        });
+    }
+
     pub fn download_selected_catalog_async(&mut self, items: Vec<CatalogItem>, mark_wizard: bool, cx: &mut Context<Self>) {
         if items.is_empty() {
             self.push_toast(ToastKind::Info, "Select at least one runtime to install.", cx);
@@ -2750,18 +2864,7 @@ impl NeoApp {
             "phpmyadmin" => &discovery.phpmyadmin,
             _ => return false,
         };
-        if item.category == "phpmyadmin" {
-            return !list.is_empty();
-        }
-        if item.category == "php" {
-            let item_is_nts = item.folder_name.to_ascii_lowercase().contains("-nts-");
-            return list.iter().any(|r| {
-                r.folder_name.eq_ignore_ascii_case(&item.folder_name)
-                    || (r.version == item.version && r.thread_safe == Some(!item_is_nts))
-            });
-        }
-        list.iter()
-            .any(|r| r.folder_name.eq_ignore_ascii_case(&item.folder_name) || r.version == item.version)
+        runtime_installer::catalog_item_matches_list(list, item)
     }
 
     pub fn is_phpmyadmin_installed(&self) -> bool {

@@ -45,10 +45,19 @@ fn engine_display_name(cat: &str) -> &'static str {
 
 fn catalog_group_for_category(cat: &str) -> &'static str {
     match cat {
+        "apache" => "apache",
         "php" => "php",
-        "apache" | "nginx" => "web",
-        "mysql" | "postgresql" | "mongodb" | "phpmyadmin" => "db",
-        _ => "tools",
+        "mysql" => "mysql",
+        "phpmyadmin" => "phpmyadmin",
+        "nginx" => "nginx",
+        "mailpit" => "mailpit",
+        "redis" => "redis",
+        "memcached" => "memcached",
+        "postgresql" => "postgresql",
+        "mongodb" => "mongodb",
+        "nodejs" => "nodejs",
+        "python" => "python",
+        _ => "all",
     }
 }
 
@@ -458,6 +467,16 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             }),
                         )),
                 )
+                .when(cat == "mysql" && app.discovery.mysql.len() >= 2, |el| {
+                    el.child(
+                        btn_accent_soft("rt-db-transfer", "arrow-left-right", "Transfer DBs", p)
+                            .py(px(5.5))
+                            .px(px(10.))
+                            .on_click(cx.listener(|this, _ev, _w, cx| {
+                                this.open_db_transfer_modal(None, cx);
+                            })),
+                    )
+                })
                 .child(if app.busy_services.contains(cat) {
                     btn_loading("rt-svc-run", "Updating…", app.anim_phase, true, p)
                         .py(px(5.5))
@@ -1170,6 +1189,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .items_center()
                             .gap(px(6.))
                             .flex_shrink_0()
+                            .when(!is_active && cat == "mysql" && total_versions >= 2, |el| {
+                                let f_xfer = fname.clone();
+                                el.child(
+                                    btn_small_icon(
+                                        SharedString::from(format!("rt-xfer-{cat}-{idx}")),
+                                        "arrow-left-right",
+                                        "Transfer DBs",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.open_db_transfer_modal(Some(f_xfer.clone()), cx);
+                                    })),
+                                )
+                            })
                             .when(!is_active, |el| {
                                 let f_act = fname.clone();
                                 let c_act = cat_act.clone();
