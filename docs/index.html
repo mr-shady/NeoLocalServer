@@ -12,10 +12,9 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <!-- Fixed atmospheric layers (GPU-safe, non-scrolling) -->
-  <div class="bg-grid" aria-hidden="true"></div>
-  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
-  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+  <!-- Fixed atmospheric layers (GPU-safe, conceptual server topology — zero square grid) -->
+  <div class="bg-atmosphere" aria-hidden="true"></div>
+  <canvas id="bg-network" class="bg-network" aria-hidden="true"></canvas>
   <div class="grain" aria-hidden="true"></div>
 
   <!-- Fluid Island Floating Navigation -->
@@ -933,24 +932,67 @@
         <span class="sec-kicker" data-i18n="relKicker">VERSION HISTORY</span>
         <h2 data-i18n="relTitle">Release timeline</h2>
       </div>
-      <div class="timeline reveal">
+      <div class="timeline reveal" id="release-timeline">
         <div class="bezel-shell">
           <div class="bezel-core tl-item tl-featured">
             <div class="tl-head">
               <strong class="mono">v2.1.4</strong>
               <span class="tl-tag" data-i18n="tlLatest">Latest</span>
-              <span class="mono tl-date">2026-12-22</span>
+              <span class="mono tl-date">2026-12-23</span>
             </div>
-            <ul data-i18n-list="rel200">
-              <li><strong>100% Pure Rust + GPUI</strong> workstation (zero WebView2, zero Node.js, 4.26 MB NSIS setup, ~80 MB RAM) with 53 crisp Lucide vector icons and 2× Retina official brand SVGs.</li>
-              <li>Sticky bottom action footers on all 12 modals, readable high-contrast hover states across all 6 dark/light themes, and aligned Monitoring &amp; Port Conflict Inspector.</li>
-              <li><strong>PHP 8.4+ Ready phpMyAdmin</strong> (automatic deprecation guard, absolute <code>extension_dir</code>, fresh FastCGI reload) + shared Root CA local HTTPS.</li>
-              <li>Full feature parity: Cloudflare Quick Tunnels, all 12 Runtime categories, Databases + phpMyAdmin, Migration Wizard, and Dynamic System Tray.</li>
+            <ul data-i18n-list="rel214">
+              <li><strong>6× Parallel Downloads</strong> via HTTP <code>Range</code> with live <code>MB/s</code> speed and active queue labels (<code>[i/N] Label</code>).</li>
+              <li><strong>1-Click Xdebug Installer &amp; Toggle</strong> alongside ionCube in <code>php.ini &amp; Extensions</code> (auto-matches TS/NTS &amp; VS17/VS16, port 9003).</li>
+              <li>Editable profile names (<strong>Rename</strong>), synced <strong>Auto-Start</strong> on individual toggles, and theme-matched native Windows titlebar.</li>
+              <li>Icon-only topbar triggers, clickable <code>LAN IP</code> under App RAM, Monitoring version badges, and <code>www/index.php</code> v2.4 with <strong>Phone LAN Mode</strong>.</li>
             </ul>
           </div>
         </div>
 
         <div class="bezel-shell">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v2.1.3</strong>
+              <span class="mono tl-date">2026-12-23</span>
+            </div>
+            <ul data-i18n-list="rel213">
+              <li>Redesigned two-pane <strong>Runtime &amp; Module Installer</strong> with grouped categories, <strong>Installed on This PC</strong> summary card, and clear release badges.</li>
+              <li>Expanded live catalog: multi-branch MariaDB (Rolling + LTS), versioned <strong>phpMyAdmin 5.2.3 &amp; 6.0-dev Snapshot</strong>, and live Python builds.</li>
+              <li>Safe 1-click <strong>Transfer DBs</strong> between MariaDB / MySQL versions (read-only SQL dump + isolated target <code>data/</code> + <code>.sql</code> backup).</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell tl-older">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v2.1.2</strong>
+              <span class="mono tl-date">2026-12-22</span>
+            </div>
+            <ul data-i18n-list="rel212">
+              <li>Visible text selection highlight across all single-line and multiline inputs (mouse drag, double/triple-click, clipboard shortcuts).</li>
+              <li>1-click <strong>Copy Database Name</strong> on the Databases page.</li>
+              <li>1-click <strong>ionCube Loader</strong> installer &amp; toggle in <code>Runtimes → PHP → php.ini &amp; Extensions</code>.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell tl-older">
+          <div class="bezel-core tl-item">
+            <div class="tl-head">
+              <strong class="mono">v2.0.0</strong>
+              <span class="mono tl-date">2026-12-20</span>
+            </div>
+            <ul data-i18n-list="rel200">
+              <li><strong>100% Pure Rust + GPUI</strong> rewrite (zero WebView2, zero Node.js, 4.24 MB NSIS setup) with GPU-accelerated DirectX rendering.</li>
+              <li>Native full-color official brand SVGs (<code>resvg</code>), bundled <strong>Inter</strong> + <strong>JetBrains Mono</strong> fonts, and color-coded site stack badges.</li>
+              <li>Hardware-accelerated GPU sparkline charts &amp; scannable QR codes alongside bulletproof shared Root CA local HTTPS.</li>
+              <li>Full feature parity: Cloudflare Quick Tunnels, all 12 Runtime categories, Databases + phpMyAdmin, Migration Wizard, and Dynamic System Tray.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="bezel-shell tl-older">
           <div class="bezel-core tl-item">
             <div class="tl-head">
               <strong class="mono">v1.2.0</strong>
@@ -966,7 +1008,7 @@
           </div>
         </div>
 
-        <div class="bezel-shell">
+        <div class="bezel-shell tl-older">
           <div class="bezel-core tl-item">
             <div class="tl-head">
               <strong class="mono">v1.1.1</strong>
@@ -981,7 +1023,7 @@
           </div>
         </div>
 
-        <div class="bezel-shell">
+        <div class="bezel-shell tl-older">
           <div class="bezel-core tl-item">
             <div class="tl-head">
               <strong class="mono">v1.1.0</strong>
@@ -997,7 +1039,7 @@
           </div>
         </div>
 
-        <div class="bezel-shell">
+        <div class="bezel-shell tl-older">
           <div class="bezel-core tl-item">
             <div class="tl-head">
               <strong class="mono">v1.0.0</strong>
@@ -1011,6 +1053,15 @@
           </div>
         </div>
       </div>
+
+      <div class="timeline-more-wrap reveal">
+        <button id="timeline-toggle" class="btn-island btn-secondary" type="button" aria-expanded="false">
+          <span id="timeline-toggle-label">View more (6 older releases)</span>
+          <span class="btn-circle" aria-hidden="true">
+            <svg class="tl-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"/></svg>
+          </span>
+        </button>
+      </div>
     </section>
   </main>
 
@@ -1021,7 +1072,7 @@
         <span>NeoLocalServer</span>
       </div>
       <span class="footer-sep" aria-hidden="true">•</span>
-      <span class="footer-mit" data-i18n="footerNote">Open source under MIT</span>
+      <a href="https://github.com/mr-shady/NeoLocalServer/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="footer-mit" data-i18n="footerNote">Open source under MIT</a>
     </div>
 
     <div class="footer-center">

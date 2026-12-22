@@ -145,6 +145,24 @@ const I18N = {
     relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
+    tlMore: "View more (6 older releases)",
+    tlLess: "Show less",
+    rel214: [
+      "<strong>6× Parallel Downloads</strong> via HTTP <code>Range</code> with live <code>MB/s</code> speed and active queue labels (<code>[i/N] Label</code>).",
+      "<strong>1-Click Xdebug Installer &amp; Toggle</strong> alongside ionCube in <code>php.ini &amp; Extensions</code> (auto-matches TS/NTS &amp; VS17/VS16, port 9003).",
+      "Editable profile names (<strong>Rename</strong>), synced <strong>Auto-Start</strong> on individual toggles, and theme-matched native Windows titlebar.",
+      "Icon-only topbar triggers, clickable <code>LAN IP</code> under App RAM, Monitoring version badges, and <code>www/index.php</code> v2.4 with <strong>Phone LAN Mode</strong>.",
+    ],
+    rel213: [
+      "Redesigned two-pane <strong>Runtime &amp; Module Installer</strong> with grouped categories, <strong>Installed on This PC</strong> summary card, and clear release badges.",
+      "Expanded live catalog: multi-branch MariaDB (Rolling + LTS), versioned <strong>phpMyAdmin 5.2.3 &amp; 6.0-dev Snapshot</strong>, and live Python builds.",
+      "Safe 1-click <strong>Transfer DBs</strong> between MariaDB / MySQL versions (read-only SQL dump + isolated target <code>data/</code> + <code>.sql</code> backup).",
+    ],
+    rel212: [
+      "Visible text selection highlight across all single-line and multiline inputs (mouse drag, double/triple-click, clipboard shortcuts).",
+      "1-click <strong>Copy Database Name</strong> on the Databases page.",
+      "1-click <strong>ionCube Loader</strong> installer &amp; toggle in <code>Runtimes → PHP → php.ini &amp; Extensions</code>.",
+    ],
     rel200: [
       "<strong>100% Pure Rust + GPUI</strong> rewrite (zero WebView2, zero Node.js, 4.24 MB NSIS setup) with GPU-accelerated DirectX rendering.",
       "Native full-color official brand SVGs (<code>resvg</code>), bundled <strong>Inter</strong> + <strong>JetBrains Mono</strong> fonts, and color-coded site stack badges.",
@@ -326,6 +344,24 @@ const I18N = {
     relKicker: "تاریخچه نسخه‌ها",
     relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
+    tlMore: "مشاهده بیشتر (۶ نسخه قبلی)",
+    tlLess: "نمایش کمتر",
+    rel214: [
+      "<strong>دانلود موازی ۶ کانکشنه</strong> با HTTP <code>Range</code>، نمایش سرعت زنده <code>MB/s</code> و نام دقیق مورد در حال دانلود (<code>[i/N]</code>).",
+      "<strong>نصب و فعال‌سازی تک‌کلیک Xdebug</strong> کنار ionCube در <code>php.ini &amp; Extensions</code> (تشخیص خودکار TS/NTS و پورت 9003).",
+      "امکان ویرایش نام پروفایل (<strong>Rename</strong>)، همگام‌سازی خودکار <strong>Auto-Start</strong> و تایتل‌بار هماهنگ با تم ویندوز.",
+      "تاپ‌بار فقط‌آیکن، انتقال <code>LAN IP</code> زیر App RAM، نمایش نسخه کنار سرویس‌ها در Monitoring و <code>www/index.php</code> نسخه 2.4 با <strong>حالت LAN گوشی</strong>.",
+    ],
+    rel213: [
+      "بازطراحی دوپنلی مدال <strong>نصب‌کننده ران تایم</strong> با دسته‌بندی واضح، کارت <strong>نسخه‌های نصب‌شده</strong> و لیست تفکیک‌شده نسخه‌های قابل نصب.",
+      "گسترش کاتالوگ آنلاین: چند شاخه MariaDB (Rolling و LTS)، <strong>phpMyAdmin 5.2.3 و 6.0-dev Snapshot</strong> و نسخه‌های زنده Python.",
+      "انتقال امن یک‌کلیک <strong>Transfer DBs</strong> بین نسخه‌های MariaDB/MySQL (دامپ SQL فقط‌خواندنی + پوشه <code>data/</code> مجزا و بکاپ).",
+    ],
+    rel212: [
+      "هایلایت واضح انتخاب متن در تمام فیلدهای تک‌خطی و چندخطی (دراگ ماوس، دابل‌کلیک، میانبرهای کلیپ‌بورد).",
+      "کپی یک‌کلیک <strong>نام دیتابیس</strong> در صفحه Databases.",
+      "نصب و فعال‌سازی یک‌کلیک <strong>ionCube Loader</strong> در <code>Runtimes → PHP → php.ini &amp; Extensions</code>.",
+    ],
     rel200: [
       "بازنویسی کامل با <strong>Rust خالص + GPUI</strong> (بدون WebView2 و Node.js، اینستالر ۴.۲۴ مگابایتی) با رندر سخت‌افزاری DirectX.",
       "آیکن‌های تمام‌رنگی و اورجینال برندها (<code>resvg</code>)، فونت‌های داخلی <strong>Inter</strong> و <strong>JetBrains Mono</strong> و برچسب رنگی استک سایت‌ها.",
@@ -405,6 +441,7 @@ function applyLang(next) {
   renderPhpPreset();
   renderMigration();
   updateSimState();
+  updateTimelineToggleLabel();
 }
 
 function applyTheme(next) {
@@ -645,3 +682,167 @@ if (!prefersReduced && stage && window.innerWidth > 960) {
 
 applyTheme(theme);
 applyLang(lang);
+
+// 9. Release timeline collapse toggle (latest 2 visible, older behind View more)
+function updateTimelineToggleLabel() {
+  const tl = document.getElementById("release-timeline");
+  const btn = document.getElementById("timeline-toggle");
+  const lbl = document.getElementById("timeline-toggle-label");
+  if (!tl || !btn || !lbl) return;
+  const expanded = tl.classList.contains("is-expanded");
+  btn.setAttribute("aria-expanded", String(expanded));
+  lbl.textContent = expanded ? I18N[lang].tlLess : I18N[lang].tlMore;
+}
+document.getElementById("timeline-toggle")?.addEventListener("click", () => {
+  const tl = document.getElementById("release-timeline");
+  if (!tl) return;
+  tl.classList.toggle("is-expanded");
+  updateTimelineToggleLabel();
+  if (tl.classList.contains("is-expanded")) {
+    tl.querySelectorAll(".tl-older").forEach((el) => el.classList.add("in"));
+  }
+});
+updateTimelineToggleLabel();
+
+// 10. Conceptual Server & Network Topology Canvas Background (replaces boxy square grid)
+(function initNetworkCanvas() {
+  const canvas = document.getElementById("bg-network");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  const nodes = [
+    { x: 0.08, y: 0.16, label: "LOCAL" },
+    { x: 0.22, y: 0.08, label: "DNS" },
+    { x: 0.15, y: 0.42, label: "TLS" },
+    { x: 0.06, y: 0.72, label: ":443" },
+    { x: 0.26, y: 0.84, label: "PHP" },
+    { x: 0.76, y: 0.12, label: "PROXY" },
+    { x: 0.92, y: 0.24, label: "LAN" },
+    { x: 0.84, y: 0.52, label: "DB" },
+    { x: 0.94, y: 0.78, label: "TUNNEL" },
+    { x: 0.72, y: 0.88, label: "MCP" },
+  ];
+  const links = [
+    [0, 1], [0, 2], [1, 2], [2, 3], [3, 4], [2, 4],
+    [5, 6], [5, 7], [6, 7], [7, 8], [7, 9], [8, 9],
+    [1, 5], [4, 9],
+  ];
+  const packets = links.map((edge, idx) => ({
+    a: edge[0],
+    b: edge[1],
+    t: (idx * 0.27) % 1,
+    speed: 0.0014 + (idx % 3) * 0.0005,
+    dir: idx % 2 === 0 ? 1 : -1,
+    color: idx % 3 === 0 ? "emerald" : "cobalt",
+  }));
+
+  function orthoPath(p1, p2) {
+    const mx = (p1.x + p2.x) * 0.5;
+    const dx = p2.x - p1.x;
+    const dy = p2.y - p1.y;
+    if (Math.abs(dy) < 28) return [p1, p2];
+    const bendX = dx >= 0 ? mx - Math.min(28, Math.abs(dy) * 0.25) : mx + Math.min(28, Math.abs(dy) * 0.25);
+    return [p1, { x: bendX, y: p1.y }, { x: bendX + (dx >= 0 ? 16 : -16), y: p2.y }, p2];
+  }
+
+  function pointAlong(pts, u) {
+    let total = 0;
+    const lens = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const l = Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+      lens.push(l);
+      total += l;
+    }
+    let target = total * u;
+    for (let i = 0; i < lens.length; i++) {
+      if (target <= lens[i] || i === lens.length - 1) {
+        const f = lens[i] > 0 ? target / lens[i] : 0;
+        return {
+          x: pts[i].x + (pts[i + 1].x - pts[i].x) * f,
+          y: pts[i].y + (pts[i + 1].y - pts[i].y) * f,
+        };
+      }
+      target -= lens[i];
+    }
+    return pts[0];
+  }
+
+  let w = 0;
+  let h = 0;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    canvas.width = Math.floor(w * dpr);
+    canvas.height = Math.floor(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener("resize", resize, { passive: true });
+
+  function draw(step) {
+    ctx.clearRect(0, 0, w, h);
+    const isLight = document.documentElement.getAttribute("data-theme") === "light";
+    const lineCol = isLight ? "rgba(37, 99, 235, 0.11)" : "rgba(148, 163, 184, 0.10)";
+    const nodeCol = isLight ? "rgba(37, 99, 235, 0.28)" : "rgba(96, 165, 250, 0.30)";
+    const textCol = isLight ? "rgba(30, 41, 59, 0.28)" : "rgba(148, 163, 184, 0.26)";
+    const cobalt = isLight ? "rgba(37, 99, 235, 0.55)" : "rgba(96, 165, 250, 0.72)";
+    const emerald = isLight ? "rgba(5, 150, 105, 0.55)" : "rgba(52, 211, 153, 0.68)";
+
+    const pts = nodes.map((n) => ({ x: n.x * w, y: n.y * h, label: n.label }));
+
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = lineCol;
+    const paths = links.map(([a, b]) => {
+      const poly = orthoPath(pts[a], pts[b]);
+      ctx.beginPath();
+      ctx.moveTo(poly[0].x, poly[0].y);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i].x, poly[i].y);
+      ctx.stroke();
+      return poly;
+    });
+
+    if (step) {
+      packets.forEach((pk, idx) => {
+        pk.t += pk.speed * pk.dir;
+        if (pk.t > 1) pk.t = 0;
+        if (pk.t < 0) pk.t = 1;
+        const pos = pointAlong(paths[idx], pk.t);
+        ctx.fillStyle = pk.color === "emerald" ? emerald : cobalt;
+        ctx.beginPath();
+        ctx.arc(pos.x, pos.y, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
+    ctx.textBaseline = "middle";
+    pts.forEach((pt) => {
+      ctx.fillStyle = nodeCol;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = textCol;
+      ctx.fillText(pt.label, pt.x + 8, pt.y);
+    });
+  }
+
+  draw(false);
+  if (prefersReduced) return;
+
+  let raf = null;
+  function loop() {
+    if (!document.hidden) draw(true);
+    raf = requestAnimationFrame(loop);
+  }
+  raf = requestAnimationFrame(loop);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && raf) {
+      cancelAnimationFrame(raf);
+      raf = null;
+    } else if (!document.hidden && !raf) {
+      raf = requestAnimationFrame(loop);
+    }
+  });
+})();
