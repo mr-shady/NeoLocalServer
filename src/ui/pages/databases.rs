@@ -2,7 +2,7 @@ use crate::core::database;
 use crate::ui::app::{ActiveModal, NeoApp, ToastKind};
 use crate::ui::widgets::{
     brand_icon, btn_danger_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface_icon,
-    card, icon, pill,
+    card, icon, icon_btn, pill,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, SharedString};
 
@@ -219,6 +219,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             );
         } else {
             for db in dbs {
+                let db_copy = db.clone();
+                let db_copy_btn = db.clone();
                 let db_pma = db.clone();
                 let db_cli = db.clone();
                 let db_bak = db.clone();
@@ -245,6 +247,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .child(icon("database", 14.5, p.accent))
                                 .child(
                                     div()
+                                        .id(SharedString::from(format!("db-name-{db}")))
                                         .flex_1()
                                         .min_w(px(0.))
                                         .overflow_hidden()
@@ -253,7 +256,26 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         .text_size(px(13.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(p.text)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.text_color(p.accent))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.copy_text(
+                                                db_copy.clone(),
+                                                &format!("'{db_copy}'"),
+                                                cx,
+                                            );
+                                        }))
                                         .child(SharedString::from(db.clone())),
+                                )
+                                .child(
+                                    icon_btn(SharedString::from(format!("db-copy-{db}")), "copy", p)
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.copy_text(
+                                                db_copy_btn.clone(),
+                                                &format!("'{db_copy_btn}'"),
+                                                cx,
+                                            );
+                                        })),
                                 ),
                         )
                         .child(

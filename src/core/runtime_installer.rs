@@ -1283,6 +1283,139 @@ where
     ))
 }
 
+/// Resolves the official ionCube Loader Windows x64 ZIP URL for a PHP version & TS/NTS mode.
+pub fn ioncube_windows_zip_url(
+    php_version: &str,
+    thread_safe: bool,
+    folder_name: &str,
+) -> (String, String) {
+    let mut parts = php_version.split('.');
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(8);
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(3);
+    let vc = if major > 8
+        || (major == 8 && minor >= 4)
+        || folder_name.to_ascii_lowercase().contains("vs17")
+    {
+        "vc17"
+    } else {
+        "vc16"
+    };
+    let ts_seg = if thread_safe { "" } else { "nonts_" };
+    (
+        format!("https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_{ts_seg}{vc}_x86-64.zip"),
+        format!("{major}.{minor}"),
+    )
+}
+
+/// Downloads the official ionCube Loader Windows x64 package, extracts the matching DLL into
+/// `<php_dir>\ext\`, enables it at the top of `php.ini` (before OPcache/Xdebug), and verifies via `php -v`.
+pub async fn install_ioncube_for_php(
+    php_dir: &Path,
+    php_version: &str,
+    thread_safe: bool,
+) -> Result<String, String> {
+    let folder = php_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(php_version);
+    let (url, minor_ver) = ioncube_windows_zip_url(php_version, thread_safe, folder);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .user_agent("NeoLocalServer/2.1")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading ionCube ({url}): {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("ionCube download failed with HTTP {}.", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading ionCube ZIP: {e}"))?;
+
+    let target_prefix = format!("ioncube_loader_win_{minor_ver}").to_ascii_lowercase();
+    let cursor = std::io::Cursor::new(bytes);
+    let mut zip =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("Invalid ionCube ZIP archive: {e}"))?;
+
+    let mut available = Vec::new();
+    let mut matched_idx = None;
+    let mut matched_name = String::new();
+    for i in 0..zip.len() {
+        let Ok(entry) = zip.by_index(i) else {
+            continue;
+        };
+        let fname = Path::new(entry.name())
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        let low = fname.to_ascii_lowercase();
+        if low.ends_with(".dll") {
+            available.push(fname.clone());
+            if low.starts_with(&target_prefix) && matched_idx.is_none() {
+                matched_idx = Some(i);
+                matched_name = fname;
+            }
+        }
+    }
+    let Some(idx) = matched_idx else {
+        return Err(format!(
+            "No ionCube DLL found for PHP {minor_ver} in package (available: {}).",
+            available.join(", ")
+        ));
+    };
+
+    let ext_dir = php_dir.join("ext");
+    fs::create_dir_all(&ext_dir).map_err(|e| format!("Failed creating ext/ dir: {e}"))?;
+    let mut entry = zip
+        .by_index(idx)
+        .map_err(|e| format!("Failed reading DLL from ZIP: {e}"))?;
+    let dst_dll = ext_dir.join(&matched_name);
+    let mut out_file =
+        File::create(&dst_dll).map_err(|e| format!("Failed writing {}: {e}", dst_dll.display()))?;
+    std::io::copy(&mut entry, &mut out_file)
+        .map_err(|e| format!("Failed extracting ionCube DLL: {e}"))?;
+    drop(out_file);
+
+    crate::debug::set_ioncube_enabled(php_dir, &matched_name, true)?;
+
+    let php_exe = php_dir.join("php.exe");
+    let verified = if php_exe.is_file() {
+        crate::util::silent_cmd(&php_exe)
+            .arg("-v")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()
+            .map(|o| {
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                )
+                .to_ascii_lowercase()
+                .contains("ioncube")
+            })
+            .unwrap_or(false)
+    } else {
+        false
+    };
+
+    if verified {
+        Ok(format!(
+            "Installed & verified ionCube Loader ({matched_name}) for PHP {php_version}."
+        ))
+    } else {
+        Ok(format!(
+            "Installed {matched_name} and enabled in php.ini for PHP {php_version}."
+        ))
+    }
+}
+
 /// Offline instant import: copies selected runtime categories from C:\laragon\bin (read-only)
 /// into profile.root_dir\bin and auto-configures every service ready to use.
 pub fn import_stack_from_laragon<F>(
@@ -1681,5 +1814,32 @@ mod tests {
         assert_eq!(folder2, "my-custom-server");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolves_official_ioncube_windows_urls() {
+        let (u84n, v84n) = ioncube_windows_zip_url("8.4.5", false, "php-8.4.5-nts-Win32-vs17-x64");
+        assert_eq!(v84n, "8.4");
+        assert_eq!(
+            u84n,
+            "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_nonts_vc17_x86-64.zip"
+        );
+        let (u84t, _) = ioncube_windows_zip_url("8.4.5", true, "php-8.4.5-Win32-vs17-x64");
+        assert_eq!(
+            u84t,
+            "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_vc17_x86-64.zip"
+        );
+        let (u83t, v83t) = ioncube_windows_zip_url("8.3.16", true, "php-8.3.16-Win32-vs16-x64");
+        assert_eq!(v83t, "8.3");
+        assert_eq!(
+            u83t,
+            "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_vc16_x86-64.zip"
+        );
+        let (u81n, v81n) = ioncube_windows_zip_url("8.1.30", false, "php-8.1.30-nts-Win32-vs16-x64");
+        assert_eq!(v81n, "8.1");
+        assert_eq!(
+            u81n,
+            "https://downloads.ioncube.com/loader_downloads/ioncube_loaders_win_nonts_vc16_x86-64.zip"
+        );
     }
 }

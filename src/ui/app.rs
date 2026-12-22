@@ -896,6 +896,40 @@ impl NeoApp {
         }
     }
 
+    pub fn install_ioncube_async(
+        &mut self,
+        php_dir: String,
+        version: String,
+        thread_safe: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy_actions.contains("ioncube") {
+            return;
+        }
+        self.busy_actions.insert("ioncube".into());
+        self.busy_label = Some(format!("Installing ionCube for PHP {version}…"));
+        self.animating_flag.store(true, Ordering::Relaxed);
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let res =
+                runtime_installer::install_ioncube_for_php(Path::new(&php_dir), &version, thread_safe)
+                    .await;
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("ioncube".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(msg) => {
+                    let _ = core.reload_running_web_server();
+                    lock.push(BgMsg::Toast(ToastKind::Success, msg));
+                    lock.push(BgMsg::RefreshAll);
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
     pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         self.active_page = page;
         self.open_dropdown = None;

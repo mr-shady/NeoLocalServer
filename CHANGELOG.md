@@ -2,6 +2,11 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.2] - 2026-12-22
+- **Visible Text Selection & Highlight in All Inputs**: Upgraded `TextInput` with full mouse drag, double-click word / triple-click all, `Ctrl+A` / `Ctrl+C` / `Ctrl+X` / `Ctrl+V`, `Shift+Left/Right/Home/End` selection, and crisp translucent cobalt highlight (`#3b82f6`) across both single-line and multiline (`Hosts`, `VHost`) inputs.
+- **1-Click Copy Database Name (`Databases`)**: Clicking any database name or the new Copy icon button beside it immediately copies the exact schema name to clipboard with a confirmation toast.
+- **1-Click ionCube Loader Installer & Toggle (`Runtimes → PHP → php.ini & Extensions`)**: Automatically downloads the matching official Windows x64 ionCube Loader package (`VC17`/`VC16`, `TS`/`NTS`) from `downloads.ioncube.com`, extracts the exact `ioncube_loader_win_8.x.dll` into `ext/`, enables it right after `[PHP]` (before OPcache/Xdebug), verifies via `php -v`, and lets you toggle it on/off with one click.
+
 ## [2.1.1] - 2026-12-22
 - **Real Blinking Caret in All Text Inputs**: Upgraded `TextInput` from a static Unicode `│` glyph to a crisp 1.5px GPU-rendered accent caret bar that blinks smoothly every 530ms when focused, resets solid while typing, supports multiline & masked password fields without horizontal shift, and stops immediately when unfocused (zero idle CPU).
 - **Clean Uninstall/Reinstall Without Stale Profiles**: Removed the legacy `%APPDATA%\NeoLocalServer\config.json` fallback from `AppConfig::load()` so fresh installs never inherit old v1.x profiles. Updated the NSIS uninstaller to clean up stale legacy AppData and optionally ask whether to reset `etc/config.json` (while preserving `www/`, `data/`, and `bin/`).

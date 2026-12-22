@@ -62,6 +62,12 @@ pub struct PhpIniState {
     pub settings: HashMap<String, String>,
     pub extensions: Vec<PhpExtension>,
     pub xdebug: XdebugConfig,
+    #[serde(default)]
+    pub ioncube_installed: bool,
+    #[serde(default)]
+    pub ioncube_enabled: bool,
+    #[serde(default)]
+    pub ioncube_dll: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -354,6 +360,7 @@ pub fn read_php_ini_state(php_dir: &Path) -> Result<PhpIniState, String> {
     ];
     let mut enabled_exts: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut xdebug_enabled = false;
+    let mut ioncube_enabled = false;
     let mut xd_mode = "debug".to_string();
     let mut xd_port: u16 = 9003;
     let mut xd_start = "trigger".to_string();
@@ -378,6 +385,8 @@ pub fn read_php_ini_state(php_dir: &Path) -> Result<PhpIniState, String> {
             enabled_exts.insert(norm);
         } else if key == "zend_extension" && val.to_ascii_lowercase().contains("xdebug") {
             xdebug_enabled = true;
+        } else if key == "zend_extension" && val.to_ascii_lowercase().contains("ioncube") {
+            ioncube_enabled = true;
         } else if key == "xdebug.mode" {
             xd_mode = val;
         } else if key == "xdebug.client_port" {
@@ -393,6 +402,8 @@ pub fn read_php_ini_state(php_dir: &Path) -> Result<PhpIniState, String> {
 
     let mut extensions = Vec::new();
     let mut xdebug_installed = false;
+    let mut ioncube_installed = false;
+    let mut ioncube_dll: Option<String> = None;
     if let Ok(rd) = fs::read_dir(php_dir.join("ext")) {
         for e in rd.flatten() {
             let dll = e.file_name().to_string_lossy().to_string();
@@ -401,6 +412,11 @@ pub fn read_php_ini_state(php_dir: &Path) -> Result<PhpIniState, String> {
             }
             if dll.to_ascii_lowercase().contains("xdebug") {
                 xdebug_installed = true;
+                continue;
+            }
+            if dll.to_ascii_lowercase().contains("ioncube") {
+                ioncube_installed = true;
+                ioncube_dll = Some(dll);
                 continue;
             }
             let name = dll
@@ -429,6 +445,9 @@ pub fn read_php_ini_state(php_dir: &Path) -> Result<PhpIniState, String> {
             start_with_request: xd_start,
             output_dir: xd_out,
         },
+        ioncube_installed,
+        ioncube_enabled,
+        ioncube_dll,
     })
 }
 
@@ -552,6 +571,49 @@ pub fn update_xdebug_config(php_dir: &Path, cfg: &XdebugConfig) -> Result<(), St
     out.push(format!("xdebug.start_with_request={}", cfg.start_with_request));
     if !cfg.output_dir.trim().is_empty() {
         out.push(format!("xdebug.output_dir=\"{}\"", cfg.output_dir.trim()));
+    }
+    atomic_write(&ini_path, out.join("\r\n").as_bytes())
+}
+
+/// Enables or disables ionCube Loader in `php.ini`. When enabling, inserts
+/// `zend_extension = "<php_dir>\ext\<dll>"` right after `[PHP]` so ionCube loads
+/// BEFORE opcache / Xdebug as required by the ionCube runtime.
+pub fn set_ioncube_enabled(php_dir: &Path, dll_name: &str, enable: bool) -> Result<(), String> {
+    let ini_path = php_dir.join("php.ini");
+    if !ini_path.is_file() {
+        let dev = php_dir.join("php.ini-development");
+        let prod = php_dir.join("php.ini-production");
+        if dev.is_file() {
+            let _ = fs::copy(&dev, &ini_path);
+        } else if prod.is_file() {
+            let _ = fs::copy(&prod, &ini_path);
+        } else {
+            fs::write(&ini_path, "[PHP]\r\n")
+                .map_err(|e| format!("Failed creating php.ini: {e}"))?;
+        }
+    }
+    let content =
+        fs::read_to_string(&ini_path).map_err(|e| format!("Failed to read php.ini: {e}"))?;
+    backup_ini(&ini_path);
+
+    let mut out: Vec<String> = content
+        .lines()
+        .filter(|line| {
+            let low = line.trim().to_ascii_lowercase();
+            !(low.contains("ioncube")
+                && (low.starts_with("zend_extension") || low.starts_with(";zend_extension")))
+        })
+        .map(|s| s.to_string())
+        .collect();
+
+    if enable {
+        let full_dll = php_dir.join("ext").join(dll_name);
+        let directive = format!("zend_extension = \"{}\"", full_dll.display());
+        if let Some(pos) = out.iter().position(|l| l.trim().eq_ignore_ascii_case("[PHP]")) {
+            out.insert(pos + 1, directive);
+        } else {
+            out.insert(0, directive);
+        }
     }
     atomic_write(&ini_path, out.join("\r\n").as_bytes())
 }
@@ -836,6 +898,36 @@ Stack trace:
         assert!(state.extensions.iter().any(|e| e.name == "curl" && e.enabled));
         assert!(state.xdebug.installed && state.xdebug.enabled);
         assert_eq!(state.xdebug.mode, "debug,develop");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn toggles_ioncube_before_other_zend_extensions() {
+        let dir = std::env::temp_dir().join(format!("nls_ic_ini_{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join("ext")).unwrap();
+        let dll = "ioncube_loader_win_8.4.dll";
+        fs::write(dir.join("ext").join(dll), b"").unwrap();
+        fs::write(
+            dir.join("php.ini"),
+            "[PHP]\r\nmemory_limit = 512M\r\n[xdebug]\r\nzend_extension=xdebug\r\n",
+        )
+        .unwrap();
+
+        set_ioncube_enabled(&dir, dll, true).unwrap();
+        let txt = fs::read_to_string(dir.join("php.ini")).unwrap();
+        let ic_pos = txt.find("ioncube_loader_win_8.4.dll").unwrap();
+        let xd_pos = txt.find("zend_extension=xdebug").unwrap();
+        assert!(ic_pos < xd_pos, "ionCube must load before xdebug");
+
+        let st = read_php_ini_state(&dir).unwrap();
+        assert!(st.ioncube_installed && st.ioncube_enabled);
+        assert_eq!(st.ioncube_dll.as_deref(), Some(dll));
+        assert!(!st.extensions.iter().any(|e| e.name.to_ascii_lowercase().contains("ioncube")));
+
+        set_ioncube_enabled(&dir, dll, false).unwrap();
+        let st2 = read_php_ini_state(&dir).unwrap();
+        assert!(st2.ioncube_installed && !st2.ioncube_enabled);
 
         let _ = fs::remove_dir_all(&dir);
     }

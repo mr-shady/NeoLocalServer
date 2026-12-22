@@ -766,6 +766,78 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .items_center()
                             .gap(px(8.))
                             .child({
+                                let ic_busy = app.busy_actions.contains("ioncube");
+                                let ic_installed = app.php_ini.as_ref().map(|i| i.ioncube_installed).unwrap_or(false);
+                                let ic_enabled = app.php_ini.as_ref().map(|i| i.ioncube_enabled).unwrap_or(false);
+                                let ic_dll = app.php_ini.as_ref().and_then(|i| i.ioncube_dll.clone());
+                                let pdir_ic = php_dir_cur.clone();
+                                let sel_rt = app.discovery.php.iter().find(|r| r.path == php_dir_cur);
+                                let ic_ver = sel_rt.map(|r| r.version.clone()).unwrap_or_default();
+                                let ic_ts = sel_rt.and_then(|r| r.thread_safe).unwrap_or(false);
+                                if ic_busy {
+                                    btn_loading("php-ioncube-btn", "Installing ionCube…", app.anim_phase, false, p)
+                                        .py(px(5.5))
+                                        .into_any_element()
+                                } else if ic_installed && ic_enabled {
+                                    let dll = ic_dll.unwrap_or_default();
+                                    div()
+                                        .id("php-ioncube-btn")
+                                        .px(px(10.))
+                                        .py(px(5.5))
+                                        .rounded(px(8.))
+                                        .cursor_pointer()
+                                        .bg(p.success_soft)
+                                        .border_1()
+                                        .border_color(p.success)
+                                        .text_color(p.success)
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .hover(move |s| s.opacity(0.88))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            match debug::set_ioncube_enabled(Path::new(&pdir_ic), &dll, false) {
+                                                Ok(_) => {
+                                                    this.reload_php_ini(cx);
+                                                    if this.services.iter().any(|s| (s.id == "apache" || s.id == "nginx") && s.running) {
+                                                        this.reload_web_async(cx);
+                                                    }
+                                                    this.push_toast(ToastKind::Info, "Disabled ionCube Loader.", cx);
+                                                }
+                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                            }
+                                        }))
+                                        .child(icon("check", 13., p.success))
+                                        .child("ionCube")
+                                        .into_any_element()
+                                } else if ic_installed {
+                                    let dll = ic_dll.unwrap_or_default();
+                                    btn_surface_icon("php-ioncube-btn", "shield-check", "Enable ionCube", p)
+                                        .py(px(5.5))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            match debug::set_ioncube_enabled(Path::new(&pdir_ic), &dll, true) {
+                                                Ok(_) => {
+                                                    this.reload_php_ini(cx);
+                                                    if this.services.iter().any(|s| (s.id == "apache" || s.id == "nginx") && s.running) {
+                                                        this.reload_web_async(cx);
+                                                    }
+                                                    this.push_toast(ToastKind::Success, "Enabled ionCube Loader.", cx);
+                                                }
+                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                            }
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    btn_surface_icon("php-ioncube-btn", "download", "Install ionCube", p)
+                                        .py(px(5.5))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.install_ioncube_async(pdir_ic.clone(), ic_ver.clone(), ic_ts, cx);
+                                        }))
+                                        .into_any_element()
+                                }
+                            })
+                            .child({
                                 let pdir = php_dir_cur.clone();
                                 btn_surface_icon("php-apply-rec", "sparkles", "Recommended", p)
                                     .py(px(5.5))
