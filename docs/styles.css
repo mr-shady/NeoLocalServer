@@ -78,21 +78,13 @@ html[lang="fa"] h1, html[lang="fa"] h2, html[lang="fa"] h3 {
   font-family: "JetBrains Mono", ui-monospace, Consolas, monospace;
 }
 
-/* Fixed GPU-safe architectural studio backdrop + conceptual network topology */
+/* Fixed subtle static atmospheric backdrop */
 .bg-atmosphere {
   position: fixed;
   inset: 0;
   background:
     radial-gradient(ellipse 72% 48% at 50% -10%, var(--atmo-top), transparent 72%),
     radial-gradient(ellipse 46% 38% at 92% 62%, var(--atmo-side), transparent 70%);
-  pointer-events: none;
-  z-index: 0;
-}
-.bg-network {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
   pointer-events: none;
   z-index: 0;
 }
