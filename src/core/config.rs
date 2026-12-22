@@ -257,7 +257,7 @@ impl Profile {
 /// Built-in Studio Obsidian / Light-mode localhost dashboard template (`www/index.php`).
 pub fn default_index_php_template() -> &'static str {
     r##"<?php
-// NeoLocalServer Dashboard v2.3
+// NeoLocalServer Dashboard v2.4
 if (isset($_GET['info'])) {
     phpinfo();
     exit;
@@ -362,10 +362,21 @@ function nls_detect_stack(string $dir): array {
     return ['Site', '#94a3b8', 'rgba(148,163,184,.14)'];
 }
 $rootUp = dirname(__DIR__);
-$hasPma = is_file($rootUp . '/bin/phpmyadmin/index.php')
-  || is_file($rootUp . '/etc/apps/phpmyadmin/index.php')
-  || is_file($rootUp . '/etc/apps/phpmyadmin6/index.php')
-  || is_file($rootUp . '/etc/apps/phpmyadmin6/public/index.php');
+$hasPma = false;
+foreach (array_merge(
+    glob($rootUp . '/bin/phpmyadmin*', GLOB_ONLYDIR) ?: [],
+    glob($rootUp . '/etc/apps/phpmyadmin*', GLOB_ONLYDIR) ?: []
+) as $pd) {
+    if (is_file($pd . '/index.php') || is_file($pd . '/public/index.php')) {
+        $hasPma = true;
+        break;
+    }
+}
+$reqHost = $_SERVER['HTTP_HOST'] ?? 'localhost';
+$reqHostNoPort = preg_replace('/:\d+$/', '', $reqHost) ?: 'localhost';
+$isLanIp = filter_var($reqHostNoPort, FILTER_VALIDATE_IP) !== false
+    && $reqHostNoPort !== '127.0.0.1'
+    && $reqHostNoPort !== '::1';
 $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="c" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop stop-color="#171e30"/><stop offset="1" stop-color="#0a0d16"/></linearGradient><linearGradient id="p" x1="0" y1="28" x2="0" y2="100" gradientUnits="userSpaceOnUse"><stop stop-color="#f1f5f9"/><stop offset="1" stop-color="#94a3b8"/></linearGradient><linearGradient id="b" x1="42" y1="32" x2="86" y2="96" gradientUnits="userSpaceOnUse"><stop stop-color="#60a5fa"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><rect x="6" y="6" width="116" height="116" rx="27" fill="url(#c)" stroke="#64748b" stroke-opacity=".45" stroke-width="2.5"/><path d="M43 34 85 94" stroke="url(#b)" stroke-width="15" stroke-linecap="round"/><path d="M43 34 85 94" stroke="#dbeafe" stroke-width="3.5" stroke-linecap="round" stroke-opacity=".85"/><rect x="27" y="29" width="23" height="70" rx="6" fill="url(#p)"/><rect x="32.5" y="41" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="32.5" y="52" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="32.5" y="63" width="12" height="3.6" rx="1.8" fill="#0f172a"/><circle cx="38.5" cy="86" r="3.4" fill="#f59e0b"/><rect x="78" y="29" width="23" height="70" rx="6" fill="url(#p)"/><rect x="83.5" y="41" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="83.5" y="52" width="12" height="3.6" rx="1.8" fill="#0f172a"/><rect x="83.5" y="63" width="12" height="3.6" rx="1.8" fill="#0f172a"/><circle cx="89.5" cy="86" r="3.4" fill="#3b82f6"/></svg>';
 ?><!doctype html>
 <html lang="en" data-theme="dark">
@@ -565,6 +576,9 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
     <div class="sec-title">
       <span>Local Projects</span>
       <span class="pill" id="countPill"><?= count($dirs) ?></span>
+      <?php if ($isLanIp): ?>
+        <span class="pill" style="background:rgba(16,185,129,.16);color:#34d399;border-color:rgba(16,185,129,.35)">LAN Mode</span>
+      <?php endif; ?>
     </div>
     <div class="view-toggle" role="group" aria-label="Layout toggle">
       <button id="gridBtn" class="active" type="button" title="Grid View">
@@ -589,8 +603,15 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
         $c = $palette[abs(crc32(strtolower($name))) % count($palette)];
         [$stack, $sFg, $sBg] = nls_detect_stack($d);
         $hasFav = nls_find_favicon($d) !== null;
+        if ($isLanIp) {
+            $siteHref = '/' . rawurlencode($name) . (is_file($d . '/public/index.php') ? '/public/' : '/');
+            $siteSub = $reqHost . '/' . $name;
+        } else {
+            $siteHref = $scheme . '://' . $host;
+            $siteSub = $host;
+        }
       ?>
-        <a class="site" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= $scheme ?>://<?= htmlspecialchars($host) ?>">
+        <a class="site" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= htmlspecialchars($siteHref) ?>">
           <?php if ($hasFav): ?>
             <div class="av av-fav">
               <img src="?favicon=<?= rawurlencode($name) ?>" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
@@ -604,7 +625,7 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
               <b><?= htmlspecialchars($name) ?></b>
               <span class="tag" style="background:<?= $sBg ?>;color:<?= $sFg ?>"><?= $stack ?></span>
             </div>
-            <span><?= htmlspecialchars($host) ?></span>
+            <span><?= htmlspecialchars($siteSub) ?></span>
           </div>
         </a>
       <?php endforeach; ?>
@@ -615,7 +636,7 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
     <span>NeoLocalServer • Pure Rust Local Environment</span>
     <div class="tools-links">
       <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="/phpmyadmin/">phpMyAdmin</a>
-      <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="http://localhost:8025" target="_blank">Mailpit :8025</a>
+      <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="http://<?= htmlspecialchars($reqHostNoPort) ?>:8025" target="_blank">Mailpit :8025</a>
       <a class="btn" style="height:31px;padding:0 11px;font-size:12px" href="?info=1" target="_blank">PHP Info</a>
     </div>
   </footer>
@@ -944,7 +965,7 @@ pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf
             && existing.contains("NeoLocalServer — Localhost");
         let is_legacy_v2 = existing.contains("NeoLocalServer — Local Development Dashboard")
             && existing.contains("nls_detect_stack")
-            && !existing.contains("NeoLocalServer Dashboard v2.3");
+            && !existing.contains("NeoLocalServer Dashboard v2.4");
         if !is_legacy_v1 && !is_legacy_v2 {
             return Ok(idx);
         }
@@ -1658,7 +1679,7 @@ mod tests {
     #[test]
     fn index_php_v23_includes_network_topology_favicon_proxy_and_safe_upgrade() {
         let tpl = default_index_php_template();
-        assert!(tpl.contains("NeoLocalServer Dashboard v2.3"));
+        assert!(tpl.contains("NeoLocalServer Dashboard v2.4"));
         assert!(tpl.contains("srvBg"));
         assert!(tpl.contains("initTopology"));
         assert!(tpl.contains("nls_find_favicon"));
@@ -1679,9 +1700,10 @@ mod tests {
         )
         .unwrap();
         write_default_index_php(&prof, false).unwrap();
-        assert!(fs::read_to_string(dir.join("index.php"))
-            .unwrap()
-            .contains("NeoLocalServer Dashboard v2.3"));
+        let upgraded = fs::read_to_string(dir.join("index.php")).unwrap();
+        assert!(upgraded.contains("NeoLocalServer Dashboard v2.4"));
+        assert!(upgraded.contains("glob($rootUp . '/bin/phpmyadmin*'"));
+        assert!(upgraded.contains("$isLanIp"));
 
         // Never overwrites user-authored index.php
         fs::write(dir.join("index.php"), "<?php echo 'custom user page';").unwrap();

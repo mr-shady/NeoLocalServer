@@ -324,6 +324,7 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             if let Ok(updated) = this.core.set_theme(&tid) {
                                 this.config = updated;
+                                crate::ui::theme::apply_windows_titlebar_theme(&this.config.theme);
                                 this.sync_input_palettes(cx);
                                 cx.notify();
                             }
@@ -747,6 +748,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
             for pr in &cfg.profiles {
                 let active = pr.id == cfg.active_profile_id;
                 let pid_sw = pr.id.clone();
+                let pid_ren = pr.id.clone();
+                let pname_ren = pr.name.clone();
                 let pid_del = pr.id.clone();
                 let pname_del = pr.name.clone();
                 let proot_del = pr.root_dir.clone();
@@ -813,6 +816,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .when(active, |el| {
                                     el.child(pill("Active", p.success_soft, p.success, p.success))
                                 })
+                                .child(
+                                    btn_small_icon(
+                                        SharedString::from(format!("pr-ren-{}", pr.id)),
+                                        "file-text",
+                                        "Rename",
+                                        p,
+                                    )
+                                    .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                        this.new_profile_name_input
+                                            .update(cx, |i, cx| i.set_value(pname_ren.clone(), cx));
+                                        this.active_modal =
+                                            Some(ActiveModal::RenameProfile { id: pid_ren.clone() });
+                                        cx.notify();
+                                    })),
+                                )
                                 .when(cfg.profiles.len() > 1, |el| {
                                     el.child(
                                         btn_danger_icon(

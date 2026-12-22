@@ -382,9 +382,97 @@ pub fn stack_badge_colors(framework: &str, is_dark: bool) -> BadgeColors {
     }
 }
 
+pub fn rgb_hex_to_colorref(rgb: u32) -> u32 {
+    let r = (rgb >> 16) & 0xff;
+    let g = (rgb >> 8) & 0xff;
+    let b = rgb & 0xff;
+    (b << 16) | (g << 8) | r
+}
+
+/// Applies the active NeoLocalServer theme's sidebar & text colors to the native Windows titlebar
+/// via dynamic `dwmapi.dll!DwmSetWindowAttribute` (zero extra link dependency on MinGW).
+#[cfg(windows)]
+pub fn apply_windows_titlebar_theme(theme_id: &str) {
+    use std::ffi::c_void;
+
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const DWMWA_CAPTION_COLOR: u32 = 35;
+    const DWMWA_TEXT_COLOR: u32 = 36;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(name: *const u16) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
+    }
+
+    type DwmSetAttrFn = unsafe extern "system" fn(*mut c_void, u32, *const c_void, u32) -> i32;
+
+    let (is_dark, caption_rgb, text_rgb) = match theme_id {
+        "obsidian" => (true, 0x100f0d_u32, 0xf3f2ef_u32),
+        "nord" => (true, 0x242933_u32, 0xeceff4_u32),
+        "tokyo" => (true, 0x16161e_u32, 0xd8def4_u32),
+        "paper" => (false, 0xffffff_u32, 0x0f172a_u32),
+        "slate" => (false, 0xf8fafc_u32, 0x0f172a_u32),
+        _ => (true, 0x0b0e16_u32, 0xf1f5f9_u32), // midnight (default)
+    };
+
+    let title: Vec<u16> = "NeoLocalServer".encode_utf16().chain(std::iter::once(0)).collect();
+    let dll_name: Vec<u16> = "dwmapi.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        if hwnd.is_null() {
+            return;
+        }
+        let dwm = LoadLibraryW(dll_name.as_ptr());
+        if dwm.is_null() {
+            return;
+        }
+        let sym = GetProcAddress(dwm, b"DwmSetWindowAttribute\0".as_ptr());
+        if sym.is_null() {
+            return;
+        }
+        let set_attr: DwmSetAttrFn = std::mem::transmute(sym);
+        let dark_val: i32 = if is_dark { 1 } else { 0 };
+        let cap_col = rgb_hex_to_colorref(caption_rgb);
+        let txt_col = rgb_hex_to_colorref(text_rgb);
+        let _ = set_attr(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE,
+            &dark_val as *const _ as *const c_void,
+            std::mem::size_of::<i32>() as u32,
+        );
+        let _ = set_attr(
+            hwnd,
+            DWMWA_CAPTION_COLOR,
+            &cap_col as *const _ as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+        let _ = set_attr(
+            hwnd,
+            DWMWA_TEXT_COLOR,
+            &txt_col as *const _ as *const c_void,
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn apply_windows_titlebar_theme(_theme_id: &str) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn converts_rgb_hex_to_win32_colorref() {
+        assert_eq!(rgb_hex_to_colorref(0x0b0e16), 0x00160e0b);
+        assert_eq!(rgb_hex_to_colorref(0xffffff), 0x00ffffff);
+        assert_eq!(rgb_hex_to_colorref(0x0d1220), 0x0020120d);
+    }
 
     #[test]
     fn all_6_studio_themes_and_stack_badges_resolve() {

@@ -1357,6 +1357,163 @@ where
     Ok(format!("Installed {category}/{folder_name} ({count} files)."))
 }
 
+/// Splits `0..total` into up to `parts` contiguous inclusive `(start, end)` byte ranges.
+pub fn compute_download_ranges(total: u64, parts: usize) -> Vec<(u64, u64)> {
+    if total == 0 || parts == 0 {
+        return Vec::new();
+    }
+    let count = parts.min(total as usize).max(1) as u64;
+    let chunk = total / count;
+    let mut out = Vec::with_capacity(count as usize);
+    let mut start = 0u64;
+    for i in 0..count {
+        let end = if i + 1 == count {
+            total - 1
+        } else {
+            start + chunk - 1
+        };
+        out.push((start, end));
+        start = end + 1;
+    }
+    out
+}
+
+async fn download_parallel_ranges<F>(
+    client: &reqwest::Client,
+    url: &str,
+    tmp_zip: &Path,
+    total: u64,
+    parts: usize,
+    item_id: &str,
+    folder_name: &str,
+    cancel: &Arc<AtomicBool>,
+    on_progress: &F,
+) -> Result<bool, String>
+where
+    F: Fn(InstallProgress),
+{
+    let ranges = compute_download_ranges(total, parts);
+    if ranges.len() < 2 {
+        return Ok(false);
+    }
+    let started = std::time::Instant::now();
+    let downloaded = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let part_paths: Vec<PathBuf> = (0..ranges.len())
+        .map(|i| tmp_zip.with_extension(format!("zip.part{i}")))
+        .collect();
+
+    let mut handles = Vec::with_capacity(ranges.len());
+    for (i, (start, end)) in ranges.into_iter().enumerate() {
+        let c = client.clone();
+        let u = url.to_string();
+        let path = part_paths[i].clone();
+        let ctr = Arc::clone(&downloaded);
+        let cancel_flag = Arc::clone(cancel);
+        handles.push(tokio::spawn(async move {
+            let resp = c
+                .get(&u)
+                .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+                .send()
+                .await
+                .map_err(|e| format!("Range request error: {e}"))?;
+            if resp.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+                return Ok::<bool, String>(false);
+            }
+            let mut f = File::create(&path)
+                .map_err(|e| format!("Failed creating temp part file: {e}"))?;
+            let mut stream = resp.bytes_stream();
+            while let Some(chunk_res) = stream.next().await {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    return Err("Installation cancelled.".into());
+                }
+                let chunk = chunk_res.map_err(|e| format!("Download stream error: {e}"))?;
+                f.write_all(&chunk)
+                    .map_err(|e| format!("Failed writing temp part: {e}"))?;
+                ctr.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            }
+            Ok(true)
+        }));
+    }
+
+    let mut last_pct: u8 = 0;
+    loop {
+        if cancel.load(Ordering::SeqCst) {
+            for h in &handles {
+                h.abort();
+            }
+            for p in &part_paths {
+                let _ = fs::remove_file(p);
+            }
+            return Err("Installation cancelled.".into());
+        }
+        let done = downloaded.load(Ordering::Relaxed);
+        let pct = ((done * 78) / total).min(78) as u8;
+        if pct >= last_pct + 2 || pct == 78 {
+            last_pct = pct;
+            let secs = started.elapsed().as_secs_f64().max(0.2);
+            let mb_s = (done as f64 / 1_048_576.0) / secs;
+            on_progress(InstallProgress {
+                item_id: item_id.into(),
+                task: folder_name.into(),
+                stage: "downloading".into(),
+                percent: pct.max(3),
+                message: format!(
+                    "Downloading ({}x) {:.1} / {:.1} MB • {:.1} MB/s",
+                    part_paths.len(),
+                    done as f64 / 1_048_576.0,
+                    total as f64 / 1_048_576.0,
+                    mb_s
+                ),
+            });
+        }
+        if handles.iter().all(|h| h.is_finished()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+    }
+
+    let mut all_partial = true;
+    let mut first_err: Option<String> = None;
+    for h in handles {
+        match h.await {
+            Ok(Ok(true)) => {}
+            Ok(Ok(false)) => all_partial = false,
+            Ok(Err(e)) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(format!("Parallel task error: {e}"));
+                }
+            }
+        }
+    }
+    if let Some(err) = first_err {
+        for p in &part_paths {
+            let _ = fs::remove_file(p);
+        }
+        return Err(err);
+    }
+    if !all_partial {
+        for p in &part_paths {
+            let _ = fs::remove_file(p);
+        }
+        return Ok(false);
+    }
+
+    let mut out = File::create(tmp_zip).map_err(|e| format!("Failed assembling archive: {e}"))?;
+    for p in &part_paths {
+        let mut part = File::open(p).map_err(|e| format!("Failed reading part file: {e}"))?;
+        std::io::copy(&mut part, &mut out)
+            .map_err(|e| format!("Failed merging part file: {e}"))?;
+        drop(part);
+        let _ = fs::remove_file(p);
+    }
+    Ok(true)
+}
+
 pub async fn download_and_install_runtime<F>(
     profile: &Profile,
     item_id: &str,
@@ -1389,84 +1546,137 @@ where
     let tmp_zip = std::env::temp_dir()
         .join(format!("nls_dl_{}.zip", uuid::Uuid::new_v4().simple()));
     let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 NeoLocalServer/2.0")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 NeoLocalServer/2.1")
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(8)
         .connect_timeout(std::time::Duration::from_secs(30))
         .read_timeout(std::time::Duration::from_secs(90))
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
-    let resp = client.get(url).send().await.map_err(|e| {
-        let msg = format!("Download failed: {e}");
-        on_progress(InstallProgress {
-            item_id: item_id.into(),
-            task: folder_name.into(),
-            stage: "error".into(),
-            percent: 0,
-            message: msg.clone(),
-        });
-        msg
-    })?;
-    if !resp.status().is_success() {
-        let msg = format!("Server returned HTTP {}", resp.status());
-        on_progress(InstallProgress {
-            item_id: item_id.into(),
-            task: folder_name.into(),
-            stage: "error".into(),
-            percent: 0,
-            message: msg.clone(),
-        });
-        return Err(msg);
-    }
-    let total = resp.content_length().unwrap_or(0);
-    let mut downloaded: u64 = 0;
-    let mut file = File::create(&tmp_zip)
-        .map_err(|e| format!("Failed creating temp file: {e}"))?;
-    let mut stream = resp.bytes_stream();
-    let mut last_pct: u8 = 0;
 
-    while let Some(chunk_res) = stream.next().await {
-        if cancel.load(Ordering::SeqCst) {
-            drop(file);
-            let _ = fs::remove_file(&tmp_zip);
+    let mut used_parallel = false;
+    if let Ok(head) = client.head(url).send().await {
+        let accepts_ranges = head
+            .headers()
+            .get(reqwest::header::ACCEPT_RANGES)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.eq_ignore_ascii_case("bytes"))
+            .unwrap_or(false);
+        let head_len = head.content_length().unwrap_or(0);
+        if accepts_ranges && head_len >= 4 * 1_048_576 {
+            match download_parallel_ranges(
+                &client,
+                url,
+                &tmp_zip,
+                head_len,
+                6,
+                item_id,
+                folder_name,
+                cancel,
+                &on_progress,
+            )
+            .await
+            {
+                Ok(true) => used_parallel = true,
+                Ok(false) => used_parallel = false,
+                Err(e) if e.contains("cancelled") => {
+                    on_progress(InstallProgress {
+                        item_id: item_id.into(),
+                        task: folder_name.into(),
+                        stage: "cancelled".into(),
+                        percent: 0,
+                        message: "Installation cancelled by user.".into(),
+                    });
+                    return Err(e);
+                }
+                Err(_) => used_parallel = false,
+            }
+        }
+    }
+
+    if !used_parallel {
+        let resp = client.get(url).send().await.map_err(|e| {
+            let msg = format!("Download failed: {e}");
             on_progress(InstallProgress {
                 item_id: item_id.into(),
                 task: folder_name.into(),
-                stage: "cancelled".into(),
+                stage: "error".into(),
                 percent: 0,
-                message: "Installation cancelled by user.".into(),
+                message: msg.clone(),
             });
-            return Err("Installation cancelled.".into());
+            msg
+        })?;
+        if !resp.status().is_success() {
+            let msg = format!("Server returned HTTP {}", resp.status());
+            on_progress(InstallProgress {
+                item_id: item_id.into(),
+                task: folder_name.into(),
+                stage: "error".into(),
+                percent: 0,
+                message: msg.clone(),
+            });
+            return Err(msg);
         }
-        let chunk = chunk_res.map_err(|e| format!("Download stream error: {e}"))?;
-        file.write_all(&chunk)
-            .map_err(|e| format!("Failed writing downloaded data: {e}"))?;
-        downloaded += chunk.len() as u64;
-        if total > 0 {
-            let pct = ((downloaded * 78) / total).min(78) as u8;
-            if pct >= last_pct + 2 || pct == 78 {
-                last_pct = pct;
+        let total = resp.content_length().unwrap_or(0);
+        let mut downloaded: u64 = 0;
+        let started = std::time::Instant::now();
+        let mut file = File::create(&tmp_zip)
+            .map_err(|e| format!("Failed creating temp file: {e}"))?;
+        let mut stream = resp.bytes_stream();
+        let mut last_pct: u8 = 0;
+
+        while let Some(chunk_res) = stream.next().await {
+            if cancel.load(Ordering::SeqCst) {
+                drop(file);
+                let _ = fs::remove_file(&tmp_zip);
+                on_progress(InstallProgress {
+                    item_id: item_id.into(),
+                    task: folder_name.into(),
+                    stage: "cancelled".into(),
+                    percent: 0,
+                    message: "Installation cancelled by user.".into(),
+                });
+                return Err("Installation cancelled.".into());
+            }
+            let chunk = chunk_res.map_err(|e| format!("Download stream error: {e}"))?;
+            file.write_all(&chunk)
+                .map_err(|e| format!("Failed writing downloaded data: {e}"))?;
+            downloaded += chunk.len() as u64;
+            let secs = started.elapsed().as_secs_f64().max(0.2);
+            let mb_s = (downloaded as f64 / 1_048_576.0) / secs;
+            if total > 0 {
+                let pct = ((downloaded * 78) / total).min(78) as u8;
+                if pct >= last_pct + 2 || pct == 78 {
+                    last_pct = pct;
+                    on_progress(InstallProgress {
+                        item_id: item_id.into(),
+                        task: folder_name.into(),
+                        stage: "downloading".into(),
+                        percent: pct.max(3),
+                        message: format!(
+                            "Downloading {:.1} / {:.1} MB • {:.1} MB/s",
+                            downloaded as f64 / 1_048_576.0,
+                            total as f64 / 1_048_576.0,
+                            mb_s
+                        ),
+                    });
+                }
+            } else if downloaded % (512 * 1024) < chunk.len() as u64 {
                 on_progress(InstallProgress {
                     item_id: item_id.into(),
                     task: folder_name.into(),
                     stage: "downloading".into(),
-                    percent: pct.max(3),
+                    percent: 40,
                     message: format!(
-                        "Downloading {:.1} / {:.1} MB",
+                        "Downloading {:.1} MB • {:.1} MB/s…",
                         downloaded as f64 / 1_048_576.0,
-                        total as f64 / 1_048_576.0
+                        mb_s
                     ),
                 });
             }
-        } else if downloaded % (512 * 1024) < chunk.len() as u64 {
-            on_progress(InstallProgress {
-                item_id: item_id.into(),
-                task: folder_name.into(),
-                stage: "downloading".into(),
-                percent: 40,
-                message: format!("Downloading {:.1} MB…", downloaded as f64 / 1_048_576.0),
-            });
         }
+        drop(file);
     }
-    drop(file);
 
     if cancel.load(Ordering::SeqCst) {
         let _ = fs::remove_file(&tmp_zip);
@@ -1639,6 +1849,137 @@ pub async fn install_ioncube_for_php(
             "Installed {matched_name} and enabled in php.ini for PHP {php_version}."
         ))
     }
+}
+
+/// Parses xdebug.org download page HTML and selects the best matching Windows x64 Xdebug DLL.
+pub fn pick_xdebug_dll_from_html(
+    html: &str,
+    php_version: &str,
+    thread_safe: bool,
+    folder_name: &str,
+) -> Option<(String, String)> {
+    let mut parts = php_version.split('.');
+    let major: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(8);
+    let minor: u32 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(4);
+    let target_mm = format!("{major}.{minor}");
+    let target_mode = if thread_safe { "ts" } else { "nts" };
+    let prefer_vs = if major > 8
+        || (major == 8 && minor >= 4)
+        || folder_name.to_ascii_lowercase().contains("vs17")
+    {
+        "vs17"
+    } else {
+        "vs16"
+    };
+
+    let re = regex::Regex::new(
+        r"php_xdebug-([0-9]+\.[0-9]+\.[0-9]+(?:[a-z0-9]+)?)-(\d+\.\d+)-(nts|ts)-(vs\d+)-x86_64\.dll",
+    )
+    .ok()?;
+    let mut matches: Vec<(bool, String, bool, String)> = Vec::new();
+    for cap in re.captures_iter(html) {
+        let full_dll = cap[0].to_string();
+        let xd_ver = cap[1].to_string();
+        let mm = &cap[2];
+        let mode = &cap[3];
+        let vs = &cap[4];
+        if mm != target_mm || !mode.eq_ignore_ascii_case(target_mode) {
+            continue;
+        }
+        let is_stable = xd_ver.chars().all(|c| c.is_ascii_digit() || c == '.');
+        let vs_match = vs.eq_ignore_ascii_case(prefer_vs);
+        matches.push((is_stable, xd_ver, vs_match, full_dll));
+    }
+    matches.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| crate::discovery::cmp_versions(&b.1, &a.1))
+            .then_with(|| b.2.cmp(&a.2))
+    });
+    matches
+        .into_iter()
+        .next()
+        .map(|(_, _, _, dll)| (dll.clone(), format!("https://xdebug.org/files/{dll}")))
+}
+
+/// Downloads the matching official Xdebug Windows x64 DLL into `<php_dir>\ext\php_xdebug.dll`,
+/// configures `[xdebug]` in `php.ini`, and verifies it loads via `php -v`.
+pub async fn install_xdebug_for_php(
+    php_dir: &Path,
+    php_version: &str,
+    thread_safe: bool,
+) -> Result<String, String> {
+    let folder = php_dir
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(php_version);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(90))
+        .tcp_nodelay(true)
+        .user_agent("NeoLocalServer/2.1")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut chosen: Option<(String, String)> = None;
+    for page in ["https://xdebug.org/download", "https://xdebug.org/download/historical"] {
+        if let Ok(resp) = client.get(page).send().await {
+            if let Ok(html) = resp.text().await {
+                if let Some(hit) = pick_xdebug_dll_from_html(&html, php_version, thread_safe, folder) {
+                    chosen = Some(hit);
+                    break;
+                }
+            }
+        }
+    }
+    let Some((dll_name, url)) = chosen else {
+        return Err(format!(
+            "No official Windows Xdebug DLL found yet for PHP {php_version} ({}). Try PHP 8.1–8.5.",
+            if thread_safe { "TS" } else { "NTS" }
+        ));
+    };
+
+    let resp = client
+        .get(&url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed downloading Xdebug ({url}): {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Xdebug download failed with HTTP {}.", resp.status()));
+    }
+    let bytes = resp
+        .bytes()
+        .await
+        .map_err(|e| format!("Failed reading Xdebug DLL: {e}"))?;
+
+    let ext_dir = php_dir.join("ext");
+    fs::create_dir_all(&ext_dir).map_err(|e| format!("Failed creating ext/ dir: {e}"))?;
+    let dst_dll = ext_dir.join("php_xdebug.dll");
+    fs::write(&dst_dll, &bytes).map_err(|e| format!("Failed saving php_xdebug.dll: {e}"))?;
+
+    let cfg = crate::debug::XdebugConfig {
+        installed: true,
+        enabled: true,
+        mode: "debug,develop".into(),
+        client_port: 9003,
+        start_with_request: "trigger".into(),
+        output_dir: String::new(),
+    };
+    crate::debug::update_xdebug_config(php_dir, &cfg)?;
+
+    let php_exe = php_dir.join("php.exe");
+    let verified = if php_exe.is_file() {
+        crate::util::silent_cmd(&php_exe)
+            .arg("-v")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).to_ascii_lowercase().contains("xdebug"))
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    Ok(format!(
+        "Installed {dll_name} for PHP {php_version}{}.",
+        if verified { " and verified via php -v" } else { "" }
+    ))
 }
 
 /// Offline instant import: copies selected runtime categories from C:\laragon\bin (read-only)
@@ -2140,5 +2481,42 @@ mod tests {
         assert!(catalog_item_matches_list(&installed, &pma_522));
         assert!(!catalog_item_matches_list(&installed, &pma_523));
         assert!(!catalog_item_matches_list(&installed, &pma_60));
+    }
+
+    #[test]
+    fn computes_contiguous_download_ranges() {
+        let r = compute_download_ranges(100, 6);
+        assert_eq!(r.len(), 6);
+        assert_eq!(r.first().unwrap().0, 0);
+        assert_eq!(r.last().unwrap().1, 99);
+        for w in r.windows(2) {
+            assert_eq!(w[0].1 + 1, w[1].0);
+        }
+        assert!(compute_download_ranges(0, 6).is_empty());
+    }
+
+    #[test]
+    fn picks_best_xdebug_dll_for_php_version_and_mode() {
+        let html = r#"
+            <a href="/files/php_xdebug-3.6.0alpha1-8.4-nts-vs17-x86_64.dll">alpha</a>
+            <a href="/files/php_xdebug-3.5.3-8.4-nts-vs17-x86_64.dll">8.4 nts</a>
+            <a href="/files/php_xdebug-3.5.3-8.4-ts-vs17-x86_64.dll">8.4 ts</a>
+            <a href="/files/php_xdebug-3.4.0-8.4-nts-vs17-x86_64.dll">old</a>
+            <a href="/files/php_xdebug-3.5.3-8.3-ts-vs16-x86_64.dll">8.3 ts</a>
+        "#;
+        let (dll_nts, url_nts) =
+            pick_xdebug_dll_from_html(html, "8.4.5", false, "php-8.4.5-nts-Win32-vs17-x64")
+                .unwrap();
+        assert_eq!(dll_nts, "php_xdebug-3.5.3-8.4-nts-vs17-x86_64.dll");
+        assert_eq!(
+            url_nts,
+            "https://xdebug.org/files/php_xdebug-3.5.3-8.4-nts-vs17-x86_64.dll"
+        );
+        let (dll_ts, _) =
+            pick_xdebug_dll_from_html(html, "8.3.16", true, "php-8.3.16-Win32-vs16-x64").unwrap();
+        assert_eq!(dll_ts, "php_xdebug-3.5.3-8.3-ts-vs16-x86_64.dll");
+        assert!(
+            pick_xdebug_dll_from_html(html, "8.6.1", true, "php-8.6.1-Win32-vs18-x64").is_none()
+        );
     }
 }

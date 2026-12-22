@@ -1,4 +1,4 @@
-// NeoLocalServer v2.1.3 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
+// NeoLocalServer v2.1.4 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
@@ -7,9 +7,9 @@ const I18N = {
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
-    ctaDownloadHero: "Download v2.1.3",
+    ctaDownloadHero: "Download v2.1.4",
     ctaSource: "View Source",
-    heroEyebrow: "v2.1.3 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
+    heroEyebrow: "v2.1.4 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
     heroTitle: "Local servers,<br />machined for speed.",
     heroSub:
       "GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.26 MB setup, 0 WebView2 processes.",
@@ -188,9 +188,9 @@ const I18N = {
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
-    ctaDownloadHero: "دانلود نسخه 2.1.3",
+    ctaDownloadHero: "دانلود نسخه 2.1.4",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 2.1.3 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
+    heroEyebrow: "نسخه 2.1.4 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
     heroSub:
       "محیط توسعه کاملاً بومی با Rust خالص و موتور گرافیکی GPUI برای Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی — نصب‌کننده ۴.۲۶ مگابایتی بدون WebView2.",

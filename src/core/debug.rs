@@ -527,6 +527,18 @@ pub fn update_php_settings(php_dir: &Path, updates: &HashMap<String, String>) ->
 
 pub fn update_xdebug_config(php_dir: &Path, cfg: &XdebugConfig) -> Result<(), String> {
     let ini_path = php_dir.join("php.ini");
+    if !ini_path.is_file() {
+        let dev = php_dir.join("php.ini-development");
+        let prod = php_dir.join("php.ini-production");
+        if dev.is_file() {
+            fs::copy(&dev, &ini_path).map_err(|e| format!("Failed creating php.ini: {e}"))?;
+        } else if prod.is_file() {
+            fs::copy(&prod, &ini_path).map_err(|e| format!("Failed creating php.ini: {e}"))?;
+        } else {
+            fs::write(&ini_path, b"[PHP]\r\n")
+                .map_err(|e| format!("Failed creating php.ini: {e}"))?;
+        }
+    }
     let content = fs::read_to_string(&ini_path)
         .map_err(|e| format!("Failed to read php.ini: {e}"))?;
     backup_ini(&ini_path);
@@ -558,14 +570,34 @@ pub fn update_xdebug_config(php_dir: &Path, cfg: &XdebugConfig) -> Result<(), St
         out.push(line.to_string());
     }
 
-    let zend_line = if cfg.enabled {
-        "zend_extension=xdebug"
+    let ext_dir = php_dir.join("ext");
+    let dll_target = if ext_dir.join("php_xdebug.dll").is_file() {
+        Some(ext_dir.join("php_xdebug.dll"))
     } else {
-        ";zend_extension=xdebug"
+        fs::read_dir(&ext_dir).ok().and_then(|rd| {
+            rd.flatten().map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| {
+                        let low = n.to_ascii_lowercase();
+                        low.contains("xdebug") && low.ends_with(".dll")
+                    })
+                    .unwrap_or(false)
+            })
+        })
+    };
+    let zend_val = dll_target
+        .map(|p| format!("\"{}\"", crate::util::to_unix_slashes(&p)))
+        .unwrap_or_else(|| "xdebug".into());
+
+    let zend_line = if cfg.enabled {
+        format!("zend_extension={zend_val}")
+    } else {
+        format!(";zend_extension={zend_val}")
     };
     out.push(String::new());
     out.push("[xdebug]".into());
-    out.push(zend_line.into());
+    out.push(zend_line);
     out.push(format!("xdebug.mode={}", cfg.mode));
     out.push(format!("xdebug.client_port={}", cfg.client_port));
     out.push(format!("xdebug.start_with_request={}", cfg.start_with_request));

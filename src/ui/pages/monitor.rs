@@ -278,6 +278,29 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
 
     for svc in &app.services {
         let sm = m.and_then(|x| x.service_metrics.iter().find(|s| s.id == svc.id));
+        let active_ver: Option<String> = {
+            let list = match svc.id.as_str() {
+                "apache" => &app.discovery.apache,
+                "nginx" => &app.discovery.nginx,
+                "mysql" => &app.discovery.mysql,
+                "redis" => &app.discovery.redis,
+                "memcached" => &app.discovery.memcached,
+                "mailpit" => &app.discovery.mailpit,
+                "postgresql" => &app.discovery.postgresql,
+                "mongodb" => &app.discovery.mongodb,
+                _ => &[][..],
+            };
+            list.iter()
+                .find(|r| r.is_active)
+                .or_else(|| list.first())
+                .map(|r| r.version.clone())
+                .or_else(|| {
+                    svc.active_version
+                        .as_deref()
+                        .and_then(|s| s.split(|c: char| !c.is_ascii_digit() && c != '.').find(|p| p.contains('.')))
+                        .map(|s| s.to_string())
+                })
+        };
         let pid_str = svc
             .pid
             .map(|x| x.to_string())
@@ -320,6 +343,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 .text_color(p.text)
                                 .child(SharedString::from(svc.name.clone())),
                         )
+                        .when_some(active_ver, |el, ver| {
+                            el.child(
+                                div()
+                                    .px(px(5.5))
+                                    .py(px(1.5))
+                                    .rounded(px(5.))
+                                    .bg(p.elevated)
+                                    .border_1()
+                                    .border_color(p.border)
+                                    .font_family("JetBrains Mono")
+                                    .text_size(px(10.))
+                                    .text_color(p.muted)
+                                    .child(SharedString::from(format!("v{ver}"))),
+                            )
+                        })
                         .when(svc.running, |el| {
                             el.child(pill("LIVE", p.success_soft, p.success, p.success))
                         }),

@@ -857,6 +857,85 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 }
                             })
                             .child({
+                                let xd_busy = app.busy_actions.contains("xdebug");
+                                let xd_installed = app.php_ini.as_ref().map(|i| i.xdebug.installed).unwrap_or(false);
+                                let xd_enabled = app.php_ini.as_ref().map(|i| i.xdebug.enabled).unwrap_or(false);
+                                let xd_cfg_cur = app.php_ini.as_ref().map(|i| i.xdebug.clone());
+                                let pdir_xd = php_dir_cur.clone();
+                                let sel_rt = app.discovery.php.iter().find(|r| r.path == php_dir_cur);
+                                let xd_ver = sel_rt.map(|r| r.version.clone()).unwrap_or_default();
+                                let xd_ts = sel_rt.and_then(|r| r.thread_safe).unwrap_or(false);
+                                if xd_busy {
+                                    btn_loading("php-xdebug-btn", "Installing Xdebug…", app.anim_phase, false, p)
+                                        .py(px(5.5))
+                                        .into_any_element()
+                                } else if xd_installed && xd_enabled {
+                                    let cfg = xd_cfg_cur.unwrap();
+                                    div()
+                                        .id("php-xdebug-btn")
+                                        .px(px(10.))
+                                        .py(px(5.5))
+                                        .rounded(px(8.))
+                                        .cursor_pointer()
+                                        .bg(p.success_soft)
+                                        .border_1()
+                                        .border_color(p.success)
+                                        .text_color(p.success)
+                                        .text_size(px(12.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.))
+                                        .hover(move |s| s.opacity(0.88))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut next = cfg.clone();
+                                            next.enabled = false;
+                                            match debug::update_xdebug_config(Path::new(&pdir_xd), &next) {
+                                                Ok(_) => {
+                                                    this.reload_php_ini(cx);
+                                                    if this.services.iter().any(|s| (s.id == "apache" || s.id == "nginx") && s.running) {
+                                                        this.reload_web_async(cx);
+                                                    }
+                                                    this.push_toast(ToastKind::Info, "Disabled Xdebug.", cx);
+                                                }
+                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                            }
+                                        }))
+                                        .child(icon("check", 13., p.success))
+                                        .child("Xdebug")
+                                        .into_any_element()
+                                } else if xd_installed {
+                                    let cfg = xd_cfg_cur.unwrap();
+                                    btn_surface_icon("php-xdebug-btn", "bug", "Enable Xdebug", p)
+                                        .py(px(5.5))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            let mut next = cfg.clone();
+                                            next.enabled = true;
+                                            if next.mode.trim().is_empty() {
+                                                next.mode = "debug,develop".into();
+                                            }
+                                            match debug::update_xdebug_config(Path::new(&pdir_xd), &next) {
+                                                Ok(_) => {
+                                                    this.reload_php_ini(cx);
+                                                    if this.services.iter().any(|s| (s.id == "apache" || s.id == "nginx") && s.running) {
+                                                        this.reload_web_async(cx);
+                                                    }
+                                                    this.push_toast(ToastKind::Success, "Enabled Xdebug (port 9003).", cx);
+                                                }
+                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                                            }
+                                        }))
+                                        .into_any_element()
+                                } else {
+                                    btn_surface_icon("php-xdebug-btn", "download", "Install Xdebug", p)
+                                        .py(px(5.5))
+                                        .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                            this.install_xdebug_async(pdir_xd.clone(), xd_ver.clone(), xd_ts, cx);
+                                        }))
+                                        .into_any_element()
+                                }
+                            })
+                            .child({
                                 let pdir = php_dir_cur.clone();
                                 btn_surface_icon("php-apply-rec", "sparkles", "Recommended", p)
                                     .py(px(5.5))

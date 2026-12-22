@@ -50,6 +50,7 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
             render_confirm_delete_profile(app, &id, &name, &root_dir, cx)
         }
         ActiveModal::NewProfile => render_new_profile(app, cx),
+        ActiveModal::RenameProfile { id } => render_rename_profile(app, &id, cx),
         ActiveModal::NewBug => render_new_bug(app, cx),
         ActiveModal::TransferDatabases => render_transfer_databases(app, cx),
     };
@@ -338,15 +339,38 @@ fn render_stack_wizard(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(5.))
+                .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(prog.task.clone())),
+                        )
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.accent)
+                                .child(SharedString::from(format!("{}%", prog.percent))),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
                         .text_color(p.accent)
-                        .child(SharedString::from(format!(
-                            "{} ({}%)",
-                            prog.message, prog.percent
-                        ))),
+                        .child(SharedString::from(prog.message.clone())),
                 )
                 .child(progress_bar(prog.percent, p.accent, p)),
         );
@@ -1383,15 +1407,38 @@ fn render_add_runtime(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(5.))
+                .gap(px(4.))
                 .child(
                     div()
-                        .text_size(px(12.))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(SharedString::from(prog.task.clone())),
+                        )
+                        .child(
+                            div()
+                                .font_family("JetBrains Mono")
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.accent)
+                                .child(SharedString::from(format!("{}%", prog.percent))),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
                         .text_color(p.accent)
-                        .child(SharedString::from(format!(
-                            "{} ({}%)",
-                            prog.message, prog.percent
-                        ))),
+                        .child(SharedString::from(prog.message.clone())),
                 )
                 .child(progress_bar(prog.percent, p.accent, p)),
         );
@@ -3268,6 +3315,84 @@ fn render_transfer_databases(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpe
         icon_name: "arrow-left-right",
         title: "Transfer Databases Between Versions".into(),
         width_px: 650.0,
+        body: body.into_any_element(),
+        footer: Some(footer.into_any_element()),
+    }
+}
+
+fn render_rename_profile(app: &NeoApp, id: &str, cx: &mut Context<NeoApp>) -> ModalSpec {
+    let p = app.palette();
+    let pid = id.to_string();
+    let cur_root = app
+        .config
+        .profiles
+        .iter()
+        .find(|pr| pr.id == id)
+        .map(|pr| pr.root_dir.clone())
+        .unwrap_or_default();
+
+    let body = div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .text_size(px(11.5))
+                .text_color(p.muted)
+                .child("Display Name"),
+        )
+        .child(app.new_profile_name_input.clone())
+        .child(
+            div()
+                .font_family("JetBrains Mono")
+                .text_size(px(11.))
+                .text_color(p.muted)
+                .child(SharedString::from(cur_root)),
+        );
+
+    let footer = div()
+        .flex()
+        .justify_end()
+        .gap(px(8.))
+        .child(btn_surface("rp-cancel", "Cancel", p).on_click(cx.listener(
+            |this, _ev, _w, cx| {
+                this.active_modal = None;
+                cx.notify();
+            },
+        )))
+        .child(
+            btn_primary_icon("rp-save", "save", "Save Name", p).on_click(cx.listener(
+                move |this, _ev, _w, cx| {
+                    let new_name = this.new_profile_name_input.read(cx).value().trim().to_string();
+                    if new_name.is_empty() {
+                        this.push_toast(ToastKind::Error, "Profile name cannot be empty.", cx);
+                        return;
+                    }
+                    let mut cfg = this.core.get_config();
+                    if let Some(pr) = cfg.profiles.iter_mut().find(|x| x.id == pid) {
+                        pr.name = new_name.clone();
+                    }
+                    match this.core.save_config(cfg) {
+                        Ok(updated) => {
+                            this.config = updated;
+                            this.active_modal = None;
+                            this.push_toast(
+                                ToastKind::Success,
+                                format!("Renamed profile to '{new_name}'."),
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                        Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                    }
+                },
+            )),
+        );
+
+    ModalSpec {
+        icon_name: "file-text",
+        title: "Rename Profile".into(),
+        width_px: 440.0,
         body: body.into_any_element(),
         footer: Some(footer.into_any_element()),
     }

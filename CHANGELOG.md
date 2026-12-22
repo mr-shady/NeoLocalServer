@@ -2,6 +2,16 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.4] - 2026-12-23
+- **Multi-Connection Parallel Downloads (6× Range) & Live Queue Item Display**: Upgraded runtime downloads to use 6 parallel HTTP `Range` streams (with automatic single-stream fallback) plus real-time `MB/s` speed, and displayed the exact active queue item (`[i/N] Label`) above the progress bar in both **Runtime Installer** and **Setup Wizard**.
+- **1-Click Xdebug Installer & Toggle (`Runtimes → PHP → php.ini & Extensions`)**: Fetches the matching official Windows x64 Xdebug DLL (`TS`/`NTS`, `VS17`/`VS16`) from `xdebug.org`, writes `ext/php_xdebug.dll`, configures `[xdebug]` (port `9003`, `trigger` mode) with full DLL path, verifies via `php -v`, and lets you toggle Xdebug on/off with one click right next to **ionCube**.
+- **Editable Profile Names (`Settings → Profiles`)**: Added a `Rename` button and modal to edit profile display names anytime without touching files on disk.
+- **Synced Auto-Start on Individual Service Toggle**: Starting/stopping a service individually (e.g., `Memcached`, `Redis`, `Mailpit`) now automatically turns its `Auto-Start` setting on or off to match (`Start All` / `Stop All` leave your saved stack intact).
+- **Theme-Matched Native Windows Titlebar**: Dynamically tints the Windows caption bar & title text to match all 6 NeoLocalServer themes via `DwmSetWindowAttribute` on startup and theme switch.
+- **Cleaner Topbar & Sidebar Footer**: Converted `Hosts`, `Terminal`, and `WWW` topbar triggers to sleek icon-only buttons and moved clickable `LAN IP` right under `App RAM (Native)` in the bottom-left sidebar.
+- **Monitoring Service Versions**: Added compact version badges (e.g. `v2.4.72`, `v12.0.2`) beside each engine in **Monitoring → Services**.
+- **Upgraded `www/index.php` (`v2.4`) — Multi-Version phpMyAdmin & Phone LAN Access**: Fixed `$hasPma` detection to scan all `bin/phpmyadmin*` and `etc/apps/phpmyadmin*` folders (including v5.2.3 & v6.0-dev), and automatically switches project links to `http://<LAN-IP>/<site>/` when accessed from a phone on the local network (showing a `LAN Mode` badge).
+
 ## [2.1.3] - 2026-12-23
 - **Redesigned Runtime & Module Installer Modal**: Replaced the flat catalog list with a professional categorized two-pane installer (`CORE STACK`, `SERVICES`, `LANGUAGES` sidebar with installed-count & queued badges), an **Installed on This PC** summary card displaying every installed version (highlighting Active builds & TS/NTS mode), and a clean **Available to Install** list with checkboxes, release badges (`LTS`, `Rolling`, `Snapshot`, `Recommended`), and `All Runtimes` grouped headers.
 - **Expanded Live Online Runtime Catalog & Versioned phpMyAdmin Installs**:

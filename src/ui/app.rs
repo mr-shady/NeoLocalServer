@@ -25,7 +25,7 @@ use crate::ui::pages;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
 use crate::ui::widgets::{
-    animated_icon, brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, indeterminate_bar,
+    animated_icon, brand_icon, btn_accent_soft, icon, icon_btn, indeterminate_bar,
     set_icon_hovered, spinner_canvas, status_dot,
 };
 use gpui::{
@@ -95,6 +95,7 @@ pub enum ActiveModal {
     ConfirmDeleteRuntime { category: String, folder_name: String, path: String },
     ConfirmDeleteProfile { id: String, name: String, root_dir: String },
     NewProfile,
+    RenameProfile { id: String },
     NewBug,
     TransferDatabases,
 }
@@ -944,6 +945,40 @@ impl NeoApp {
         });
     }
 
+    pub fn install_xdebug_async(
+        &mut self,
+        php_dir: String,
+        version: String,
+        thread_safe: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy_actions.contains("xdebug") {
+            return;
+        }
+        self.busy_actions.insert("xdebug".into());
+        self.busy_label = Some(format!("Installing Xdebug for PHP {version}…"));
+        self.animating_flag.store(true, Ordering::Relaxed);
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        runtime().spawn(async move {
+            let res =
+                runtime_installer::install_xdebug_for_php(Path::new(&php_dir), &version, thread_safe)
+                    .await;
+            let mut lock = q.lock().unwrap();
+            lock.push(BgMsg::ActionDone("xdebug".into()));
+            lock.push(BgMsg::ClearBusy);
+            match res {
+                Ok(msg) => {
+                    let _ = core.reload_running_web_server();
+                    lock.push(BgMsg::Toast(ToastKind::Success, msg));
+                    lock.push(BgMsg::RefreshAll);
+                }
+                Err(e) => lock.push(BgMsg::Toast(ToastKind::Error, e)),
+            }
+        });
+    }
+
     pub fn navigate(&mut self, page: Page, cx: &mut Context<Self>) {
         self.active_page = page;
         self.open_dropdown = None;
@@ -1003,6 +1038,13 @@ impl NeoApp {
             }
         })
         .detach();
+
+        // Apply theme colors to the native Windows titlebar once the HWND is registered.
+        let init_theme = self.config.theme.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            crate::ui::theme::apply_windows_titlebar_theme(&init_theme);
+        });
 
         // Zero-idle-CPU animation ticker: uses a lock-free AtomicBool (NEVER `read_with`!)
         // so it can never panic with `RefCell already mutably borrowed` during Win32/COM calls.
@@ -1648,7 +1690,38 @@ impl NeoApp {
                     services::start_service(&service_id, &profile, &mut running)
                 }
             };
+            let updated_cfg = if res.is_ok() {
+                let mut cfg = core.get_config();
+                let entry = cfg
+                    .active_profile_mut()
+                    .services
+                    .entry(service_id.clone())
+                    .or_insert(crate::core::config::ServicePortConfig {
+                        enabled: !is_running,
+                        port: match service_id.as_str() {
+                            "apache" => 80,
+                            "nginx" => 8080,
+                            "mysql" => 3306,
+                            "redis" => 6379,
+                            "memcached" => 11211,
+                            "mailpit" => 1025,
+                            "postgresql" => 5432,
+                            "mongodb" => 27017,
+                            _ => 80,
+                        },
+                        ssl_port: None,
+                        ssl_enabled: false,
+                        ui_port: None,
+                    });
+                entry.enabled = !is_running;
+                core.save_config(cfg).ok()
+            } else {
+                None
+            };
             let mut lock = q.lock().unwrap();
+            if let Some(new_cfg) = updated_cfg {
+                lock.push(BgMsg::ConfigUpdated(new_cfg));
+            }
             lock.push(BgMsg::ServiceBusyDone(service_id));
             lock.push(BgMsg::ClearBusy);
             match res {
@@ -2460,13 +2533,20 @@ impl NeoApp {
         runtime().spawn(async move {
             let mut installed_count = 0usize;
             let mut last_err: Option<String> = None;
-            for item in items {
+            let total_items = items.len();
+            for (idx, item) in items.into_iter().enumerate() {
                 if core.cancel_install.load(std::sync::atomic::Ordering::SeqCst) {
                     last_err = Some("Installation cancelled.".into());
                     break;
                 }
+                let display_task = if total_items > 1 {
+                    format!("[{}/{}] {}", idx + 1, total_items, item.label)
+                } else {
+                    item.label.clone()
+                };
                 let mut profile = core.active_profile();
                 let q_prog = Arc::clone(&q);
+                let task_lbl = display_task.clone();
                 match runtime_installer::download_and_install_runtime(
                     &profile,
                     &item.id,
@@ -2474,7 +2554,8 @@ impl NeoApp {
                     &item.url,
                     &item.folder_name,
                     &core.cancel_install,
-                    move |prog| {
+                    move |mut prog| {
+                        prog.task = task_lbl.clone();
                         q_prog.lock().unwrap().push(BgMsg::InstallProgress(prog));
                     },
                 )
@@ -3153,6 +3234,46 @@ impl NeoApp {
                                     .child(SharedString::from(app_ram)),
                             ),
                     )
+                    .child({
+                        let lan_ip = self
+                            .metrics
+                            .as_ref()
+                            .map(|m| m.lan_ip.clone())
+                            .unwrap_or_else(|| "127.0.0.1".into());
+                        let ip_copy = lan_ip.clone();
+                        div()
+                            .id("sidebar-lan-ip")
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .cursor_pointer()
+                            .rounded(px(5.))
+                            .py(px(1.))
+                            .hover(move |s| s.bg(p.hover))
+                            .on_click(cx.listener(move |this, _ev, _w, cx| {
+                                this.copy_text(ip_copy.clone(), "LAN IP", cx);
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child("LAN IP"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.))
+                                    .child(
+                                        div()
+                                            .font_family("JetBrains Mono")
+                                            .text_size(px(11.))
+                                            .text_color(p.text_secondary)
+                                            .child(SharedString::from(lan_ip)),
+                                    )
+                                    .child(icon("copy", 10.5, p.muted)),
+                            )
+                    })
                     .child(
                         div()
                             .font_family("JetBrains Mono")
@@ -3183,11 +3304,6 @@ impl NeoApp {
                 format!("PHP {}{}", r.version, ts)
             })
             .unwrap_or_else(|| "No PHP".into());
-        let lan_ip = self
-            .metrics
-            .as_ref()
-            .map(|m| m.lan_ip.clone())
-            .unwrap_or_else(|| "127.0.0.1".into());
         let has_update = self
             .update_info
             .as_ref()
@@ -3260,72 +3376,31 @@ impl NeoApp {
                     .child(if pma_installed { "phpMyAdmin" } else { "Install pMA" }),
             );
 
-        if !compact_top {
-            let ip_copy = lan_ip.clone();
-            right = right
-                .child(
-                    btn_small_icon("top-lan-ip", "copy", SharedString::from(lan_ip), p)
-                        .font_family("JetBrains Mono")
-                        .on_click(cx.listener(move |this, _ev, _w, cx| {
-                            this.copy_text(ip_copy.clone(), "LAN IP", cx);
-                        })),
-                )
-                .child(
-                    btn_small_icon("top-hosts", "file-text", "Hosts", p).on_click(cx.listener(
-                        |this, _ev, _w, cx| {
-                            this.active_modal = Some(ActiveModal::Hosts);
-                            this.load_hosts_async();
-                            cx.notify();
-                        },
-                    )),
-                )
-                .child(
-                    btn_small_icon("top-term", "terminal", "Terminal", p).on_click(cx.listener(
-                        |this, _ev, _w, cx| {
-                            let prof = this.core.active_profile();
-                            if let Err(e) = services::open_terminal_with_env(&prof, None) {
-                                this.push_toast(ToastKind::Error, e, cx);
-                            }
-                        },
-                    )),
-                )
-                .child(
-                    btn_small_icon("top-www", "folder-open", "WWW", p).on_click(cx.listener(
-                        |this, _ev, _w, cx| {
-                            let prof = this.core.active_profile();
-                            if let Err(e) = open_in_explorer(&prof.document_root) {
-                                this.push_toast(ToastKind::Error, e, cx);
-                            }
-                        },
-                    )),
-                );
-        } else {
-            // Compact icon-only secondary triggers on narrow windows so nothing ever clips
-            right = right
-                .child(icon_btn("top-hosts", "file-text", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
-                        this.active_modal = Some(ActiveModal::Hosts);
-                        this.load_hosts_async();
-                        cx.notify();
-                    },
-                )))
-                .child(icon_btn("top-term", "terminal", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
-                        let prof = this.core.active_profile();
-                        if let Err(e) = services::open_terminal_with_env(&prof, None) {
-                            this.push_toast(ToastKind::Error, e, cx);
-                        }
-                    },
-                )))
-                .child(icon_btn("top-www", "folder-open", p).on_click(cx.listener(
-                    |this, _ev, _w, cx| {
-                        let prof = this.core.active_profile();
-                        if let Err(e) = open_in_explorer(&prof.document_root) {
-                            this.push_toast(ToastKind::Error, e, cx);
-                        }
-                    },
-                )));
-        }
+        // Icon-only Hosts, Terminal, and WWW quick triggers (LAN IP moved under App RAM in sidebar)
+        right = right
+            .child(icon_btn("top-hosts", "file-text", p).on_click(cx.listener(
+                |this, _ev, _w, cx| {
+                    this.active_modal = Some(ActiveModal::Hosts);
+                    this.load_hosts_async();
+                    cx.notify();
+                },
+            )))
+            .child(icon_btn("top-term", "terminal", p).on_click(cx.listener(
+                |this, _ev, _w, cx| {
+                    let prof = this.core.active_profile();
+                    if let Err(e) = services::open_terminal_with_env(&prof, None) {
+                        this.push_toast(ToastKind::Error, e, cx);
+                    }
+                },
+            )))
+            .child(icon_btn("top-www", "folder-open", p).on_click(cx.listener(
+                |this, _ev, _w, cx| {
+                    let prof = this.core.active_profile();
+                    if let Err(e) = open_in_explorer(&prof.document_root) {
+                        this.push_toast(ToastKind::Error, e, cx);
+                    }
+                },
+            )));
 
         div()
             .h(px(54.))
