@@ -105,9 +105,10 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
         );
     }
 
-    // 2. Laragon Zero-Copy Link banner (only when unlinked Laragon exists)
+    // 2. Laragon Zero-Copy Link banner (only when unlinked Laragon exists and not dismissed)
     if let Some(ref laragon_path) = app.laragon_detected {
-        if profile.linked_from.is_none()
+        if !app.config.dismiss_laragon_banner
+            && profile.linked_from.is_none()
             && !profile.root_dir.eq_ignore_ascii_case(laragon_path)
         {
             let lpath = laragon_path.clone();
@@ -182,6 +183,18 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                             Err(e) => this.push_toast(ToastKind::Error, e, cx),
                                         }
                                     })),
+                            )
+                            .child(
+                                icon_btn("dash-dismiss-laragon", "x", p).on_click(cx.listener(
+                                    |this, _ev, _w, cx| {
+                                        let mut c = this.core.get_config();
+                                        c.dismiss_laragon_banner = true;
+                                        if let Ok(saved) = this.core.save_config(c) {
+                                            this.config = saved;
+                                        }
+                                        cx.notify();
+                                    },
+                                )),
                             ),
                     ),
             );

@@ -1,10 +1,109 @@
 use crate::ui::assets::brand_asset_path;
 use crate::ui::theme::{site_avatar_colors, stack_badge_colors, Palette};
 use gpui::{
-    canvas, div, fill, img, prelude::*, px, rgba, svg, Bounds, Div, FontWeight, HighlightStyle,
-    Hsla, ObjectFit, PathBuilder, Point, SharedString, Stateful, StyledText, Svg,
+    canvas, div, ease_out_quint, fill, img, point, prelude::*, px, radians, rgba, size, svg,
+    Animation, AnimationExt, AnyElement, Bounds, Div, ElementId, FontWeight, HighlightStyle, Hsla,
+    ObjectFit, PathBuilder, Point, SharedString, Stateful, StyledText, Svg, Transformation,
 };
 use qrcode::{Color as QrColor, QrCode};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+static HOVERED_ICON_KEY: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn hovered_icon_store() -> &'static Mutex<Option<String>> {
+    HOVERED_ICON_KEY.get_or_init(|| Mutex::new(None))
+}
+
+pub fn set_icon_hovered(key: &str, hovered: bool) -> bool {
+    let mut guard = hovered_icon_store().lock().unwrap();
+    if hovered {
+        if guard.as_deref() == Some(key) {
+            return false;
+        }
+        *guard = Some(key.to_string());
+        true
+    } else if guard.as_deref() == Some(key) {
+        *guard = None;
+        true
+    } else {
+        false
+    }
+}
+
+pub fn is_icon_hovered(key: &str) -> bool {
+    hovered_icon_store().lock().unwrap().as_deref() == Some(key)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IconMotion {
+    Spin,
+    SpinQuarter,
+    SpinReverse,
+    NudgeUpRight,
+    BounceDown,
+    Wiggle,
+    SlideRight,
+    ScalePop,
+}
+
+pub fn motion_for_icon(name: &str) -> IconMotion {
+    match name {
+        "refresh-cw" | "settings" => IconMotion::Spin,
+        "x" => IconMotion::SpinQuarter,
+        "rotate-ccw" => IconMotion::SpinReverse,
+        "external-link" => IconMotion::NudgeUpRight,
+        "download" | "folder-down" => IconMotion::BounceDown,
+        "trash-2" | "bug" | "shield-alert" => IconMotion::Wiggle,
+        "play" | "arrow-left-right" | "terminal" => IconMotion::SlideRight,
+        _ => IconMotion::ScalePop,
+    }
+}
+
+pub fn icon_hover_transform(motion: IconMotion, delta: f32) -> Transformation {
+    let d = delta.clamp(0.0, 1.0);
+    match motion {
+        IconMotion::Spin => Transformation::rotate(radians(d * std::f32::consts::TAU)),
+        IconMotion::SpinQuarter => Transformation::rotate(radians(d * std::f32::consts::FRAC_PI_2)),
+        IconMotion::SpinReverse => Transformation::rotate(radians(-d * std::f32::consts::TAU)),
+        IconMotion::NudgeUpRight => {
+            let pop = (d * std::f32::consts::PI).sin();
+            Transformation::translate(point(px(2.0 * pop), px(-2.0 * pop)))
+                .with_scaling(size(1.0 + 0.08 * pop, 1.0 + 0.08 * pop))
+        }
+        IconMotion::BounceDown => {
+            let hop = (d * std::f32::consts::PI).sin();
+            Transformation::translate(point(px(0.0), px(2.4 * hop)))
+        }
+        IconMotion::Wiggle => {
+            let sway = (d * std::f32::consts::TAU * 1.5).sin() * (1.0 - d * 0.45);
+            Transformation::rotate(radians(sway * 0.28))
+        }
+        IconMotion::SlideRight => {
+            let nudge = (d * std::f32::consts::PI).sin();
+            Transformation::translate(point(px(2.2 * nudge), px(0.0)))
+        }
+        IconMotion::ScalePop => {
+            let pop = 1.0 + 0.16 * (d * std::f32::consts::PI).sin();
+            Transformation::scale(size(pop, pop))
+        }
+    }
+}
+
+/// GPU-native hover-animated Lucide icon (0 CPU / 0 FPS when not hovered).
+pub fn animated_icon(hover_key: &str, name: &str, size_px: f32, color: Hsla) -> AnyElement {
+    if !is_icon_hovered(hover_key) {
+        return icon(name, size_px, color).into_any_element();
+    }
+    let motion = motion_for_icon(name);
+    icon(name, size_px, color)
+        .with_animation(
+            SharedString::from(format!("ianim-{hover_key}")),
+            Animation::new(Duration::from_millis(360)).with_easing(ease_out_quint()),
+            move |s, d| s.with_transformation(icon_hover_transform(motion, d)),
+        )
+        .into_any_element()
+}
 
 /// Crisp monochrome Lucide vector icon rendered at exact target device pixels via GPUI's native SVG pipeline.
 pub fn icon(name: &str, size_px: f32, color: Hsla) -> Svg {
@@ -76,13 +175,21 @@ pub fn card(p: Palette) -> Div {
 
 /// Primary solid button with crisp Lucide icon: keeps high-contrast accent_text on both default & hover states.
 pub fn btn_primary_icon(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .px(px(13.))
         .py(px(7.))
         .rounded(px(8.))
@@ -98,7 +205,7 @@ pub fn btn_primary_icon(
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.accent_hover))
         .active(move |s| s.opacity(0.86))
-        .child(icon(ico, 14., p.accent_text))
+        .child(animated_icon(&hkey, ico, 14., p.accent_text))
         .child(label.into())
 }
 
@@ -281,13 +388,21 @@ pub fn btn_surface(
 }
 
 pub fn btn_surface_icon(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .px(px(11.))
         .py(px(6.5))
         .rounded(px(8.))
@@ -305,19 +420,27 @@ pub fn btn_surface_icon(
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
         .active(move |s| s.opacity(0.84))
-        .child(icon(ico, 13.5, p.text_secondary))
+        .child(animated_icon(&hkey, ico, 13.5, p.text_secondary))
         .child(label.into())
 }
 
 /// Soft accent button: hover deepens the translucent accent tint (NEVER fills solid p.accent behind p.accent text!).
 pub fn btn_accent_soft(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .px(px(10.5))
         .py(px(5.5))
         .rounded(px(8.))
@@ -335,19 +458,27 @@ pub fn btn_accent_soft(
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.accent_soft_hover))
         .active(move |s| s.opacity(0.84))
-        .child(icon(ico, 13.5, p.accent))
+        .child(animated_icon(&hkey, ico, 13.5, p.accent))
         .child(label.into())
 }
 
 /// Danger button with icon: hover deepens the translucent danger tint so danger text stays 100% legible in GPUI.
 pub fn btn_danger_icon(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .px(px(10.))
         .py(px(6.))
         .rounded(px(8.))
@@ -365,18 +496,26 @@ pub fn btn_danger_icon(
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.danger_soft_hover))
         .active(move |s| s.opacity(0.84))
-        .child(icon(ico, 13.5, p.danger))
+        .child(animated_icon(&hkey, ico, 13.5, p.danger))
         .child(label.into())
 }
 
 pub fn btn_small_icon(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     label: impl Into<SharedString>,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .px(px(8.5))
         .py(px(4.5))
         .rounded(px(6.5))
@@ -394,17 +533,25 @@ pub fn btn_small_icon(
         .whitespace_nowrap()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
         .active(move |s| s.opacity(0.84))
-        .child(icon(ico, 13., p.text_secondary))
+        .child(animated_icon(&hkey, ico, 13., p.text_secondary))
         .child(label.into())
 }
 
 pub fn icon_btn(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .w(px(27.))
         .h(px(26.))
         .rounded(px(6.5))
@@ -416,16 +563,24 @@ pub fn icon_btn(
         .items_center()
         .justify_center()
         .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
-        .child(icon(ico, 13.5, p.text_secondary))
+        .child(animated_icon(&hkey, ico, 13.5, p.text_secondary))
 }
 
 pub fn icon_btn_danger(
-    id: impl Into<gpui::ElementId>,
+    id: impl Into<ElementId>,
     ico: &str,
     p: Palette,
 ) -> Stateful<Div> {
+    let el_id: ElementId = id.into();
+    let hkey = format!("{el_id:?}");
+    let hkey_cb = hkey.clone();
     div()
-        .id(id)
+        .id(el_id)
+        .on_hover(move |hovered, window, _cx| {
+            if set_icon_hovered(&hkey_cb, *hovered) {
+                window.refresh();
+            }
+        })
         .w(px(27.))
         .h(px(26.))
         .rounded(px(6.5))
@@ -437,7 +592,7 @@ pub fn icon_btn_danger(
         .items_center()
         .justify_center()
         .hover(move |s| s.bg(p.danger_soft_hover))
-        .child(icon(ico, 13.5, p.danger))
+        .child(animated_icon(&hkey, ico, 13.5, p.danger))
 }
 
 pub fn toggle_switch(id: impl Into<gpui::ElementId>, checked: bool, p: Palette) -> Stateful<Div> {
@@ -834,5 +989,29 @@ mod tests {
         assert_eq!(ranges[0].1, MdKind::Bold);
         assert_eq!(&plain[ranges[1].0.clone()], "netstat.exe");
         assert_eq!(ranges[1].1, MdKind::Code);
+    }
+
+    #[test]
+    fn hover_icon_state_and_motion_mapping() {
+        assert_eq!(motion_for_icon("refresh-cw"), IconMotion::Spin);
+        assert_eq!(motion_for_icon("settings"), IconMotion::Spin);
+        assert_eq!(motion_for_icon("x"), IconMotion::SpinQuarter);
+        assert_eq!(motion_for_icon("rotate-ccw"), IconMotion::SpinReverse);
+        assert_eq!(motion_for_icon("external-link"), IconMotion::NudgeUpRight);
+        assert_eq!(motion_for_icon("download"), IconMotion::BounceDown);
+        assert_eq!(motion_for_icon("trash-2"), IconMotion::Wiggle);
+        assert_eq!(motion_for_icon("terminal"), IconMotion::SlideRight);
+        assert_eq!(motion_for_icon("database"), IconMotion::ScalePop);
+
+        assert!(set_icon_hovered("test-icon-a", true));
+        assert!(!set_icon_hovered("test-icon-a", true));
+        assert!(is_icon_hovered("test-icon-a"));
+        assert!(set_icon_hovered("test-icon-b", true));
+        assert!(!is_icon_hovered("test-icon-a"));
+        assert!(is_icon_hovered("test-icon-b"));
+        assert!(!set_icon_hovered("test-icon-a", false));
+        assert!(is_icon_hovered("test-icon-b"));
+        assert!(set_icon_hovered("test-icon-b", false));
+        assert!(!is_icon_hovered("test-icon-b"));
     }
 }

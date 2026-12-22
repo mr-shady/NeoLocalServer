@@ -598,6 +598,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub setup_wizard_completed: bool,
     #[serde(default)]
+    pub dismiss_laragon_banner: bool,
+    #[serde(default)]
     pub config_version: u32,
 }
 
@@ -615,6 +617,7 @@ impl Default for AppConfig {
             auto_check_updates: true,
             last_seen_version: None,
             setup_wizard_completed: false,
+            dismiss_laragon_banner: false,
             config_version: 2,
         }
     }
@@ -1247,5 +1250,19 @@ mod tests {
         assert_eq!(normalize_theme("titanium"), "titanium");
         assert_eq!(normalize_theme("paper"), "paper");
         assert_eq!(normalize_theme("unknown"), "cobalt");
+    }
+
+    #[test]
+    fn dismiss_laragon_banner_defaults_false_and_persists() {
+        let legacy_json = r#"{"active_profile_id":"default","profiles":[]}"#;
+        let parsed: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert!(!parsed.dismiss_laragon_banner);
+
+        let mut cfg = AppConfig::default();
+        assert!(!cfg.dismiss_laragon_banner);
+        cfg.dismiss_laragon_banner = true;
+        let roundtrip: AppConfig =
+            serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(roundtrip.dismiss_laragon_banner);
     }
 }

@@ -147,12 +147,21 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 ),
                         )
                         .when(inv.db_engine_running, |el| {
-                            el.child(pill(
-                                "Stop source DB before full copy",
-                                p.warning_soft,
-                                p.warning,
-                                p.warning,
-                            ))
+                            if app.migration_db_mode != "raw_copy" {
+                                el.child(pill(
+                                    "Live SQL Dump Ready (no downtime)",
+                                    p.success_soft,
+                                    p.success,
+                                    p.success,
+                                ))
+                            } else {
+                                el.child(pill(
+                                    "Raw copy will stop source DB first",
+                                    p.warning_soft,
+                                    p.warning,
+                                    p.warning,
+                                ))
+                            }
                         }),
                 )
                 .child(
@@ -424,6 +433,124 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         .child(lbl)
                 })),
         );
+
+        if app.migration_include_databases {
+            let is_sql = app.migration_db_mode != "raw_copy";
+            cfg_card = cfg_card.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.text_secondary)
+                            .child("Database Transfer Method"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .id("mig-dbmode-sql")
+                                    .flex_1()
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .rounded(px(9.))
+                                    .cursor_pointer()
+                                    .bg(if is_sql { p.success_soft } else { p.elevated })
+                                    .border_1()
+                                    .border_color(if is_sql { p.success } else { p.border })
+                                    .hover(move |s| {
+                                        if is_sql {
+                                            s.bg(p.success_soft)
+                                        } else {
+                                            s.bg(p.hover)
+                                        }
+                                    })
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.migration_db_mode = "sql_dump".into();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(icon(
+                                                "database",
+                                                13.5,
+                                                if is_sql { p.success } else { p.muted },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if is_sql { p.success } else { p.text })
+                                                    .child("SQL Dump & Import (Recommended)"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .mt(px(2.))
+                                            .child("Clean mysqldump per database — zero locked files, cross-version safe, keeps .sql backups."),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("mig-dbmode-raw")
+                                    .flex_1()
+                                    .px(px(12.))
+                                    .py(px(9.))
+                                    .rounded(px(9.))
+                                    .cursor_pointer()
+                                    .bg(if !is_sql { p.warning_soft } else { p.elevated })
+                                    .border_1()
+                                    .border_color(if !is_sql { p.warning } else { p.border })
+                                    .hover(move |s| {
+                                        if !is_sql {
+                                            s.bg(p.warning_soft)
+                                        } else {
+                                            s.bg(p.hover)
+                                        }
+                                    })
+                                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                                        this.migration_db_mode = "raw_copy".into();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.))
+                                            .child(icon(
+                                                "hard-drive",
+                                                13.5,
+                                                if !is_sql { p.warning } else { p.muted },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_size(px(12.5))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(if !is_sql { p.warning } else { p.text })
+                                                    .child("Raw data/ Copy"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(p.muted)
+                                            .mt(px(2.))
+                                            .child("Auto-stops source DB and copies raw InnoDB/MyISAM files (faster for huge DBs, same version only)."),
+                                    ),
+                            ),
+                    ),
+            );
+        }
     }
 
     if let Some(ref prog) = app.migration_progress {
@@ -581,6 +708,22 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             sum.mode, sum.items_copied, sum.skipped
                         ))),
                 )
+                .when(sum.databases_migrated > 0, |el| {
+                    el.child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.success)
+                            .child(SharedString::from(format!(
+                                "Databases migrated cleanly: {} database(s){}",
+                                sum.databases_migrated,
+                                sum.dump_dir
+                                    .as_ref()
+                                    .map(|d| format!(" • Backup saved in {d}"))
+                                    .unwrap_or_default()
+                            ))),
+                    )
+                })
                 .when_some(sum.warning.clone(), |el, w| {
                     el.child(div().text_size(px(12.)).text_color(p.warning).child(SharedString::from(w)))
                 }),

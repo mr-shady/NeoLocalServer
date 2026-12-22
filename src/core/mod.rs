@@ -182,6 +182,69 @@ impl CoreState {
         Ok(cfg.clone())
     }
 
+    /// Reuses an existing profile matching the same normalized root_dir + linked_from
+    /// so repeated migrations never create duplicate profile entries.
+    pub fn upsert_migrated_profile(&self, profile: Profile) -> Profile {
+        let mut cfg = self.config.lock().unwrap();
+        let active = upsert_migrated_profile_in_cfg(&mut cfg, profile);
+        let _ = cfg.save();
+        active
+    }
+
+    /// Gracefully stops any external Apache/Nginx/MariaDB/MySQL listening on the active
+    /// profile's configured ports whose executable lives outside the active profile's root_dir.
+    pub fn stop_external_web_and_db_for_profile_switch(&self) {
+        let prof = self.active_profile();
+        let root_norm = prof
+            .root_dir
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
+        let mut ports = Vec::new();
+        for sid in ["apache", "nginx", "mysql"] {
+            if let Some(sc) = prof.services.get(sid) {
+                if sc.enabled {
+                    ports.push(sc.port);
+                    if sc.ssl_enabled {
+                        if let Some(sp) = sc.ssl_port {
+                            ports.push(sp);
+                        }
+                    }
+                }
+            }
+        }
+        if ports.is_empty() {
+            return;
+        }
+        for (_, pid) in monitor::get_listening_pids_for_ports(&ports) {
+            let Some(exe) = monitor::resolve_process_exe_path(pid) else {
+                continue;
+            };
+            let exe_norm = exe.replace('/', "\\").to_ascii_lowercase();
+            if exe_norm.starts_with(&root_norm) {
+                continue;
+            }
+            let fname = Path::new(&exe_norm)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if fname.contains("httpd")
+                || fname.contains("nginx")
+                || fname.contains("mysqld")
+                || fname.contains("mariadbd")
+            {
+                let _ = monitor::kill_pid_safely(pid);
+            }
+        }
+        let start = std::time::Instant::now();
+        while start.elapsed() < std::time::Duration::from_secs(3) {
+            if monitor::get_listening_pids_for_ports(&ports).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    }
+
     pub fn link_laragon_folder(&self, path: &str) -> Result<AppConfig, String> {
         let p = Path::new(path);
         if !p.is_dir() {
@@ -851,9 +914,58 @@ pub fn seed_bundled_runtimes_if_empty(profile: &Profile) {
     }
 }
 
+pub fn upsert_migrated_profile_in_cfg(cfg: &mut AppConfig, profile: Profile) -> Profile {
+    let norm = |s: &str| s.replace('\\', "/").trim_end_matches('/').to_ascii_lowercase();
+    let target_root = norm(&profile.root_dir);
+    if let Some(existing) = cfg
+        .profiles
+        .iter_mut()
+        .find(|p| norm(&p.root_dir) == target_root && p.linked_from == profile.linked_from)
+    {
+        existing.name = profile.name;
+        existing.document_root = profile.document_root;
+        existing.data_dir = profile.data_dir;
+        existing.active_versions = profile.active_versions;
+        existing.active_phpmyadmin = profile.active_phpmyadmin;
+        let id = existing.id.clone();
+        let out = existing.clone();
+        cfg.active_profile_id = id;
+        return out;
+    }
+    let id = profile.id.clone();
+    cfg.active_profile_id = id;
+    cfg.profiles.push(profile.clone());
+    profile
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upsert_migrated_profile_deduplicates_same_root() {
+        let mut cfg = AppConfig::default();
+        cfg.profiles.clear();
+
+        let mut p1 = Profile::default_standalone();
+        p1.id = "migrated-111".into();
+        p1.name = "LocalServer".into();
+        p1.root_dir = r"C:\NeoLocalServer".into();
+        let r1 = upsert_migrated_profile_in_cfg(&mut cfg, p1);
+        assert_eq!(cfg.profiles.len(), 1);
+        assert_eq!(r1.id, "migrated-111");
+
+        let mut p2 = Profile::default_standalone();
+        p2.id = "migrated-222".into();
+        p2.name = "LocalServer".into();
+        p2.root_dir = "c:/NeoLocalServer/".into();
+        p2.active_versions.php = Some("php-8.4.5".into());
+        let r2 = upsert_migrated_profile_in_cfg(&mut cfg, p2);
+        assert_eq!(cfg.profiles.len(), 1);
+        assert_eq!(r2.id, "migrated-111");
+        assert_eq!(cfg.active_profile_id, "migrated-111");
+        assert_eq!(cfg.profiles[0].active_versions.php.as_deref(), Some("php-8.4.5"));
+    }
 
     #[test]
     fn phpmyadmin_url_handles_v5_and_v6_public_entrypoint() {

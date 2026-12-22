@@ -46,6 +46,9 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
             folder_name,
             path,
         } => render_confirm_delete_runtime(app, &category, &folder_name, &path, cx),
+        ActiveModal::ConfirmDeleteProfile { id, name, root_dir } => {
+            render_confirm_delete_profile(app, &id, &name, &root_dir, cx)
+        }
         ActiveModal::NewProfile => render_new_profile(app, cx),
         ActiveModal::NewBug => render_new_bug(app, cx),
     };
@@ -2063,6 +2066,87 @@ fn render_confirm_delete_runtime(
                         }))
                         .into_any_element()
                 })
+                .into_any_element(),
+        ),
+    }
+}
+
+fn render_confirm_delete_profile(
+    app: &NeoApp,
+    id: &str,
+    name: &str,
+    root_dir: &str,
+    cx: &mut Context<NeoApp>,
+) -> ModalSpec {
+    let p = app.palette();
+    let id_owned = id.to_string();
+    let name_owned = name.to_string();
+    ModalSpec {
+        icon_name: "trash-2",
+        title: "Delete Workspace Profile".into(),
+        width_px: 440.0,
+        body: div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text)
+                    .child(SharedString::from(format!(
+                        "Remove profile '{name}' from NeoLocalServer?"
+                    ))),
+            )
+            .child(
+                div()
+                    .px(px(11.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.input_bg)
+                    .border_1()
+                    .border_color(p.border)
+                    .font_family("JetBrains Mono")
+                    .text_size(px(11.5))
+                    .text_color(p.text)
+                    .child(SharedString::from(root_dir.to_string())),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(p.muted)
+                    .child("Only the profile entry in config.json is removed. Your project files, runtimes, and databases on disk will NOT be deleted."),
+            )
+            .into_any_element(),
+        footer: Some(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(btn_surface("cd-pr-no", "Cancel", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        this.active_modal = None;
+                        cx.notify();
+                    },
+                )))
+                .child(
+                    btn_danger_icon("cd-pr-yes", "trash-2", "Delete Profile", p).on_click(
+                        cx.listener(move |this, _ev, _w, cx| {
+                            match this.core.delete_profile(&id_owned) {
+                                Ok(new_cfg) => {
+                                    this.config = new_cfg;
+                                    this.active_modal = None;
+                                    this.push_toast(
+                                        ToastKind::Info,
+                                        format!("Removed profile '{name_owned}'."),
+                                        cx,
+                                    );
+                                    this.refresh_all(cx);
+                                }
+                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
+                            }
+                        }),
+                    ),
+                )
                 .into_any_element(),
         ),
     }

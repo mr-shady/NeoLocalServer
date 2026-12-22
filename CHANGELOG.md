@@ -2,6 +2,13 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.0] - 2026-12-22
+- **Logical SQL Dump & Import Migration (Zero Locked Files)**: Upgraded **Migration Wizard → Safe Full Copy (Standalone)** to default to clean per-database **`mariadb-dump` / `mysqldump` + streaming SQL import** (`--single-transaction --routines --triggers --events --hex-blob --default-character-set=utf8mb4`). Works live against running MariaDB/MySQL without downtime or locked `ibdata1`/`*.ibd` skips, saves `.sql` backups in `backup/migration/<timestamp>/`, auto-repairs corrupt raw-copied destination data directories, reports exact per-DB success/failure counts, and auto-stops source DB cleanly if you opt for **Raw `data/` Copy**.
+- **Clean Profile Upsert & Service Handoff**: Re-running copy migration to the same destination root now updates and reuses the existing profile instead of creating duplicate `LocalServer` entries in `config.json`, and stops external web/DB processes holding `:80/:443/:3306` outside the active standalone root so NeoLocalServer's own binaries serve all sites immediately.
+- **GPU-Native Hover-Animated Lucide Icons**: Added zero-idle-CPU micro-motion animations powered by GPUI's native `Animation` + `Svg::with_transformation` across all buttons, icon buttons, sidebar nav items, and topbar actions (spin for refresh/settings/close, diagonal nudge for external links, bounce for downloads, wiggle for delete/bug, slide for play/terminal, subtle scale pop otherwise).
+- **Profile Delete Confirmation Modal (`Settings → Profiles`)**: Clicking Delete now opens a confirmation modal clearly explaining that only the profile entry in `config.json` is removed while files, runtimes, and databases on disk remain untouched.
+- **Permanently Dismissible Dashboard Laragon Banner**: Added an `X` close button on the `"Laragon detected at ..."` Dashboard banner persisted via `dismiss_laragon_banner` in `config.json`.
+
 ## [2.0.9] - 2026-12-20
 - **Fixed `localhost` Click Crash (`0xc0000409` / `RefCell already mutably borrowed`)**: Moved Win32 `ShellExecuteW` (`open_url`) onto a dedicated STA background thread (`CoInitializeEx(COINIT_APARTMENTTHREADED)`) so clicking `localhost`, `phpMyAdmin`, or any site link never pumps Win32/COM messages on the GPUI UI thread, and replaced `read_with` inside the 30fps animation ticker with a lock-free `AtomicBool`.
 - **Moved All File/Folder Dialogs Off UI Thread**: Replaced all 7 synchronous `rfd::FileDialog` calls (`Migration`, `Settings`, `Add Runtime`, `New Profile`) with non-blocking `pick_path_async` workers so Windows Browse dialogs never freeze or re-enter GPUI.

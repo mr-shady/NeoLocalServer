@@ -25,8 +25,8 @@ use crate::ui::pages;
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use crate::ui::theme::{palette, Palette};
 use crate::ui::widgets::{
-    brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, indeterminate_bar, spinner_canvas,
-    status_dot,
+    animated_icon, brand_icon, btn_accent_soft, btn_small_icon, icon, icon_btn, indeterminate_bar,
+    set_icon_hovered, spinner_canvas, status_dot,
 };
 use gpui::{
     div, prelude::*, px, rgba, ClipboardItem, Context, Entity, ExternalPaths, FontWeight,
@@ -93,6 +93,7 @@ pub enum ActiveModal {
     ConfirmDeleteSite(String),
     ConfirmDeleteDb(String),
     ConfirmDeleteRuntime { category: String, folder_name: String, path: String },
+    ConfirmDeleteProfile { id: String, name: String, root_dir: String },
     NewProfile,
     NewBug,
 }
@@ -214,6 +215,7 @@ pub struct NeoApp {
     pub migration_sources: Vec<MigrationSource>,
     pub migration_selected_path: String,
     pub migration_mode: String, // "link" | "copy"
+    pub migration_db_mode: String, // "sql_dump" | "raw_copy"
     pub migration_include_runtimes: bool,
     pub migration_include_sites: bool,
     pub migration_include_databases: bool,
@@ -459,6 +461,7 @@ impl NeoApp {
             migration_sources,
             migration_selected_path,
             migration_mode: "link".into(),
+            migration_db_mode: "sql_dump".into(),
             migration_include_runtimes: true,
             migration_include_sites: true,
             migration_include_databases: true,
@@ -2189,6 +2192,7 @@ impl NeoApp {
             include_sites: self.migration_include_sites,
             include_databases: self.migration_include_databases,
             include_vhosts: self.migration_include_vhosts,
+            db_transfer_mode: self.migration_db_mode.clone(),
         };
         let is_link = req.mode == "link";
         self.busy_actions.insert("migrate".into());
@@ -2219,7 +2223,7 @@ impl NeoApp {
                 q_prog.lock().unwrap().push(BgMsg::MigrationProgress(prog));
             });
             let final_res = match res {
-                Ok(summary) => {
+                Ok(mut summary) => {
                     q.lock().unwrap().push(BgMsg::MigrationProgress(MigrationProgress {
                         step: "switching".into(),
                         percent: 96,
@@ -2229,13 +2233,12 @@ impl NeoApp {
                         current_item: summary.profile.name.clone(),
                     }));
                     let _ = core.stop_all_services();
-                    {
-                        let mut cfg = core.config.lock().unwrap();
-                        cfg.active_profile_id = summary.profile.id.clone();
-                        cfg.profiles.push(summary.profile.clone());
-                        let _ = cfg.save();
-                    }
+                    let active_prof = core.upsert_migrated_profile(summary.profile.clone());
+                    summary.profile = active_prof;
                     let prof = core.active_profile();
+                    if prof.linked_from.is_none() {
+                        core.stop_external_web_and_db_for_profile_switch();
+                    }
                     if prof.auto_vhosts {
                         let site_list = sites::scan_sites(&prof);
                         if !site_list.is_empty() {
@@ -2861,8 +2864,15 @@ impl NeoApp {
                             .children(nav_items.iter().map(|(page, glyph, label, badge)| {
                                 let active = self.active_page == *page;
                                 let page_val = *page;
+                                let nav_key = format!("nav-{label}");
+                                let nav_key_cb = nav_key.clone();
                                 let mut item = div()
-                                    .id(SharedString::from(format!("nav-{label}")))
+                                    .id(SharedString::from(nav_key.clone()))
+                                    .on_hover(move |hovered, window, _cx| {
+                                        if set_icon_hovered(&nav_key_cb, *hovered) {
+                                            window.refresh();
+                                        }
+                                    })
                                     .px(px(11.))
                                     .py(px(8.5))
                                     .rounded(px(9.))
@@ -2887,7 +2897,8 @@ impl NeoApp {
                                             .flex()
                                             .items_center()
                                             .gap(px(10.))
-                                            .child(icon(
+                                            .child(animated_icon(
+                                                &nav_key,
                                                 glyph,
                                                 15.5,
                                                 if active { p.accent_text } else { p.muted },

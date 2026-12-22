@@ -748,6 +748,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 let active = pr.id == cfg.active_profile_id;
                 let pid_sw = pr.id.clone();
                 let pid_del = pr.id.clone();
+                let pname_del = pr.name.clone();
+                let proot_del = pr.root_dir.clone();
                 pr_card = pr_card.child(
                     div()
                         .px(px(13.))
@@ -822,10 +824,12 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                         .py(px(4.))
                                         .px(px(8.))
                                         .on_click(cx.listener(move |this, _ev, _w, cx| {
-                                            match this.core.delete_profile(&pid_del) {
-                                                Ok(_) => this.refresh_all(cx),
-                                                Err(e) => this.push_toast(ToastKind::Error, e, cx),
-                                            }
+                                            this.active_modal = Some(ActiveModal::ConfirmDeleteProfile {
+                                                id: pid_del.clone(),
+                                                name: pname_del.clone(),
+                                                root_dir: proot_del.clone(),
+                                            });
+                                            cx.notify();
                                         })),
                                     )
                                 }),

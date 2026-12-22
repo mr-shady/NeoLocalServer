@@ -263,7 +263,7 @@ pub fn get_listening_pids_for_ports(ports: &[u16]) -> Vec<(u16, u32)> {
 }
 
 #[cfg(windows)]
-fn resolve_process_name_native(pid: u32) -> Option<String> {
+pub fn resolve_process_exe_path(pid: u32) -> Option<String> {
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
     #[link(name = "kernel32")]
     extern "system" {
@@ -291,11 +291,21 @@ fn resolve_process_name_native(pid: u32) -> Option<String> {
         if ok == 0 || len == 0 {
             return None;
         }
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        std::path::Path::new(&full)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
     }
+}
+
+#[cfg(not(windows))]
+pub fn resolve_process_exe_path(_pid: u32) -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn resolve_process_name_native(pid: u32) -> Option<String> {
+    let full = resolve_process_exe_path(pid)?;
+    std::path::Path::new(&full)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
 }
 
 pub fn process_name_for_pid(sys: &System, pid: u32) -> String {
