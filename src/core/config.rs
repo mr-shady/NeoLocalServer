@@ -257,7 +257,7 @@ impl Profile {
 /// Built-in Studio Obsidian / Light-mode localhost dashboard template (`www/index.php`).
 pub fn default_index_php_template() -> &'static str {
     r##"<?php
-// NeoLocalServer Dashboard v2.2
+// NeoLocalServer Dashboard v2.3
 if (isset($_GET['info'])) {
     phpinfo();
     exit;
@@ -627,101 +627,254 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
   const moonSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
   const tIco = document.getElementById('themeIco');
   const tLbl = document.getElementById('themeLbl');
-  // Machined 1U Server Backplane Bus & Fiber Signal Telemetry Canvas
+  // Conceptual Computer Network & Local Server Topology Canvas
   const cvs = document.getElementById('srvBg');
   const ctx = cvs && cvs.getContext ? cvs.getContext('2d') : null;
   const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let W = 0, H = 0, rails = [], packets = [];
+  let W = 0, H = 0, nodes = [], links = [], packets = [];
 
-  function initBus(){
+  // Curated 12-node perimeter topology: Clients -> Gateways (TLS/DNS) -> Server Hubs -> Databases
+  const SPEC = [
+    { nx: 0.055, ny: 0.14, t: 'ep', lbl: 'LOCAL' },
+    { nx: 0.045, ny: 0.48, t: 'gw', lbl: 'DNS' },
+    { nx: 0.075, ny: 0.80, t: 'ep', lbl: '*.test' },
+    { nx: 0.165, ny: 0.28, t: 'srv', lbl: ':443' },
+    { nx: 0.20,  ny: 0.67, t: 'db', lbl: ':3306' },
+    { nx: 0.40,  ny: 0.085, t: 'gw', lbl: 'TLS' },
+    { nx: 0.62,  ny: 0.095, t: 'ep', lbl: 'HTTP/2' },
+    { nx: 0.84,  ny: 0.24, t: 'srv', lbl: 'CORE' },
+    { nx: 0.945, ny: 0.15, t: 'ep', lbl: 'CLI' },
+    { nx: 0.95,  ny: 0.50, t: 'gw', lbl: 'PROXY' },
+    { nx: 0.825, ny: 0.72, t: 'db', lbl: 'DB' },
+    { nx: 0.935, ny: 0.85, t: 'ep', lbl: 'CACHE' }
+  ];
+  const EDGES = [
+    [0,3],[1,3],[2,4],[1,4],[3,5],[5,6],[6,7],[3,4],
+    [7,8],[7,9],[9,10],[7,10],[10,11],[4,10]
+  ];
+
+  // Clean 45-degree chamfered polyline routing between two infrastructure nodes
+  function routePath(a, b){
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const adx = Math.abs(dx), ady = Math.abs(dy);
+    const pts = [{ x: a.x, y: a.y }];
+    if (adx > ady && ady > 18) {
+      const m = (adx - ady) * 0.5;
+      pts.push({ x: a.x + Math.sign(dx) * m, y: a.y });
+      pts.push({ x: b.x - Math.sign(dx) * m, y: b.y });
+    } else if (ady >= adx && adx > 18) {
+      const m = (ady - adx) * 0.5;
+      pts.push({ x: a.x, y: a.y + Math.sign(dy) * m });
+      pts.push({ x: b.x, y: b.y - Math.sign(dy) * m });
+    }
+    pts.push({ x: b.x, y: b.y });
+    let total = 0;
+    const segs = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const len = Math.hypot(pts[i+1].x - pts[i].x, pts[i+1].y - pts[i].y);
+      segs.push({ x1: pts[i].x, y1: pts[i].y, x2: pts[i+1].x, y2: pts[i+1].y, len, start: total });
+      total += len;
+    }
+    return { pts, segs, total };
+  }
+
+  function samplePath(path, d){
+    const clamped = Math.max(0, Math.min(path.total, d));
+    for (const s of path.segs) {
+      if (clamped <= s.start + s.len || s === path.segs[path.segs.length - 1]) {
+        const t = s.len > 0 ? (clamped - s.start) / s.len : 0;
+        return { x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t };
+      }
+    }
+    return { x: path.pts[0].x, y: path.pts[0].y };
+  }
+
+  function adjLinks(nodeIdx){
+    const out = [];
+    for (let i = 0; i < links.length; i++) {
+      if (links[i].a === nodeIdx || links[i].b === nodeIdx) out.push(i);
+    }
+    return out;
+  }
+
+  function initTopology(){
     if (!cvs || !ctx) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth; H = window.innerHeight;
     cvs.width = Math.floor(W * dpr); cvs.height = Math.floor(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    rails = [];
-    for (let y = 44; y < H; y += 68) {
-      rails.push({ y });
-    }
+    nodes = SPEC.map(s => ({ x: s.nx * W, y: s.ny * H, t: s.t, lbl: s.lbl, ripple: 0, rCol: 'co' }));
+    links = EDGES.map(([a, b]) => ({ a, b, path: routePath(nodes[a], nodes[b]) }));
     packets = [];
-    if (!rails.length) return;
-    const count = Math.max(5, Math.min(11, Math.floor(rails.length * 0.75)));
-    for (let i = 0; i < count; i++) {
-      const r = rails[(i * 3) % rails.length];
+    const pCount = 8;
+    for (let i = 0; i < pCount; i++) {
+      const li = (i * 2) % links.length;
+      const forward = i % 2 === 0;
       packets.push({
-        y: r.y,
-        x: Math.random() * W,
-        dir: i % 2 === 0 ? 1 : -1,
-        speed: 0.45 + (i % 4) * 0.22,
-        len: 54 + (i % 3) * 28,
-        kind: i % 4 === 0 ? 'em' : 'co'
+        li,
+        forward,
+        d: Math.random() * links[li].path.total,
+        speed: 0.55 + (i % 3) * 0.22,
+        trail: 34,
+        kind: (nodes[links[li].b].t === 'db' || !forward) ? 'em' : 'co'
       });
     }
   }
 
-  function drawBus(animate){
+  function drawNode(n, strokeCol, fillCol, accentCol, emCol, lblCol){
+    const { x, y, t } = n;
+    ctx.save();
+    // Expanding ACK ring ripple when a packet arrives
+    if (n.ripple > 0.01) {
+      const r = 10 + (1 - n.ripple) * 26;
+      const base = n.rCol === 'em' ? '16,185,129' : '59,130,246';
+      ctx.strokeStyle = 'rgba(' + base + ',' + (n.ripple * 0.45).toFixed(3) + ')';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = strokeCol;
+    ctx.fillStyle = fillCol;
+    ctx.lineWidth = 1.2;
+
+    if (t === 'srv') {
+      // Rounded server chassis with 2 rack blades + status LED
+      const w = 22, h = 22;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(x - w/2, y - h/2, w, h, 4.5);
+      else ctx.rect(x - w/2, y - h/2, w, h);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 6, y - 3.5); ctx.lineTo(x + 6, y - 3.5);
+      ctx.moveTo(x - 6, y + 3.5); ctx.lineTo(x + 6, y + 3.5);
+      ctx.stroke();
+      ctx.fillStyle = emCol;
+      ctx.beginPath(); ctx.arc(x + 5.5, y - 3.5, 1.3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = accentCol;
+      ctx.beginPath(); ctx.arc(x + 5.5, y + 3.5, 1.3, 0, Math.PI * 2); ctx.fill();
+    } else if (t === 'gw') {
+      // Diamond gateway / router symbol
+      ctx.beginPath();
+      ctx.moveTo(x, y - 10); ctx.lineTo(x + 10, y);
+      ctx.lineTo(x, y + 10); ctx.lineTo(x - 10, y);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = accentCol;
+      ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
+    } else if (t === 'db') {
+      // Minimalist stacked database cylinder
+      ctx.beginPath(); ctx.ellipse(x, y - 6, 9, 3.3, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(x - 9, y - 6); ctx.lineTo(x - 9, y + 6);
+      ctx.ellipse(x, y + 6, 9, 3.3, 0, Math.PI, 0, true);
+      ctx.lineTo(x + 9, y - 6);
+      ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(x, y, 9, 3.3, 0, 0, Math.PI); ctx.stroke();
+    } else {
+      // Endpoint / client ring node
+      ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = accentCol;
+      ctx.beginPath(); ctx.arc(x, y, 2.1, 0, Math.PI * 2); ctx.fill();
+    }
+
+    if (n.lbl && W >= 720) {
+      ctx.font = '600 9.5px ui-monospace, Consolas, monospace';
+      ctx.fillStyle = lblCol;
+      ctx.textAlign = 'center';
+      ctx.fillText(n.lbl, x, y + (t === 'srv' ? 23 : 20));
+    }
+    ctx.restore();
+  }
+
+  function drawTopology(animate){
     if (!ctx) return;
     const dark = root.getAttribute('data-theme') !== 'light';
     ctx.clearRect(0, 0, W, H);
-    const railCol = dark ? 'rgba(148,163,184,0.055)' : 'rgba(15,23,42,0.05)';
-    const tickCol = dark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.11)';
-    const margin = Math.max(18, Math.min(44, W * 0.025));
 
-    // Horizontal 1U backplane bus rails + 19-inch rack bezel mounting ticks
+    const linkCol = dark ? 'rgba(148,163,184,0.11)' : 'rgba(15,23,42,0.095)';
+    const bendCol = dark ? 'rgba(148,163,184,0.20)' : 'rgba(15,23,42,0.16)';
+    const strokeCol = dark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.24)';
+    const fillCol = dark ? 'rgba(14,18,27,0.92)' : 'rgba(255,255,255,0.94)';
+    const accentCol = dark ? 'rgba(96,165,250,0.68)' : 'rgba(37,99,235,0.58)';
+    const emCol = dark ? 'rgba(52,211,153,0.68)' : 'rgba(5,150,105,0.58)';
+    const lblCol = dark ? 'rgba(148,163,184,0.24)' : 'rgba(15,23,42,0.26)';
+
+    // Draw routed network links + tiny chamfer junction dots
     ctx.lineWidth = 1;
-    for (const r of rails) {
-      ctx.strokeStyle = railCol;
+    for (const lk of links) {
+      const pts = lk.path.pts;
+      ctx.strokeStyle = linkCol;
       ctx.beginPath();
-      ctx.moveTo(0, r.y + 0.5);
-      ctx.lineTo(W, r.y + 0.5);
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
       ctx.stroke();
-
-      ctx.fillStyle = tickCol;
-      ctx.fillRect(margin, r.y - 2, 2, 5);
-      ctx.fillRect(W - margin - 2, r.y - 2, 2, 5);
-      for (let x = margin + 220; x < W - margin - 40; x += 220) {
-        ctx.fillRect(x, r.y - 1, 3, 2);
+      ctx.fillStyle = bendCol;
+      for (let i = 1; i < pts.length - 1; i++) {
+        ctx.fillRect(pts[i].x - 1.25, pts[i].y - 1.25, 2.5, 2.5);
       }
     }
 
-    // Travelling fiber-optic data packets along individual rails
+    // Animate request/ACK packets gliding strictly along routed links
     for (const pk of packets) {
-      const tailX = pk.x - pk.dir * pk.len;
-      const g = ctx.createLinearGradient(tailX, pk.y, pk.x, pk.y);
+      const lk = links[pk.li];
+      if (!lk || lk.path.total <= 1) continue;
+      const headD = pk.forward ? pk.d : (lk.path.total - pk.d);
+      const tailD = pk.forward ? (pk.d - pk.trail) : (lk.path.total - (pk.d - pk.trail));
+      const head = samplePath(lk.path, headD);
+      const tail = samplePath(lk.path, tailD);
+      const g = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
       if (pk.kind === 'em') {
         g.addColorStop(0, 'rgba(16,185,129,0)');
-        g.addColorStop(1, dark ? 'rgba(16,185,129,0.55)' : 'rgba(5,150,105,0.42)');
+        g.addColorStop(1, dark ? 'rgba(52,211,153,0.75)' : 'rgba(5,150,105,0.55)');
       } else {
         g.addColorStop(0, 'rgba(59,130,246,0)');
-        g.addColorStop(1, dark ? 'rgba(96,165,250,0.62)' : 'rgba(37,99,235,0.42)');
+        g.addColorStop(1, dark ? 'rgba(96,165,250,0.82)' : 'rgba(37,99,235,0.58)');
       }
       ctx.strokeStyle = g;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(tailX, pk.y + 0.5);
-      ctx.lineTo(pk.x, pk.y + 0.5);
+      ctx.moveTo(tail.x, tail.y);
+      ctx.lineTo(head.x, head.y);
       ctx.stroke();
 
-      ctx.fillStyle = pk.kind === 'em'
-        ? (dark ? 'rgba(52,211,153,0.9)' : 'rgba(5,150,105,0.8)')
-        : (dark ? 'rgba(147,197,253,0.95)' : 'rgba(37,99,235,0.8)');
-      ctx.fillRect(pk.x - 1.5, pk.y - 0.5, 3, 2.2);
+      ctx.fillStyle = pk.kind === 'em' ? emCol : accentCol;
+      ctx.beginPath();
+      ctx.arc(head.x, head.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
 
-      if (animate && rails.length) {
-        pk.x += pk.dir * pk.speed;
-        if (pk.dir > 0 && pk.x - pk.len > W + 40) {
-          pk.x = -20;
-          pk.y = rails[Math.floor(Math.random() * rails.length)].y;
-        } else if (pk.dir < 0 && pk.x + pk.len < -40) {
-          pk.x = W + 20;
-          pk.y = rails[Math.floor(Math.random() * rails.length)].y;
+      if (animate) {
+        pk.d += pk.speed;
+        if (pk.d >= lk.path.total) {
+          const arrived = pk.forward ? lk.b : lk.a;
+          nodes[arrived].ripple = 1;
+          nodes[arrived].rCol = pk.kind;
+          const nextOpts = adjLinks(arrived);
+          const filtered = nextOpts.length > 1 ? nextOpts.filter(idx => idx !== pk.li) : nextOpts;
+          const nextLi = filtered[Math.floor(Math.random() * filtered.length)];
+          const nl = links[nextLi];
+          pk.li = nextLi;
+          pk.forward = nl.a === arrived;
+          pk.d = 0;
+          pk.kind = (nodes[pk.forward ? nl.b : nl.a].t === 'db' || nodes[arrived].t === 'db') ? 'em' : (Math.random() < 0.3 ? 'em' : 'co');
         }
+      }
+    }
+
+    // Draw nodes on top of links & packet trails
+    for (const n of nodes) {
+      drawNode(n, strokeCol, fillCol, accentCol, emCol, lblCol);
+      if (animate && n.ripple > 0) {
+        n.ripple = Math.max(0, n.ripple - 0.022);
       }
     }
   }
 
   function tick(){
-    if (!document.hidden) drawBus(true);
+    if (!document.hidden) drawTopology(true);
     requestAnimationFrame(tick);
   }
 
@@ -730,12 +883,12 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
     tIco.innerHTML = t === 'dark' ? sunSvg : moonSvg;
     tLbl.textContent = t === 'dark' ? 'Light' : 'Dark';
     localStorage.setItem('nls-www-theme', t);
-    drawBus(false);
+    drawTopology(false);
   }
-  initBus();
+  initTopology();
   applyTheme(localStorage.getItem('nls-www-theme') || 'dark');
-  if (reduced) { drawBus(false); } else if (ctx) { requestAnimationFrame(tick); }
-  window.addEventListener('resize', () => { initBus(); drawBus(false); });
+  if (reduced) { drawTopology(false); } else if (ctx) { requestAnimationFrame(tick); }
+  window.addEventListener('resize', () => { initTopology(); drawTopology(false); });
   document.getElementById('themeBtn').onclick = () => applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
 
   const grid = document.getElementById('grid');
@@ -791,7 +944,7 @@ pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf
             && existing.contains("NeoLocalServer — Localhost");
         let is_legacy_v2 = existing.contains("NeoLocalServer — Local Development Dashboard")
             && existing.contains("nls_detect_stack")
-            && !existing.contains("NeoLocalServer Dashboard v2.2");
+            && !existing.contains("NeoLocalServer Dashboard v2.3");
         if !is_legacy_v1 && !is_legacy_v2 {
             return Ok(idx);
         }
@@ -1503,10 +1656,11 @@ mod tests {
     }
 
     #[test]
-    fn index_php_v22_includes_server_bus_canvas_favicon_proxy_and_safe_upgrade() {
+    fn index_php_v23_includes_network_topology_favicon_proxy_and_safe_upgrade() {
         let tpl = default_index_php_template();
-        assert!(tpl.contains("NeoLocalServer Dashboard v2.2"));
+        assert!(tpl.contains("NeoLocalServer Dashboard v2.3"));
         assert!(tpl.contains("srvBg"));
+        assert!(tpl.contains("initTopology"));
         assert!(tpl.contains("nls_find_favicon"));
         assert!(tpl.contains("$_GET['favicon']"));
         assert!(tpl.contains("realpath"));
@@ -1518,16 +1672,16 @@ mod tests {
         let mut prof = Profile::default_standalone();
         prof.document_root = dir.to_string_lossy().into_owned();
 
-        // Upgrades our own v2.1 template automatically
+        // Upgrades our own v2.2 template automatically
         fs::write(
             dir.join("index.php"),
-            "// NeoLocalServer Dashboard v2.1\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
+            "// NeoLocalServer Dashboard v2.2\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
         )
         .unwrap();
         write_default_index_php(&prof, false).unwrap();
         assert!(fs::read_to_string(dir.join("index.php"))
             .unwrap()
-            .contains("NeoLocalServer Dashboard v2.2"));
+            .contains("NeoLocalServer Dashboard v2.3"));
 
         // Never overwrites user-authored index.php
         fs::write(dir.join("index.php"), "<?php echo 'custom user page';").unwrap();
