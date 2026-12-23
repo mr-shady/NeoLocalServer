@@ -772,6 +772,8 @@ pub struct AppConfig {
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     #[serde(default = "default_true")]
+    pub hide_on_minimize: bool,
+    #[serde(default = "default_true")]
     pub start_all_on_launch: bool,
     #[serde(default)]
     pub auto_backup_hours: u32,
@@ -796,6 +798,7 @@ impl Default for AppConfig {
             theme: default_theme(),
             run_at_startup: false,
             minimize_to_tray: true,
+            hide_on_minimize: true,
             start_all_on_launch: true,
             auto_backup_hours: 0,
             auto_check_updates: true,
@@ -1424,6 +1427,18 @@ mod tests {
         assert_eq!(normalize_theme("titanium"), "titanium");
         assert_eq!(normalize_theme("paper"), "paper");
         assert_eq!(normalize_theme("unknown"), "cobalt");
+    }
+
+    #[test]
+    fn tray_hide_flags_default_true_for_legacy_configs() {
+        let legacy_json = r#"{"active_profile_id":"default","profiles":[]}"#;
+        let parsed: AppConfig = serde_json::from_str(legacy_json).unwrap();
+        assert!(parsed.minimize_to_tray);
+        assert!(parsed.hide_on_minimize);
+
+        let def = AppConfig::default();
+        assert!(def.minimize_to_tray);
+        assert!(def.hide_on_minimize);
     }
 
     #[test]

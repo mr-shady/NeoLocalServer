@@ -20,6 +20,7 @@ mod single_instance {
     use std::ffi::c_void;
 
     const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_SHOW: i32 = 5;
     const SW_RESTORE: i32 = 9;
 
     #[link(name = "kernel32")]
@@ -32,6 +33,7 @@ mod single_instance {
     #[link(name = "user32")]
     extern "system" {
         fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
         fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
         fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
     }
@@ -61,10 +63,15 @@ mod single_instance {
                 return Some(Guard(std::ptr::null_mut()));
             }
             if GetLastError() == ERROR_ALREADY_EXISTS {
+                let class_name = to_wide("Zed::Window");
                 let title = to_wide("NeoLocalServer");
-                let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+                let mut hwnd = FindWindowW(class_name.as_ptr(), title.as_ptr());
+                if hwnd.is_null() {
+                    hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+                }
                 if !hwnd.is_null() {
-                    ShowWindow(hwnd, SW_RESTORE);
+                    let cmd = if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW };
+                    ShowWindow(hwnd, cmd);
                     SetForegroundWindow(hwnd);
                 }
                 CloseHandle(handle);

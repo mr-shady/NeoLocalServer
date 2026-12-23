@@ -2,6 +2,11 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.7] - 2026-12-23
+- **Minimal Dashboard Controls & Clear Auto-Start Hint**: Toned down `Start All` and `Reload` to compact minimal controls (no loud primary button when the stack is already running), highlighted `Stop All` in red, and added an inline `• Auto-starts on launch` note beneath the workspace name.
+- **Topbar Shutdown Button with Confirmation Modal**: Added an icon-only `power` button beside the `WWW` folder button that asks for confirmation (clarifying only NeoLocalServer and local services stop, not the PC), stops all running services including External adopted ones + tunnels, removes the tray icon, and exits cleanly.
+- **True System-Tray-Only Minimize & Close (`hide_on_minimize`)**: Hides the window completely from the Windows Taskbar & Alt+Tab via Win32 `SW_HIDE` on both Close (X) and Minimize (`_`) so NeoLocalServer only appears in the Taskbar while open, with a dedicated **Minimize to System Tray Only** toggle in `Settings → General`.
+
 ## [2.1.6] - 2026-12-23
 - **Fixed `Failed to launch: Error creating DirectWriteTextSystem` on Clean Windows Installs**: Removed the `debug-assertions = true` workaround on `gpui` so release builds precompile all HLSL DirectX shaders into static `DXBC` bytecode embedded directly in `neo-local-server.exe` instead of attempting to read build-machine `.hlsl` files at runtime.
 - **Fixed Missing Embedded `.exe` Icon in MSVC CI Builds**: Updated `build.rs` to reliably locate Windows SDK `rc.exe` (with `llvm-rc.exe` fallback) and fail loudly on resource errors, and added a strict CI verification gate in `.github/workflows/release.yml` confirming embedded `DXBC` shaders, zero runtime `.hlsl` references, `RT_ICON` (≥6 frames), `RT_GROUP_ICON`, and `RT_MANIFEST`.

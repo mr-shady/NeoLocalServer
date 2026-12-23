@@ -76,6 +76,7 @@ const LUCIDE: &[(&str, &[u8])] = &[
     ("icons/circle-arrow-up.svg", include_bytes!("../../assets/lucide/circle-arrow-up.svg")),
     ("icons/git-branch.svg", include_bytes!("../../assets/lucide/git-branch.svg")),
     ("icons/mail.svg", include_bytes!("../../assets/lucide/mail.svg")),
+    ("icons/power.svg", include_bytes!("../../assets/lucide/power.svg")),
 ];
 
 pub struct NeoAssets;
@@ -144,7 +145,7 @@ mod tests {
     #[test]
     fn embeds_all_15_official_brand_svgs_53_lucide_icons_and_fonts() {
         assert_eq!(BRANDS.len(), 15);
-        assert_eq!(LUCIDE.len(), 53);
+        assert_eq!(LUCIDE.len(), 54);
         assert!(INTER_TTF.len() > 100_000);
         assert!(JETBRAINS_MONO_TTF.len() > 100_000);
         let assets = NeoAssets;

@@ -512,13 +512,7 @@ impl CoreState {
     }
 
     pub fn shutdown_everything(&self) {
-        let profile = self.active_profile();
-        let mut running = self.services.lock().unwrap();
-        let ids: Vec<String> = running.keys().cloned().collect();
-        for id in ids {
-            let _ = services::stop_service(&id, &profile, &mut running);
-        }
-        drop(running);
+        let _ = self.stop_all_services();
         tunnel::stop_all_tunnels(&self.tunnels);
     }
 

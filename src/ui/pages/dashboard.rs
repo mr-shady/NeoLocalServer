@@ -1,8 +1,9 @@
 use crate::core::{open_in_explorer, open_url, services};
 use crate::ui::app::{ActiveModal, NeoApp, Page, SettingsTab, ToastKind, TopDropdown};
 use crate::ui::widgets::{
-    brand_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface, btn_surface_icon, card,
-    icon, icon_btn, pill, spinner_canvas, status_dot, toggle_switch,
+    animated_icon, brand_icon, btn_loading, btn_primary_icon, btn_small_icon, btn_surface,
+    btn_surface_icon, card, icon, icon_btn, pill, set_icon_hovered, spinner_canvas, status_dot,
+    toggle_switch,
 };
 use gpui::{div, prelude::*, px, Context, FontWeight, MouseButton, SharedString};
 
@@ -273,6 +274,15 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                             .text_size(px(11.5))
                             .text_color(p.muted)
                             .child(SharedString::from(profile.root_dir.clone()))
+                            .when(app.config.start_all_on_launch, |el| {
+                                el.child(
+                                    div()
+                                        .font_family("Inter")
+                                        .text_size(px(11.))
+                                        .text_color(p.muted)
+                                        .child("• Auto-starts on launch"),
+                                )
+                            })
                             .when(active_tunnels > 0, |el| {
                                 el.child(pill(
                                     SharedString::from(format!("{active_tunnels} Live Tunnel")),
@@ -287,13 +297,49 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(7.))
+                    .gap(px(6.))
                     .flex_shrink_0()
                     .child(if app.busy_actions.contains("start_all") {
-                        btn_loading("hero-start-all", "Starting…", app.anim_phase, true, p)
+                        btn_loading("hero-start-all", "Starting…", app.anim_phase, false, p)
                             .into_any_element()
                     } else {
-                        btn_primary_icon("hero-start-all", "play", "Start All", p)
+                        let idle = running_count == 0;
+                        div()
+                            .id("hero-start-all")
+                            .on_hover(move |hovered, window, _cx| {
+                                if set_icon_hovered("hero-start-all", *hovered) {
+                                    window.refresh();
+                                }
+                            })
+                            .px(px(9.5))
+                            .py(px(5.5))
+                            .rounded(px(7.5))
+                            .bg(if idle { p.success_soft } else { p.canvas })
+                            .border_1()
+                            .border_color(if idle { p.success } else { p.border })
+                            .text_color(if idle { p.success } else { p.text_secondary })
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.5))
+                            .whitespace_nowrap()
+                            .hover(move |s| {
+                                if idle {
+                                    s.bg(p.success_soft).border_color(p.success)
+                                } else {
+                                    s.bg(p.hover).border_color(p.border_strong)
+                                }
+                            })
+                            .active(|s| s.opacity(0.84))
+                            .child(animated_icon(
+                                "hero-start-all",
+                                "play",
+                                12.5,
+                                if idle { p.success } else { p.muted },
+                            ))
+                            .child("Start All")
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.start_all_async(cx);
                             }))
@@ -303,7 +349,31 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         btn_loading("hero-stop-all", "Stopping…", app.anim_phase, false, p)
                             .into_any_element()
                     } else {
-                        btn_surface_icon("hero-stop-all", "square", "Stop All", p)
+                        div()
+                            .id("hero-stop-all")
+                            .on_hover(move |hovered, window, _cx| {
+                                if set_icon_hovered("hero-stop-all", *hovered) {
+                                    window.refresh();
+                                }
+                            })
+                            .px(px(9.5))
+                            .py(px(5.5))
+                            .rounded(px(7.5))
+                            .bg(p.danger_soft)
+                            .border_1()
+                            .border_color(p.danger)
+                            .text_color(p.danger)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.5))
+                            .whitespace_nowrap()
+                            .hover(move |s| s.bg(p.danger_soft_hover))
+                            .active(|s| s.opacity(0.84))
+                            .child(animated_icon("hero-stop-all", "square", 12., p.danger))
+                            .child("Stop All")
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.stop_all_async(cx);
                             }))
@@ -313,7 +383,31 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                         btn_loading("hero-reload", "Reloading…", app.anim_phase, false, p)
                             .into_any_element()
                     } else {
-                        btn_surface_icon("hero-reload", "refresh-cw", "Reload", p)
+                        div()
+                            .id("hero-reload")
+                            .on_hover(move |hovered, window, _cx| {
+                                if set_icon_hovered("hero-reload", *hovered) {
+                                    window.refresh();
+                                }
+                            })
+                            .px(px(9.5))
+                            .py(px(5.5))
+                            .rounded(px(7.5))
+                            .bg(p.canvas)
+                            .border_1()
+                            .border_color(p.border)
+                            .text_color(p.text_secondary)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .gap(px(5.5))
+                            .whitespace_nowrap()
+                            .hover(move |s| s.bg(p.hover).border_color(p.border_strong))
+                            .active(|s| s.opacity(0.84))
+                            .child(animated_icon("hero-reload", "refresh-cw", 12.5, p.muted))
+                            .child("Reload")
                             .on_click(cx.listener(|this, _ev, _w, cx| {
                                 this.reload_web_async(cx);
                             }))

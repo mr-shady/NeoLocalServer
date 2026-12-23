@@ -98,6 +98,7 @@ pub enum ActiveModal {
     RenameProfile { id: String },
     NewBug,
     TransferDatabases,
+    ConfirmShutdown,
 }
 
 #[derive(Clone, Debug)]
@@ -182,6 +183,7 @@ pub enum BgMsg {
     ConfigUpdated(AppConfig),
     ModalClose,
     ClearBusy,
+    ShutdownReady,
 }
 
 pub struct NeoApp {
@@ -420,12 +422,12 @@ impl NeoApp {
         let compat_php = String::new();
         let new_bug_site = "general".into();
 
-        // Minimize-to-tray behavior on window close
+        // Hide-to-tray behavior on window close (removes from Windows Taskbar while keeping tray active)
         let core_close = Arc::clone(&core);
-        window.on_window_should_close(cx, move |window, _cx| {
+        window.on_window_should_close(cx, move |_window, _cx| {
             let minimize = core_close.config.lock().unwrap().minimize_to_tray;
             if minimize {
-                window.minimize_window();
+                crate::ui::theme::hide_main_window_to_tray();
                 false
             } else {
                 core_close.shutdown_everything();
@@ -1025,6 +1027,9 @@ impl NeoApp {
                     break;
                 }
                 let _ = this.update_in(cx, |app, window, cx| {
+                    if app.config.hide_on_minimize {
+                        crate::ui::theme::hide_if_minimized_to_tray();
+                    }
                     app.drain_bg_messages(cx);
                     app.poll_tray_events(window, cx);
                     // Expire toasts after 5.5s
@@ -1464,6 +1469,10 @@ impl NeoApp {
                     self.busy_label = None;
                     cx.notify();
                 }
+                BgMsg::ShutdownReady => {
+                    self.tray = None;
+                    cx.quit();
+                }
             }
         }
         self.animating_flag.store(self.is_animating(), Ordering::Relaxed);
@@ -1477,6 +1486,7 @@ impl NeoApp {
                 ..
             } = ev
             {
+                crate::ui::theme::show_main_window_from_tray();
                 window.activate_window();
             }
         }
@@ -1512,6 +1522,7 @@ impl NeoApp {
                     }
                     "phpmyadmin" => {
                         if !self.is_phpmyadmin_ready() {
+                            crate::ui::theme::show_main_window_from_tray();
                             window.activate_window();
                         }
                         self.open_or_prompt_phpmyadmin(None, cx);
@@ -1530,17 +1541,22 @@ impl NeoApp {
                 continue;
             }
             match id {
-                "open" => window.activate_window(),
+                "open" => {
+                    crate::ui::theme::show_main_window_from_tray();
+                    window.activate_window();
+                }
                 "start_all" => self.start_all_async(cx),
                 "stop_all" => self.stop_all_async(cx),
                 "reload_web" => self.reload_web_async(cx),
                 "check_updates" => {
+                    crate::ui::theme::show_main_window_from_tray();
                     window.activate_window();
                     self.active_modal = Some(ActiveModal::Updates);
                     self.check_updates_async(true);
                     cx.notify();
                 }
                 "quit" => {
+                    self.tray = None;
                     self.core.shutdown_everything();
                     cx.quit();
                 }
@@ -1550,6 +1566,21 @@ impl NeoApp {
     }
 
     // --- Async Core Action Dispatchers ---
+
+    pub fn shutdown_and_quit_async(&mut self, cx: &mut Context<Self>) {
+        if self.busy_actions.contains("shutdown") {
+            return;
+        }
+        self.busy_actions.insert("shutdown".into());
+        self.busy_label = Some("Shutting down local server…".into());
+        cx.notify();
+        let core = Arc::clone(&self.core);
+        let q = Arc::clone(&self.bg_queue);
+        std::thread::spawn(move || {
+            core.shutdown_everything();
+            q.lock().unwrap().push(BgMsg::ShutdownReady);
+        });
+    }
 
     pub fn switch_profile_async(&mut self, profile_id: String, cx: &mut Context<Self>) {
         if self.busy_actions.contains("switch_profile") {
@@ -3400,7 +3431,34 @@ impl NeoApp {
                         this.push_toast(ToastKind::Error, e, cx);
                     }
                 },
-            )));
+            )))
+            .child(div().w(px(1.)).h(px(18.)).mx(px(2.)).bg(p.border))
+            .child(
+                div()
+                    .id("top-shutdown")
+                    .on_hover(move |hovered, window, _cx| {
+                        if set_icon_hovered("top-shutdown", *hovered) {
+                            window.refresh();
+                        }
+                    })
+                    .w(px(30.))
+                    .h(px(30.))
+                    .rounded(px(8.))
+                    .bg(p.elevated)
+                    .border_1()
+                    .border_color(p.border)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .hover(move |s| s.bg(p.danger_soft).border_color(p.danger))
+                    .active(|s| s.opacity(0.82))
+                    .on_click(cx.listener(|this, _ev, _w, cx| {
+                        this.active_modal = Some(ActiveModal::ConfirmShutdown);
+                        cx.notify();
+                    }))
+                    .child(animated_icon("top-shutdown", "power", 14.5, p.danger)),
+            );
 
         div()
             .h(px(54.))

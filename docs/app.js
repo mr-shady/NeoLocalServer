@@ -1,4 +1,4 @@
-// NeoLocalServer v2.1.6 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
+// NeoLocalServer v2.1.7 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
@@ -7,9 +7,9 @@ const I18N = {
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
-    ctaDownloadHero: "Download v2.1.6",
+    ctaDownloadHero: "Download v2.1.7",
     ctaSource: "View Source",
-    heroEyebrow: "v2.1.6 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
+    heroEyebrow: "v2.1.7 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
     heroTitle: "Local servers,<br />machined for speed.",
     heroSub:
       "GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.26 MB setup, 0 WebView2 processes.",
@@ -145,8 +145,13 @@ const I18N = {
     relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
-    tlMore: "View more (8 older releases)",
+    tlMore: "View more (9 older releases)",
     tlLess: "Show less",
+    rel217: [
+      "<strong>Minimal Dashboard Controls</strong>: quiet <code>Start All</code> / <code>Reload</code>, clear red <code>Stop All</code>, and inline <code>Auto-starts on launch</code> hint.",
+      "<strong>Topbar Shutdown Button</strong> with confirmation modal — stops all local services (including External) + tunnels and exits cleanly.",
+      "<strong>True System-Tray-Only Minimize &amp; Close</strong>: hides completely from the Windows Taskbar via <code>SW_HIDE</code>, with a dedicated toggle in <code>Settings → General</code>.",
+    ],
     rel216: [
       "<strong>Fixed Startup Crash (<code>DirectWriteTextSystem</code>)</strong>: release builds now precompile and embed static <code>DXBC</code> DirectX shaders directly into the executable (zero runtime <code>.hlsl</code> file dependency).",
       "<strong>Fixed Embedded EXE Icon in MSVC Builds</strong>: <code>build.rs</code> now locates Windows SDK <code>rc.exe</code> reliably and CI verifies <code>RT_ICON</code>, <code>RT_GROUP_ICON</code>, <code>RT_MANIFEST</code>, and <code>DXBC</code> before publishing.",
@@ -215,9 +220,9 @@ const I18N = {
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
-    ctaDownloadHero: "دانلود نسخه 2.1.6",
+    ctaDownloadHero: "دانلود نسخه 2.1.7",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 2.1.6 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
+    heroEyebrow: "نسخه 2.1.7 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
     heroSub:
       "محیط توسعه کاملاً بومی با Rust خالص و موتور گرافیکی GPUI برای Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی — نصب‌کننده ۴.۲۶ مگابایتی بدون WebView2.",
@@ -353,8 +358,13 @@ const I18N = {
     relKicker: "تاریخچه نسخه‌ها",
     relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
-    tlMore: "مشاهده بیشتر (۸ نسخه قبلی)",
+    tlMore: "مشاهده بیشتر (۹ نسخه قبلی)",
     tlLess: "نمایش کمتر",
+    rel217: [
+      "<strong>کنترل‌های مینیمال داشبورد</strong>: ساده‌سازی دکمه‌های <code>Start All</code> و <code>Reload</code>، قرمز کردن <code>Stop All</code> و افزودن توضیح <code>Auto-starts on launch</code>.",
+      "<strong>دکمه شات‌داون در تاپ‌بار</strong> همراه با پنجره تأیید برای توقف کامل تمام سرویس‌ها (از جمله External) و بستن برنامه.",
+      "<strong>مینیمایز واقعی فقط در System Tray</strong>: مخفی‌شدن کامل از تسک‌بار هنگام Close یا Minimize همراه با تنظیم مستقل در <code>Settings → General</code>.",
+    ],
     rel216: [
       "<strong>رفع خطای اجرا (<code>DirectWriteTextSystem</code>)</strong>: بیلدهای نهایی اکنون تمام شیدرهای DirectX را به‌صورت بایت‌کد ثابت <code>DXBC</code> درون فایل اجرایی قرار می‌دهند و هیچ وابستگی زمان اجرا به فایل‌های <code>.hlsl</code> ندارند.",
       "<strong>رفع مشکل آیکن فایل اجرایی در بیلد MSVC</strong>: اسکریپت <code>build.rs</code> اکنون <code>rc.exe</code> را از Windows SDK پیدا می‌کند و CI پیش از انتشار وجود <code>RT_ICON</code>، <code>RT_GROUP_ICON</code>، <code>RT_MANIFEST</code> و <code>DXBC</code> را بررسی می‌کند.",

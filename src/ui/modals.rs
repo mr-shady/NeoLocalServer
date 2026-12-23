@@ -49,6 +49,7 @@ pub fn render_active_modal(app: &NeoApp, cx: &mut Context<NeoApp>) -> Option<Any
         ActiveModal::ConfirmDeleteProfile { id, name, root_dir } => {
             render_confirm_delete_profile(app, &id, &name, &root_dir, cx)
         }
+        ActiveModal::ConfirmShutdown => render_confirm_shutdown(app, cx),
         ActiveModal::NewProfile => render_new_profile(app, cx),
         ActiveModal::RenameProfile { id } => render_rename_profile(app, &id, cx),
         ActiveModal::NewBug => render_new_bug(app, cx),
@@ -2712,6 +2713,72 @@ fn render_confirm_delete_runtime(
                     btn_danger_icon("cd-rt-yes", "trash-2", "Delete Folder", p)
                         .on_click(cx.listener(move |this, _ev, _w, cx| {
                             this.delete_runtime_async(cat_owned.clone(), path_owned.clone(), cx);
+                        }))
+                        .into_any_element()
+                })
+                .into_any_element(),
+        ),
+    }
+}
+
+fn render_confirm_shutdown(app: &NeoApp, cx: &mut Context<NeoApp>) -> ModalSpec {
+    let p = app.palette();
+    let running_count = app.services.iter().filter(|s| s.running).count();
+    let busy = app.busy_actions.contains("shutdown");
+    let lead = if running_count > 0 {
+        format!(
+            "Stop all running local server services ({running_count} active) and completely exit NeoLocalServer?"
+        )
+    } else {
+        "Exit NeoLocalServer completely?".into()
+    };
+    ModalSpec {
+        icon_name: "power",
+        title: "Shutdown Local Server".into(),
+        width_px: 430.0,
+        body: div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(p.text)
+                    .child(SharedString::from(lead)),
+            )
+            .child(
+                div()
+                    .px(px(11.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.danger_soft)
+                    .border_1()
+                    .border_color(p.danger)
+                    .text_size(px(12.))
+                    .text_color(p.text)
+                    .child("Only NeoLocalServer and its local services (Apache, Nginx, MariaDB, Redis, etc.) will stop. Your computer will not shut down."),
+            )
+            .into_any_element(),
+        footer: Some(
+            div()
+                .flex()
+                .justify_end()
+                .gap(px(8.))
+                .child(btn_surface("sd-cancel", "Cancel", p).on_click(cx.listener(
+                    |this, _ev, _w, cx| {
+                        if !this.busy_actions.contains("shutdown") {
+                            this.active_modal = None;
+                            cx.notify();
+                        }
+                    },
+                )))
+                .child(if busy {
+                    btn_loading("sd-confirm", "Shutting down…", app.anim_phase, false, p)
+                        .into_any_element()
+                } else {
+                    btn_danger_icon("sd-confirm", "power", "Shutdown Server", p)
+                        .on_click(cx.listener(|this, _ev, _w, cx| {
+                            this.shutdown_and_quit_async(cx);
                         }))
                         .into_any_element()
                 })

@@ -221,8 +221,8 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                     ))
                     .child(toggle_row(
                         "set-tog-tray",
-                        "Minimize to System Tray on Close",
-                        "Keep servers running smoothly in the background when closing the window.",
+                        "Hide to System Tray on Close",
+                        "Clicking Close (X) hides the window to the System Tray (removed from Taskbar) while keeping servers running.",
                         cfg.minimize_to_tray,
                         Box::new(|this, cx| {
                             let mut c = this.core.get_config();
@@ -232,6 +232,20 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                 cx.notify();
                             }
                             this.refresh_all(cx);
+                        }),
+                    ))
+                    .child(toggle_row(
+                        "set-tog-min-tray",
+                        "Minimize to System Tray Only",
+                        "Clicking Minimize (_) hides NeoLocalServer from the Taskbar so it only appears in the Taskbar while open.",
+                        cfg.hide_on_minimize,
+                        Box::new(|this, cx| {
+                            let mut c = this.core.get_config();
+                            c.hide_on_minimize = !c.hide_on_minimize;
+                            if let Ok(u) = this.core.save_config(c) {
+                                this.config = u;
+                                cx.notify();
+                            }
                         }),
                     ))
                     .child(toggle_row(

@@ -389,6 +389,120 @@ pub fn rgb_hex_to_colorref(rgb: u32) -> u32 {
     (b << 16) | (g << 8) | r
 }
 
+#[cfg(windows)]
+fn find_own_main_hwnd() -> *mut std::ffi::c_void {
+    use std::ffi::c_void;
+
+    struct Search {
+        pid: u32,
+        found: *mut c_void,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcessId() -> u32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(cb: extern "system" fn(*mut c_void, isize) -> i32, lparam: isize) -> i32;
+        fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_pid: *mut u32) -> u32;
+        fn GetWindowTextW(hwnd: *mut c_void, buf: *mut u16, max: i32) -> i32;
+    }
+
+    extern "system" fn enum_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+        unsafe {
+            let state = &mut *(lparam as *mut Search);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == state.pid {
+                let mut buf = [0u16; 64];
+                let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+                if len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == "NeoLocalServer" {
+                    state.found = hwnd;
+                    return 0;
+                }
+            }
+            1
+        }
+    }
+
+    unsafe {
+        let mut state = Search {
+            pid: GetCurrentProcessId(),
+            found: std::ptr::null_mut(),
+        };
+        EnumWindows(enum_cb, &mut state as *mut Search as isize);
+        state.found
+    }
+}
+
+/// Hides the main NeoLocalServer window completely from the Taskbar & Alt+Tab (remains live in System Tray).
+#[cfg(windows)]
+pub fn hide_main_window_to_tray() -> bool {
+    use std::ffi::c_void;
+    const SW_HIDE: i32 = 0;
+    #[link(name = "user32")]
+    extern "system" {
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+    }
+    let hwnd = find_own_main_hwnd();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        ShowWindow(hwnd, SW_HIDE);
+    }
+    true
+}
+
+/// If the user clicked the native Minimize (_) button, hides the window from the Taskbar so it lives only in System Tray.
+#[cfg(windows)]
+pub fn hide_if_minimized_to_tray() -> bool {
+    use std::ffi::c_void;
+    const SW_HIDE: i32 = 0;
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+    }
+    let hwnd = find_own_main_hwnd();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        if IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_HIDE);
+            return true;
+        }
+    }
+    false
+}
+
+/// Restores the main window from the System Tray back to the screen and Taskbar without unmaximizing it.
+#[cfg(windows)]
+pub fn show_main_window_from_tray() -> bool {
+    use std::ffi::c_void;
+    const SW_SHOW: i32 = 5;
+    const SW_RESTORE: i32 = 9;
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsIconic(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: *mut c_void) -> i32;
+    }
+    let hwnd = find_own_main_hwnd();
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        let cmd = if IsIconic(hwnd) != 0 { SW_RESTORE } else { SW_SHOW };
+        ShowWindow(hwnd, cmd);
+        SetForegroundWindow(hwnd);
+    }
+    true
+}
+
 /// Applies the active NeoLocalServer theme's sidebar & text colors to the native Windows titlebar
 /// via dynamic `dwmapi.dll!DwmSetWindowAttribute` (zero extra link dependency on MinGW).
 #[cfg(windows)]
@@ -399,10 +513,6 @@ pub fn apply_windows_titlebar_theme(theme_id: &str) {
     const DWMWA_CAPTION_COLOR: u32 = 35;
     const DWMWA_TEXT_COLOR: u32 = 36;
 
-    #[link(name = "user32")]
-    extern "system" {
-        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> *mut c_void;
-    }
     #[link(name = "kernel32")]
     extern "system" {
         fn LoadLibraryW(name: *const u16) -> *mut c_void;
@@ -420,10 +530,9 @@ pub fn apply_windows_titlebar_theme(theme_id: &str) {
         _ => (true, 0x0b0e16_u32, 0xf1f5f9_u32), // midnight (default)
     };
 
-    let title: Vec<u16> = "NeoLocalServer".encode_utf16().chain(std::iter::once(0)).collect();
     let dll_name: Vec<u16> = "dwmapi.dll".encode_utf16().chain(std::iter::once(0)).collect();
     unsafe {
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+        let hwnd = find_own_main_hwnd();
         if hwnd.is_null() {
             return;
         }
@@ -462,6 +571,18 @@ pub fn apply_windows_titlebar_theme(theme_id: &str) {
 
 #[cfg(not(windows))]
 pub fn apply_windows_titlebar_theme(_theme_id: &str) {}
+#[cfg(not(windows))]
+pub fn hide_main_window_to_tray() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn hide_if_minimized_to_tray() -> bool {
+    false
+}
+#[cfg(not(windows))]
+pub fn show_main_window_from_tray() -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {
