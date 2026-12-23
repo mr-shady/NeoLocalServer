@@ -257,7 +257,7 @@ impl Profile {
 /// Built-in Studio Obsidian / Light-mode localhost dashboard template (`www/index.php`).
 pub fn default_index_php_template() -> &'static str {
     r##"<?php
-// NeoLocalServer Dashboard v2.5
+// NeoLocalServer Dashboard v2.6
 if (isset($_GET['info'])) {
     phpinfo();
     exit;
@@ -417,9 +417,10 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
       radial-gradient(ellipse 46% 38% at 92% 62%,var(--atmo-side),transparent 70%);
   }
   .grain{
-    position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.024;
+    position:fixed;inset:0;pointer-events:none;z-index:50;opacity:.034;
     background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
+  [data-theme="light"] .grain{opacity:.024}
   .wrap{position:relative;z-index:1;max-width:1220px;margin:0 auto}
   .topbar{
     display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin-bottom:26px;
@@ -736,7 +737,7 @@ pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf
             && existing.contains("NeoLocalServer — Localhost");
         let is_legacy_v2 = existing.contains("NeoLocalServer — Local Development Dashboard")
             && existing.contains("nls_detect_stack")
-            && !existing.contains("NeoLocalServer Dashboard v2.5");
+            && !existing.contains("NeoLocalServer Dashboard v2.6");
         if !is_legacy_v1 && !is_legacy_v2 {
             return Ok(idx);
         }
@@ -1448,11 +1449,12 @@ mod tests {
     }
 
     #[test]
-    fn index_php_v25_matches_studio_theme_with_favicon_proxy_and_safe_upgrade() {
+    fn index_php_v26_matches_studio_theme_with_grain_and_safe_upgrade() {
         let tpl = default_index_php_template();
-        assert!(tpl.contains("NeoLocalServer Dashboard v2.5"));
+        assert!(tpl.contains("NeoLocalServer Dashboard v2.6"));
         assert!(tpl.contains("bg-atmosphere"));
         assert!(tpl.contains("bezel-shell"));
+        assert!(tpl.contains("z-index:50;opacity:.034"));
         assert!(tpl.contains("nls_find_favicon"));
         assert!(tpl.contains("$_GET['favicon']"));
         assert!(tpl.contains("realpath"));
@@ -1466,15 +1468,15 @@ mod tests {
         let mut prof = Profile::default_standalone();
         prof.document_root = dir.to_string_lossy().into_owned();
 
-        // Upgrades our own v2.4 template automatically
+        // Upgrades our own v2.5 template automatically
         fs::write(
             dir.join("index.php"),
-            "// NeoLocalServer Dashboard v2.4\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
+            "// NeoLocalServer Dashboard v2.5\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
         )
         .unwrap();
         write_default_index_php(&prof, false).unwrap();
         let upgraded = fs::read_to_string(dir.join("index.php")).unwrap();
-        assert!(upgraded.contains("NeoLocalServer Dashboard v2.5"));
+        assert!(upgraded.contains("NeoLocalServer Dashboard v2.6"));
         assert!(upgraded.contains("glob($rootUp . '/bin/phpmyadmin*'"));
         assert!(upgraded.contains("$isLanIp"));
 

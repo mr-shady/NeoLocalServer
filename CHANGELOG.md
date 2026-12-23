@@ -2,6 +2,12 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.5] - 2026-12-23
+- **Fixed Windows 11 Start Menu Pinned Icon**: Rebuilt `assets/icons/icon.ico` with all 6 standard Windows icon sizes (`256×256` & `128×128` PNG + `64/48/32/16` uncompressed 32bpp DIBs), cleaned stale legacy `Start Menu\Programs\NeoLocalServer.lnk` (which lacked an explicit icon index), bundled `icon.ico`, and notified Shell via `SHChangeNotify` on install.
+- **Studio-Matched `www/index.php` (`v2.6`) with Tactile Card Grain**: Restyled the default localhost dashboard to match the official website — calm atmospheric backdrop, frosted glass pill topbar, double-bezel `bezel-shell` cards, and fine `feTurbulence` noise grain overlay (`z-index: 50`) across cards.
+- **Official Website Link in `Settings → About & Updates`**: Added an **Official Website** button opening `https://mr-shady.github.io/NeoLocalServer/` next to **GitHub Repo**.
+- **Direct Latest `.exe` Download on Website**: Download buttons now download the latest `NeoLocalServer_*_x64-setup.exe` directly via the GitHub Releases API instead of routing to the Releases page.
+
 ## [2.1.4] - 2026-12-23
 - **Multi-Connection Parallel Downloads (6× Range) & Live Queue Item Display**: Upgraded runtime downloads to use 6 parallel HTTP `Range` streams (with automatic single-stream fallback) plus real-time `MB/s` speed, and displayed the exact active queue item (`[i/N] Label`) above the progress bar in both **Runtime Installer** and **Setup Wizard**.
 - **1-Click Xdebug Installer & Toggle (`Runtimes → PHP → php.ini & Extensions`)**: Fetches the matching official Windows x64 Xdebug DLL (`TS`/`NTS`, `VS17`/`VS16`) from `xdebug.org`, writes `ext/php_xdebug.dll`, configures `[xdebug]` (port `9003`, `trigger` mode) with full DLL path, verifies via `php -v`, and lets you toggle Xdebug on/off with one click right next to **ionCube**.

@@ -1,6 +1,6 @@
 [package]
 name = "neo-local-server"
-version = "2.1.4"
+version = "2.1.5"
 description = "Ultra-fast, low-memory local development server manager built in Pure Rust + GPUI"
 authors = ["Reza Nemati <https://reza-nemati.ir>"]
 license = "MIT"

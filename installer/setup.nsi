@@ -1,10 +1,10 @@
-; NeoLocalServer v2.1.4 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
+; NeoLocalServer v2.1.5 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
 ; Upgrades overwrite ONLY neo-local-server.exe & uninstall.exe and NEVER touch www/, bin/, data/, etc/, backup/.
 
 !include "MUI2.nsh"
 
 !define APP_NAME "NeoLocalServer"
-!define APP_VERSION "2.1.4"
+!define APP_VERSION "2.1.5"
 !define APP_PUBLISHER "Reza Nemati (reza-nemati.ir)"
 !define APP_URL "https://reza-nemati.ir"
 !define APP_EXE "neo-local-server.exe"
@@ -51,8 +51,9 @@ Section "NeoLocalServer Core (Required)" SecCore
   CreateDirectory "$INSTDIR\backup"
   CreateDirectory "$INSTDIR\tmp"
 
-  ; Install ONLY the native single-file Pure Rust + GPUI executable
+  ; Install native Pure Rust + GPUI executable & app icon
   File "..\target\release\${APP_EXE}"
+  File "..\assets\icons\icon.ico"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
@@ -67,6 +68,9 @@ Section "NeoLocalServer Core (Required)" SecCore
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINST_KEY}" "NoRepair" 1
 
+  ; Clean up stale legacy top-level shortcut (which lacked explicit icon index on older builds)
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
+
   ; Start Menu shortcut
   CreateDirectory "$SMPROGRAMS\${APP_NAME}"
   CreateShortCut "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
@@ -74,6 +78,9 @@ Section "NeoLocalServer Core (Required)" SecCore
 
   ; Desktop shortcut
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_EXE}" "" "$INSTDIR\${APP_EXE}" 0
+
+  ; Notify Windows Shell so Explorer & Start Menu refresh cached icons immediately
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, i 0, i 0)'
 SectionEnd
 
 Section "Uninstall"
@@ -82,8 +89,10 @@ Section "Uninstall"
 
   ; Remove ONLY binaries, shortcuts & stale legacy v1 AppData — keep www/, bin/, data/, backup/ safe!
   Delete "$INSTDIR\${APP_EXE}"
+  Delete "$INSTDIR\icon.ico"
   Delete "$INSTDIR\uninstall.exe"
   Delete "$DESKTOP\${APP_NAME}.lnk"
+  Delete "$SMPROGRAMS\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"

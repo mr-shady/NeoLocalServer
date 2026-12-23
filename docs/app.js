@@ -1,4 +1,4 @@
-// NeoLocalServer v2.1.4 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
+// NeoLocalServer v2.1.5 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
@@ -7,9 +7,9 @@ const I18N = {
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
-    ctaDownloadHero: "Download v2.1.4",
+    ctaDownloadHero: "Download v2.1.5",
     ctaSource: "View Source",
-    heroEyebrow: "v2.1.4 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
+    heroEyebrow: "v2.1.5 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
     heroTitle: "Local servers,<br />machined for speed.",
     heroSub:
       "GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.26 MB setup, 0 WebView2 processes.",
@@ -145,8 +145,13 @@ const I18N = {
     relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
-    tlMore: "View more (6 older releases)",
+    tlMore: "View more (7 older releases)",
     tlLess: "Show less",
+    rel215: [
+      "<strong>Studio-Matched <code>www/index.php</code> (v2.6)</strong>: calm atmospheric backdrop, frosted pill topbar, double-bezel cards, and fine grain noise overlay matching the official site.",
+      "<strong>Official Website Link</strong> added to <code>Settings → About &amp; Updates</code> right next to GitHub Repo.",
+      "<strong>Direct Latest Download</strong> on the website (auto-resolves the newest <code>setup.exe</code> release asset).",
+    ],
     rel214: [
       "<strong>6× Parallel Downloads</strong> via HTTP <code>Range</code> with live <code>MB/s</code> speed and active queue labels (<code>[i/N] Label</code>).",
       "<strong>1-Click Xdebug Installer &amp; Toggle</strong> alongside ionCube in <code>php.ini &amp; Extensions</code> (auto-matches TS/NTS &amp; VS17/VS16, port 9003).",
@@ -206,9 +211,9 @@ const I18N = {
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
-    ctaDownloadHero: "دانلود نسخه 2.1.4",
+    ctaDownloadHero: "دانلود نسخه 2.1.5",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 2.1.4 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
+    heroEyebrow: "نسخه 2.1.5 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
     heroSub:
       "محیط توسعه کاملاً بومی با Rust خالص و موتور گرافیکی GPUI برای Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی — نصب‌کننده ۴.۲۶ مگابایتی بدون WebView2.",
@@ -344,8 +349,13 @@ const I18N = {
     relKicker: "تاریخچه نسخه‌ها",
     relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
-    tlMore: "مشاهده بیشتر (۶ نسخه قبلی)",
+    tlMore: "مشاهده بیشتر (۷ نسخه قبلی)",
     tlLess: "نمایش کمتر",
+    rel215: [
+      "<strong>داشبورد <code>www/index.php</code> نسخه 2.6 هماهنگ با سایت رسمی</strong>: پس‌زمینه آرام، تاپ‌بار شیشه‌ای، کارت‌های دوحاشیه‌ای و بافت نویز ظریف روی کارت‌ها.",
+      "اضافه شدن دکمه <strong>وب‌سایت رسمی</strong> در <code>Settings → About &amp; Updates</code> کنار GitHub Repo.",
+      "<strong>دانلود مستقیم آخرین نسخه</strong> روی سایت بدون رفتن به صفحه Releases.",
+    ],
     rel214: [
       "<strong>دانلود موازی ۶ کانکشنه</strong> با HTTP <code>Range</code>، نمایش سرعت زنده <code>MB/s</code> و نام دقیق مورد در حال دانلود (<code>[i/N]</code>).",
       "<strong>نصب و فعال‌سازی تک‌کلیک Xdebug</strong> کنار ionCube در <code>php.ini &amp; Extensions</code> (تشخیص خودکار TS/NTS و پورت 9003).",
