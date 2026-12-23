@@ -1,6 +1,6 @@
 [package]
 name = "neo-local-server"
-version = "2.1.5"
+version = "2.1.6"
 description = "Ultra-fast, low-memory local development server manager built in Pure Rust + GPUI"
 authors = ["Reza Nemati <https://reza-nemati.ir>"]
 license = "MIT"
@@ -37,12 +37,3 @@ codegen-units = 1
 lto = "thin"
 opt-level = "s"
 strip = true
-
-# shortcut: gpui 0.2.2 gates runtime d3dcompiler_47.dll HLSL compilation on debug-assertions;
-# upgrade by removing these two overrides once gpui supports feature="runtime_shaders" on Windows.
-[profile.release.build-override]
-debug-assertions = true
-
-[profile.release.package.gpui]
-opt-level = "s"
-debug-assertions = true

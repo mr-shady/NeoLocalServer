@@ -2,6 +2,10 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.6] - 2026-12-23
+- **Fixed `Failed to launch: Error creating DirectWriteTextSystem` on Clean Windows Installs**: Removed the `debug-assertions = true` workaround on `gpui` so release builds precompile all HLSL DirectX shaders into static `DXBC` bytecode embedded directly in `neo-local-server.exe` instead of attempting to read build-machine `.hlsl` files at runtime.
+- **Fixed Missing Embedded `.exe` Icon in MSVC CI Builds**: Updated `build.rs` to reliably locate Windows SDK `rc.exe` (with `llvm-rc.exe` fallback) and fail loudly on resource errors, and added a strict CI verification gate in `.github/workflows/release.yml` confirming embedded `DXBC` shaders, zero runtime `.hlsl` references, `RT_ICON` (≥6 frames), `RT_GROUP_ICON`, and `RT_MANIFEST`.
+
 ## [2.1.5] - 2026-12-23
 - **Fixed Windows 11 Start Menu Pinned Icon**: Rebuilt `assets/icons/icon.ico` with all 6 standard Windows icon sizes (`256×256` & `128×128` PNG + `64/48/32/16` uncompressed 32bpp DIBs), cleaned stale legacy `Start Menu\Programs\NeoLocalServer.lnk` (which lacked an explicit icon index), bundled `icon.ico`, and notified Shell via `SHChangeNotify` on install.
 - **Studio-Matched `www/index.php` (`v2.6`) with Tactile Card Grain**: Restyled the default localhost dashboard to match the official website — calm atmospheric backdrop, frosted glass pill topbar, double-bezel `bezel-shell` cards, and fine `feTurbulence` noise grain overlay (`z-index: 50`) across cards.

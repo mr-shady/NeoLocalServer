@@ -14,10 +14,88 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+      - name: Locate Windows SDK (fxc.exe & rc.exe)
+        shell: pwsh
+        run: |
+          $kitsRoot = "C:\Program Files (x86)\Windows Kits\10\bin"
+          $sdkDir = $null
+          if (Test-Path $kitsRoot) {
+            $sdkDir = Get-ChildItem $kitsRoot -Directory |
+              Sort-Object Name -Descending |
+              ForEach-Object { Join-Path $_.FullName "x64" } |
+              Where-Object { (Test-Path (Join-Path $_ "fxc.exe")) -and (Test-Path (Join-Path $_ "rc.exe")) } |
+              Select-Object -First 1
+          }
+          if (-not $sdkDir) {
+            Write-Error "Could not locate Windows SDK x64 bin folder containing both fxc.exe and rc.exe under $kitsRoot"
+            exit 1
+          }
+          $fxcPath = Join-Path $sdkDir "fxc.exe"
+          Write-Host "Using Windows SDK tools from: $sdkDir"
+          Add-Content -Path $env:GITHUB_PATH -Value $sdkDir
+          Add-Content -Path $env:GITHUB_ENV -Value "GPUI_FXC_PATH=$fxcPath"
       - name: Run unit tests
         run: cargo test
       - name: Build Pure Rust + GPUI release binary
         run: cargo build --release
+      - name: Verify release binary (precompiled shaders + embedded icon)
+        shell: pwsh
+        run: |
+          $exe = "target\release\neo-local-server.exe"
+          if (-not (Test-Path $exe)) { throw "Missing $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes($exe)
+          $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+          $hasDxbc = $ascii.Contains("DXBC")
+          $hasHlsl = $ascii.Contains("color_text_raster.hlsl")
+          Write-Host "Has DXBC bytecode: $hasDxbc | References color_text_raster.hlsl: $hasHlsl"
+          if (-not $hasDxbc) { throw "Release binary is missing precompiled DXBC shaders!" }
+          if ($hasHlsl) { throw "Release binary still references runtime color_text_raster.hlsl!" }
+
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Collections.Generic;
+          using System.Runtime.InteropServices;
+
+          public class PeCheck {
+              delegate bool EnumResTypeProc(IntPtr hModule, IntPtr lpszType, IntPtr lParam);
+              delegate bool EnumResNameProc(IntPtr hModule, IntPtr lpszType, IntPtr lpszName, IntPtr lParam);
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+              static extern IntPtr LoadLibraryEx(string lpFileName, IntPtr hFile, uint dwFlags);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool FreeLibrary(IntPtr hModule);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool EnumResourceTypes(IntPtr hModule, EnumResTypeProc lpEnumFunc, IntPtr lParam);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              static extern bool EnumResourceNames(IntPtr hModule, IntPtr lpszType, EnumResNameProc lpEnumFunc, IntPtr lParam);
+
+              public static Dictionary<ulong, int> CountTypes(string path) {
+                  var counts = new Dictionary<ulong, int>();
+                  IntPtr h = LoadLibraryEx(path, IntPtr.Zero, 0x00000002);
+                  if (h == IntPtr.Zero) throw new Exception("LoadLibraryEx failed: " + Marshal.GetLastWin32Error());
+                  try {
+                      EnumResourceTypes(h, (hm, t, lp) => {
+                          ulong id = (ulong)t;
+                          if ((id >> 16) == 0) {
+                              int n = 0;
+                              EnumResourceNames(hm, t, (hm2, t2, name, lp2) => { n++; return true; }, IntPtr.Zero);
+                              counts[id] = n;
+                          }
+                          return true;
+                      }, IntPtr.Zero);
+                  } finally { FreeLibrary(h); }
+                  return counts;
+              }
+          }
+          '@
+          $fullExe = (Resolve-Path $exe).Path
+          $counts = [PeCheck]::CountTypes($fullExe)
+          $rtIcon = if ($counts.ContainsKey(3)) { $counts[3] } else { 0 }
+          $rtGroupIcon = if ($counts.ContainsKey(14)) { $counts[14] } else { 0 }
+          $rtManifest = if ($counts.ContainsKey(24)) { $counts[24] } else { 0 }
+          Write-Host "PE resources: RT_ICON(#3)=$rtIcon | RT_GROUP_ICON(#14)=$rtGroupIcon | RT_MANIFEST(#24)=$rtManifest"
+          if ($rtIcon -lt 6) { throw "Expected at least 6 RT_ICON frames, found $rtIcon" }
+          if ($rtGroupIcon -lt 1) { throw "Missing RT_GROUP_ICON resource!" }
+          if ($rtManifest -lt 1) { throw "Missing RT_MANIFEST resource!" }
       - name: Build seamless in-place NSIS installer
         shell: pwsh
         run: |
