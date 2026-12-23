@@ -21,11 +21,21 @@ jobs:
       - name: Build seamless in-place NSIS installer
         shell: pwsh
         run: |
-          makensis installer/setup.nsi
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue)?.Source
+          if (-not $makensis -and (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          if (-not $makensis) {
+            choco install nsis -y
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensis installer/setup.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item installer/NeoLocalServer_*_x64-setup.exe
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
+          name: NeoLocalServer ${{ github.ref_name }}
           files: installer/NeoLocalServer_*_x64-setup.exe
           generate_release_notes: true
         env:
