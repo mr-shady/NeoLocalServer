@@ -1195,10 +1195,22 @@ pub fn render(app: &NeoApp, cx: &mut Context<NeoApp>) -> impl IntoElement {
                                     ),
                             )
                             .child(
-                                btn_small_icon("about-gh-link", "external-link", "GitHub Repo", p)
-                                    .on_click(cx.listener(|_this, _ev, _w, _cx| {
-                                        open_url("https://github.com/mr-shady/NeoLocalServer");
-                                    })),
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        btn_small_icon("about-site-link", "globe", "Official Website", p)
+                                            .on_click(cx.listener(|_this, _ev, _w, _cx| {
+                                                open_url("https://mr-shady.github.io/NeoLocalServer/");
+                                            })),
+                                    )
+                                    .child(
+                                        btn_small_icon("about-gh-link", "external-link", "GitHub Repo", p)
+                                            .on_click(cx.listener(|_this, _ev, _w, _cx| {
+                                                open_url("https://github.com/mr-shady/NeoLocalServer");
+                                            })),
+                                    ),
                             ),
                     )
                     .child(

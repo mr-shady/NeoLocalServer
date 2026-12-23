@@ -407,6 +407,8 @@ let phpPresetOn = true;
 let migSrc = "laragon";
 let migMode = "link";
 let tunnelCopiedTimer = null;
+let latestReleaseTag = null;
+let latestDownloadUrl = null;
 
 const MIG_PRESETS = {
   laragon: { path: "C:\\laragon", sites: "34", phps: "3", dbs: "8" },
@@ -442,6 +444,42 @@ function applyLang(next) {
   renderMigration();
   updateSimState();
   updateTimelineToggleLabel();
+  applyLatestDownloadUI();
+}
+
+function applyLatestDownloadUI() {
+  if (latestDownloadUrl) {
+    document.querySelectorAll(".js-direct-download").forEach((a) => {
+      a.setAttribute("href", latestDownloadUrl);
+    });
+  }
+  if (latestReleaseTag) {
+    const heroSpan = document.querySelector('[data-i18n="ctaDownloadHero"]');
+    if (heroSpan) {
+      const clean = latestReleaseTag.replace(/^v/i, "");
+      heroSpan.textContent = lang === "fa" ? `دانلود نسخه ${clean}` : `Download v${clean}`;
+    }
+  }
+}
+
+async function hydrateLatestDownload() {
+  try {
+    const resp = await fetch("https://api.github.com/repos/mr-shady/NeoLocalServer/releases/latest", {
+      headers: { Accept: "application/vnd.github+json" },
+    });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    const asset = (data.assets || []).find((a) =>
+      typeof a.name === "string" && /setup\.exe$/i.test(a.name) && a.browser_download_url
+    );
+    if (asset) {
+      latestDownloadUrl = asset.browser_download_url;
+      latestReleaseTag = data.tag_name || null;
+      applyLatestDownloadUI();
+    }
+  } catch {
+    // Keep static fallback URL pointing directly to v2.1.4 setup.exe
+  }
 }
 
 function applyTheme(next) {
@@ -703,3 +741,4 @@ document.getElementById("timeline-toggle")?.addEventListener("click", () => {
   }
 });
 updateTimelineToggleLabel();
+hydrateLatestDownload();

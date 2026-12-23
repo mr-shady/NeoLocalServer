@@ -257,7 +257,7 @@ impl Profile {
 /// Built-in Studio Obsidian / Light-mode localhost dashboard template (`www/index.php`).
 pub fn default_index_php_template() -> &'static str {
     r##"<?php
-// NeoLocalServer Dashboard v2.4
+// NeoLocalServer Dashboard v2.5
 if (isset($_GET['info'])) {
     phpinfo();
     exit;
@@ -387,115 +387,139 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<?= rawurlencode($brandSvg) ?>">
 <style>
   :root{
-    --bg:#080a0f;--bg2:#0d111a;--card:#0e121b;--card-hover:#131826;
-    --border:rgba(148,163,184,.12);--border-hover:rgba(59,130,246,.48);
-    --bevel:inset 0 1px 0 rgba(255,255,255,.045);
-    --fg:#f1f5f9;--muted:#94a3b8;--accent:#3b82f6;--accent-soft:rgba(59,130,246,.14);
-    --top-wash:radial-gradient(1100px 340px at 50% -140px,rgba(148,163,184,.11),transparent 70%);
-    --shadow:0 12px 30px rgba(0,0,0,.42);
+    color-scheme:dark;
+    --bg:#07080d;--surface:#0e1118;--surface-elev:#151924;--card-hover:#141926;
+    --shell:rgba(255,255,255,.035);--border:rgba(255,255,255,.09);--border-strong:rgba(255,255,255,.16);
+    --border-hover:rgba(59,130,246,.46);--specular:inset 0 1px 0 rgba(255,255,255,.10);
+    --fg:#f3f6fc;--muted:#9aa4b8;--accent:#3b82f6;--accent-soft:rgba(59,130,246,.14);
+    --atmo-top:rgba(59,130,246,.11);--atmo-side:rgba(16,185,129,.055);
+    --shadow:0 18px 40px -18px rgba(0,0,0,.62);
   }
   [data-theme="light"]{
-    --bg:#f1f4f8;--bg2:#ffffff;--card:#ffffff;--card-hover:#f8fafc;
-    --border:rgba(15,23,42,.09);--border-hover:rgba(37,99,235,.46);
-    --bevel:inset 0 1px 0 rgba(255,255,255,.9);
-    --fg:#0f172a;--muted:#64748b;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);
-    --top-wash:radial-gradient(1100px 320px at 50% -140px,rgba(15,23,42,.05),transparent 70%);
-    --shadow:0 8px 24px rgba(15,23,42,.07);
+    color-scheme:light;
+    --bg:#f6f7fb;--surface:#ffffff;--surface-elev:#eef2f8;--card-hover:#f8fafd;
+    --shell:rgba(15,23,42,.03);--border:rgba(15,23,42,.09);--border-strong:rgba(15,23,42,.17);
+    --border-hover:rgba(37,99,235,.44);--specular:inset 0 1px 0 rgba(255,255,255,.92);
+    --fg:#0f172a;--muted:#526076;--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);
+    --atmo-top:rgba(37,99,235,.085);--atmo-side:rgba(5,150,105,.045);
+    --shadow:0 14px 32px -18px rgba(15,23,42,.18);
   }
   *{box-sizing:border-box}
   body{
     margin:0;min-height:100vh;font-family:Inter,'Segoe UI',system-ui,-apple-system,sans-serif;
-    background:var(--top-wash),var(--bg);color:var(--fg);padding:32px 24px 56px;
-    transition:background .25s,color .25s;overflow-x:hidden;
+    background:var(--bg);color:var(--fg);padding:26px 24px 56px;
+    transition:background-color .35s cubic-bezier(.22,1,.36,1),color .25s ease;overflow-x:hidden;
   }
-  #srvBg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+  .bg-atmosphere{
+    position:fixed;inset:0;pointer-events:none;z-index:0;
+    background:
+      radial-gradient(ellipse 72% 48% at 50% -10%,var(--atmo-top),transparent 72%),
+      radial-gradient(ellipse 46% 38% at 92% 62%,var(--atmo-side),transparent 70%);
+  }
+  .grain{
+    position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.024;
+    background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  }
   .wrap{position:relative;z-index:1;max-width:1220px;margin:0 auto}
-  .topbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;margin-bottom:26px}
-  .brand{display:flex;align-items:center;gap:14px}
-  .logo{
-    width:46px;height:46px;border-radius:13px;background:linear-gradient(145deg,#131b2e,#0a0e18);
-    border:1px solid rgba(148,163,184,.22);display:grid;place-items:center;box-shadow:var(--shadow);flex-shrink:0;
+  .topbar{
+    display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin-bottom:26px;
+    padding:10px 14px;border-radius:18px;
+    background:color-mix(in srgb,var(--surface) 78%,transparent);
+    backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);
+    border:1px solid var(--border);box-shadow:var(--specular),0 14px 36px -18px rgba(0,0,0,.38);
   }
-  .logo svg{width:30px;height:30px;display:block}
-  .brand-row{display:flex;align-items:center;gap:9px}
-  h1{margin:0;font-size:21px;font-weight:750;letter-spacing:-.025em}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{
+    width:42px;height:42px;border-radius:12px;background:linear-gradient(145deg,#131b2e,#0a0e18);
+    border:1px solid rgba(148,163,184,.22);display:grid;place-items:center;box-shadow:0 8px 20px rgba(0,0,0,.35);flex-shrink:0;
+  }
+  .logo svg{width:28px;height:28px;display:block}
+  .brand-row{display:flex;align-items:center;gap:8px}
+  h1{margin:0;font-size:19px;font-weight:750;letter-spacing:-.025em}
   .srv-led{
-    display:inline-flex;align-items:center;gap:5.5px;padding:2.5px 8px;border-radius:999px;
+    display:inline-flex;align-items:center;gap:5.5px;padding:2px 8px;border-radius:999px;
     font-size:10px;font-weight:700;letter-spacing:.07em;font-family:ui-monospace,Consolas,monospace;
     color:#10b981;background:rgba(16,185,129,.12);border:1px solid rgba(16,185,129,.28);
   }
   .srv-led i{width:6px;height:6px;border-radius:50%;background:#10b981;box-shadow:0 0 8px rgba(16,185,129,.8);animation:ledBreath 2.2s ease-in-out infinite}
   @keyframes ledBreath{0%,100%{opacity:1}50%{opacity:.45}}
   @media(prefers-reduced-motion:reduce){.srv-led i{animation:none}}
-  .sub{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
-  .sub code{font-family:ui-monospace,Consolas,monospace;color:var(--fg);opacity:.86}
-  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+  .sub{margin:2px 0 0;font-size:12px;color:var(--muted)}
+  .sub code{font-family:ui-monospace,Consolas,monospace;color:var(--fg);opacity:.84}
+  .controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
   .search{
-    display:flex;align-items:center;gap:8px;background:var(--card);box-shadow:var(--bevel);
-    border:1px solid var(--border);border-radius:11px;padding:0 12px;height:38px;min-width:240px;
+    display:flex;align-items:center;gap:8px;background:var(--surface-elev);box-shadow:var(--specular);
+    border:1px solid var(--border);border-radius:999px;padding:0 13px;height:36px;min-width:230px;
     transition:border-color .18s,box-shadow .18s;
   }
   .search:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
-  .search input{background:none;border:none;outline:none;color:var(--fg);font-size:13px;width:100%}
-  .search kbd{font-size:11px;color:var(--muted);border:1px solid var(--border);border-radius:5px;padding:1px 5px;font-family:ui-monospace,monospace}
+  .search input{background:none;border:none;outline:none;color:var(--fg);font-size:12.5px;width:100%}
+  .search kbd{font-size:10.5px;color:var(--muted);border:1px solid var(--border-strong);border-radius:5px;padding:1px 5px;font-family:ui-monospace,monospace}
   .btn{
-    display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 13px;border-radius:11px;
-    background:var(--card);box-shadow:var(--bevel);border:1px solid var(--border);color:var(--fg);
-    font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;transition:all .16s ease;
+    display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 14px;border-radius:999px;
+    background:var(--surface-elev);box-shadow:var(--specular);border:1px solid var(--border);color:var(--fg);
+    font-size:12.5px;font-weight:600;text-decoration:none;cursor:pointer;
+    transition:transform .25s cubic-bezier(.32,.72,0,1),border-color .2s,background .2s,filter .2s;
   }
   .btn:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-1px)}
-  .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:none}
+  .btn:active{transform:scale(.97)}
+  .btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 8px 22px -8px color-mix(in srgb,var(--accent) 65%,transparent)}
   .btn-primary:hover{filter:brightness(1.08);background:var(--accent)}
-  .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px;margin-bottom:28px}
+  .stats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:11px;margin-bottom:28px}
   @media(max-width:1040px){.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
   @media(max-width:600px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  .stat{
-    background:var(--card);box-shadow:var(--bevel);border:1px solid var(--border);
-    border-radius:14px;padding:14px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;
-    transition:border-color .18s,transform .18s;
+  .bezel-shell{
+    padding:4px;border-radius:17px;background:var(--shell);border:1px solid var(--border);
+    transition:border-color .2s,transform .22s cubic-bezier(.22,1,.36,1),box-shadow .22s;
   }
-  .stat:hover{border-color:var(--border-hover);transform:translateY(-1px)}
-  .stat label{display:block;font-size:11px;color:var(--muted);margin-top:3px}
-  .stat strong{display:block;font-size:14.5px;font-weight:700;font-family:ui-monospace,Consolas,monospace;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:126px}
-  .stat-ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;flex-shrink:0}
-  .stat-ico svg{width:18px;height:18px;display:block}
+  .bezel-shell:hover{border-color:var(--border-hover);transform:translateY(-2px);box-shadow:var(--shadow)}
+  .stat{
+    background:var(--surface);box-shadow:var(--specular);border:1px solid var(--border);
+    border-radius:13px;padding:13px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;height:100%;
+  }
+  .stat label{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+  .stat strong{display:block;font-size:14.5px;font-weight:700;font-family:ui-monospace,Consolas,monospace;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:124px}
+  .stat-ico{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;flex-shrink:0}
+  .stat-ico svg{width:17px;height:17px;display:block}
   .sec-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
   .sec-title{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:700}
-  .pill{font-size:11.5px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent)}
-  .view-toggle{display:inline-flex;background:var(--card);box-shadow:var(--bevel);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
+  .pill{font-size:11px;font-weight:600;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 26%,transparent)}
+  .view-toggle{display:inline-flex;background:var(--surface);box-shadow:var(--specular);border:1px solid var(--border);border-radius:999px;padding:3px;gap:2px}
   .view-toggle button{
-    border:none;background:transparent;color:var(--muted);width:32px;height:28px;border-radius:7px;
-    display:grid;place-items:center;cursor:pointer;transition:.15s;
+    border:none;background:transparent;color:var(--muted);width:32px;height:27px;border-radius:999px;
+    display:grid;place-items:center;cursor:pointer;transition:.16s;
   }
   .view-toggle button.active{background:var(--accent);color:#fff}
-  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(248px,1fr));gap:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
   .grid.list{grid-template-columns:1fr}
+  .site-shell{display:block;text-decoration:none;color:inherit}
   .site{
-    display:flex;align-items:center;gap:13px;padding:13px 14px;background:var(--card);box-shadow:var(--bevel);
-    border:1px solid var(--border);border-radius:14px;color:inherit;text-decoration:none;
-    transition:border-color .16s,transform .16s,background .16s,box-shadow .16s;cursor:pointer;
+    display:flex;align-items:center;gap:12px;padding:12px 13px;background:var(--surface);box-shadow:var(--specular);
+    border:1px solid var(--border);border-radius:13px;color:inherit;height:100%;
+    transition:background .18s;cursor:pointer;
   }
-  .site:hover{border-color:var(--border-hover);background:var(--card-hover);transform:translateY(-2px);box-shadow:var(--bevel),var(--shadow)}
+  .site-shell:hover .site{background:var(--card-hover)}
   .av{
-    width:42px;height:42px;border-radius:11px;display:grid;place-items:center;
-    font-weight:800;font-size:16px;flex-shrink:0;border:1px solid transparent;overflow:hidden;position:relative;
+    width:40px;height:40px;border-radius:11px;display:grid;place-items:center;
+    font-weight:800;font-size:15px;flex-shrink:0;border:1px solid transparent;overflow:hidden;position:relative;
   }
-  .av-fav{background:rgba(255,255,255,.05);border-color:var(--border);padding:5px}
+  .av-fav{background:rgba(255,255,255,.045);border-color:var(--border);padding:5px}
   [data-theme="light"] .av-fav{background:rgba(15,23,42,.04)}
   .av-fav img{width:100%;height:100%;object-fit:contain;display:block;border-radius:6px}
-  .av-fb{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:16px;border-radius:10px}
+  .av-fb{position:absolute;inset:0;display:grid;place-items:center;font-weight:800;font-size:15px;border-radius:10px}
   .meta{min-width:0;flex:1}
   .meta-row{display:flex;align-items:center;gap:7px}
-  .meta b{display:block;font-size:14px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .tag{font-size:10px;font-weight:650;padding:1.5px 6.5px;border-radius:6px;flex-shrink:0;letter-spacing:.01em}
-  .meta span{display:block;margin-top:2px;font-family:ui-monospace,Consolas,monospace;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .empty{padding:44px 24px;text-align:center;border:1px dashed var(--border);border-radius:16px;color:var(--muted);font-size:13.5px;background:var(--card);box-shadow:var(--bevel)}
-  .tools-bar{margin-top:32px;padding-top:20px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
+  .meta b{display:block;font-size:13.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tag{font-size:10px;font-weight:650;padding:1.5px 7px;border-radius:999px;flex-shrink:0;letter-spacing:.01em}
+  .meta span{display:block;margin-top:2px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .empty{padding:44px 24px;text-align:center;border:1px dashed var(--border-strong);border-radius:18px;color:var(--muted);font-size:13.5px;background:var(--surface);box-shadow:var(--specular)}
+  .tools-bar{margin-top:34px;padding-top:20px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--muted)}
   .tools-links{display:flex;flex-wrap:wrap;gap:8px}
 </style>
 </head>
 <body>
-<canvas id="srvBg" aria-hidden="true"></canvas>
+<div class="bg-atmosphere" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
 <div class="wrap">
   <header class="topbar">
     <div class="brand">
@@ -534,42 +558,42 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
   </header>
 
   <section class="stats">
-    <div class="stat">
+    <div class="bezel-shell"><div class="stat">
       <div><strong><?= htmlspecialchars(PHP_VERSION) ?></strong><label>PHP Version</label></div>
       <div class="stat-ico" style="background:rgba(99,102,241,.15);color:#818cf8">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
       </div>
-    </div>
-    <div class="stat">
+    </div></div>
+    <div class="bezel-shell"><div class="stat">
       <div><strong><?= count($dirs) ?></strong><label>Projects</label></div>
       <div class="stat-ico" style="background:rgba(16,185,129,.15);color:#34d399">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </div>
-    </div>
-    <div class="stat">
+    </div></div>
+    <div class="bezel-shell"><div class="stat">
       <div><strong title="<?= htmlspecialchars($serverRaw) ?>"><?= htmlspecialchars($serverShort) ?></strong><label>Web Server</label></div>
       <div class="stat-ico" style="background:rgba(245,158,11,.15);color:#fbbf24">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>
       </div>
-    </div>
-    <div class="stat">
+    </div></div>
+    <div class="bezel-shell"><div class="stat">
       <div><strong><?= $arch ?></strong><label>Architecture</label></div>
       <div class="stat-ico" style="background:rgba(59,130,246,.15);color:#60a5fa">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
       </div>
-    </div>
-    <div class="stat">
+    </div></div>
+    <div class="bezel-shell"><div class="stat">
       <div><strong><?= htmlspecialchars($memLimit) ?></strong><label>PHP Memory</label></div>
       <div class="stat-ico" style="background:rgba(168,85,247,.15);color:#c084fc">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3"/><rect x="2" y="7" width="20" height="9" rx="2"/><path d="M6 11h2M11 11h2M16 11h2"/></svg>
       </div>
-    </div>
-    <div class="stat">
+    </div></div>
+    <div class="bezel-shell"><div class="stat">
       <div><strong><?= htmlspecialchars($maxExecLabel) ?></strong><label>Max Execution</label></div>
       <div class="stat-ico" style="background:rgba(236,72,153,.15);color:#f472b6">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 1.5M9 2h6M12 2v3"/></svg>
       </div>
-    </div>
+    </div></div>
   </section>
 
   <div class="sec-head">
@@ -611,7 +635,8 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
             $siteSub = $host;
         }
       ?>
-        <a class="site" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= htmlspecialchars($siteHref) ?>">
+        <a class="bezel-shell site-shell" data-name="<?= htmlspecialchars(strtolower($name . ' ' . $host . ' ' . $stack)) ?>" href="<?= htmlspecialchars($siteHref) ?>">
+          <div class="site">
           <?php if ($hasFav): ?>
             <div class="av av-fav">
               <img src="?favicon=<?= rawurlencode($name) ?>" alt="" loading="lazy" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
@@ -626,6 +651,7 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
               <span class="tag" style="background:<?= $sBg ?>;color:<?= $sFg ?>"><?= $stack ?></span>
             </div>
             <span><?= htmlspecialchars($siteSub) ?></span>
+          </div>
           </div>
         </a>
       <?php endforeach; ?>
@@ -648,268 +674,13 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
   const moonSvg = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
   const tIco = document.getElementById('themeIco');
   const tLbl = document.getElementById('themeLbl');
-  // Conceptual Computer Network & Local Server Topology Canvas
-  const cvs = document.getElementById('srvBg');
-  const ctx = cvs && cvs.getContext ? cvs.getContext('2d') : null;
-  const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let W = 0, H = 0, nodes = [], links = [], packets = [];
-
-  // Curated 12-node perimeter topology: Clients -> Gateways (TLS/DNS) -> Server Hubs -> Databases
-  const SPEC = [
-    { nx: 0.055, ny: 0.14, t: 'ep', lbl: 'LOCAL' },
-    { nx: 0.045, ny: 0.48, t: 'gw', lbl: 'DNS' },
-    { nx: 0.075, ny: 0.80, t: 'ep', lbl: '*.test' },
-    { nx: 0.165, ny: 0.28, t: 'srv', lbl: ':443' },
-    { nx: 0.20,  ny: 0.67, t: 'db', lbl: ':3306' },
-    { nx: 0.40,  ny: 0.085, t: 'gw', lbl: 'TLS' },
-    { nx: 0.62,  ny: 0.095, t: 'ep', lbl: 'HTTP/2' },
-    { nx: 0.84,  ny: 0.24, t: 'srv', lbl: 'CORE' },
-    { nx: 0.945, ny: 0.15, t: 'ep', lbl: 'CLI' },
-    { nx: 0.95,  ny: 0.50, t: 'gw', lbl: 'PROXY' },
-    { nx: 0.825, ny: 0.72, t: 'db', lbl: 'DB' },
-    { nx: 0.935, ny: 0.85, t: 'ep', lbl: 'CACHE' }
-  ];
-  const EDGES = [
-    [0,3],[1,3],[2,4],[1,4],[3,5],[5,6],[6,7],[3,4],
-    [7,8],[7,9],[9,10],[7,10],[10,11],[4,10]
-  ];
-
-  // Clean 45-degree chamfered polyline routing between two infrastructure nodes
-  function routePath(a, b){
-    const dx = b.x - a.x, dy = b.y - a.y;
-    const adx = Math.abs(dx), ady = Math.abs(dy);
-    const pts = [{ x: a.x, y: a.y }];
-    if (adx > ady && ady > 18) {
-      const m = (adx - ady) * 0.5;
-      pts.push({ x: a.x + Math.sign(dx) * m, y: a.y });
-      pts.push({ x: b.x - Math.sign(dx) * m, y: b.y });
-    } else if (ady >= adx && adx > 18) {
-      const m = (ady - adx) * 0.5;
-      pts.push({ x: a.x, y: a.y + Math.sign(dy) * m });
-      pts.push({ x: b.x, y: b.y - Math.sign(dy) * m });
-    }
-    pts.push({ x: b.x, y: b.y });
-    let total = 0;
-    const segs = [];
-    for (let i = 0; i < pts.length - 1; i++) {
-      const len = Math.hypot(pts[i+1].x - pts[i].x, pts[i+1].y - pts[i].y);
-      segs.push({ x1: pts[i].x, y1: pts[i].y, x2: pts[i+1].x, y2: pts[i+1].y, len, start: total });
-      total += len;
-    }
-    return { pts, segs, total };
-  }
-
-  function samplePath(path, d){
-    const clamped = Math.max(0, Math.min(path.total, d));
-    for (const s of path.segs) {
-      if (clamped <= s.start + s.len || s === path.segs[path.segs.length - 1]) {
-        const t = s.len > 0 ? (clamped - s.start) / s.len : 0;
-        return { x: s.x1 + (s.x2 - s.x1) * t, y: s.y1 + (s.y2 - s.y1) * t };
-      }
-    }
-    return { x: path.pts[0].x, y: path.pts[0].y };
-  }
-
-  function adjLinks(nodeIdx){
-    const out = [];
-    for (let i = 0; i < links.length; i++) {
-      if (links[i].a === nodeIdx || links[i].b === nodeIdx) out.push(i);
-    }
-    return out;
-  }
-
-  function initTopology(){
-    if (!cvs || !ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = window.innerWidth; H = window.innerHeight;
-    cvs.width = Math.floor(W * dpr); cvs.height = Math.floor(H * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    nodes = SPEC.map(s => ({ x: s.nx * W, y: s.ny * H, t: s.t, lbl: s.lbl, ripple: 0, rCol: 'co' }));
-    links = EDGES.map(([a, b]) => ({ a, b, path: routePath(nodes[a], nodes[b]) }));
-    packets = [];
-    const pCount = 8;
-    for (let i = 0; i < pCount; i++) {
-      const li = (i * 2) % links.length;
-      const forward = i % 2 === 0;
-      packets.push({
-        li,
-        forward,
-        d: Math.random() * links[li].path.total,
-        speed: 0.55 + (i % 3) * 0.22,
-        trail: 34,
-        kind: (nodes[links[li].b].t === 'db' || !forward) ? 'em' : 'co'
-      });
-    }
-  }
-
-  function drawNode(n, strokeCol, fillCol, accentCol, emCol, lblCol){
-    const { x, y, t } = n;
-    ctx.save();
-    // Expanding ACK ring ripple when a packet arrives
-    if (n.ripple > 0.01) {
-      const r = 10 + (1 - n.ripple) * 26;
-      const base = n.rCol === 'em' ? '16,185,129' : '59,130,246';
-      ctx.strokeStyle = 'rgba(' + base + ',' + (n.ripple * 0.45).toFixed(3) + ')';
-      ctx.lineWidth = 1.25;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-
-    ctx.strokeStyle = strokeCol;
-    ctx.fillStyle = fillCol;
-    ctx.lineWidth = 1.2;
-
-    if (t === 'srv') {
-      // Rounded server chassis with 2 rack blades + status LED
-      const w = 22, h = 22;
-      ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(x - w/2, y - h/2, w, h, 4.5);
-      else ctx.rect(x - w/2, y - h/2, w, h);
-      ctx.fill(); ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(x - 6, y - 3.5); ctx.lineTo(x + 6, y - 3.5);
-      ctx.moveTo(x - 6, y + 3.5); ctx.lineTo(x + 6, y + 3.5);
-      ctx.stroke();
-      ctx.fillStyle = emCol;
-      ctx.beginPath(); ctx.arc(x + 5.5, y - 3.5, 1.3, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = accentCol;
-      ctx.beginPath(); ctx.arc(x + 5.5, y + 3.5, 1.3, 0, Math.PI * 2); ctx.fill();
-    } else if (t === 'gw') {
-      // Diamond gateway / router symbol
-      ctx.beginPath();
-      ctx.moveTo(x, y - 10); ctx.lineTo(x + 10, y);
-      ctx.lineTo(x, y + 10); ctx.lineTo(x - 10, y);
-      ctx.closePath();
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = accentCol;
-      ctx.beginPath(); ctx.arc(x, y, 2.2, 0, Math.PI * 2); ctx.fill();
-    } else if (t === 'db') {
-      // Minimalist stacked database cylinder
-      ctx.beginPath(); ctx.ellipse(x, y - 6, 9, 3.3, 0, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(x - 9, y - 6); ctx.lineTo(x - 9, y + 6);
-      ctx.ellipse(x, y + 6, 9, 3.3, 0, Math.PI, 0, true);
-      ctx.lineTo(x + 9, y - 6);
-      ctx.stroke();
-      ctx.beginPath(); ctx.ellipse(x, y, 9, 3.3, 0, 0, Math.PI); ctx.stroke();
-    } else {
-      // Endpoint / client ring node
-      ctx.beginPath(); ctx.arc(x, y, 6.5, 0, Math.PI * 2);
-      ctx.fill(); ctx.stroke();
-      ctx.fillStyle = accentCol;
-      ctx.beginPath(); ctx.arc(x, y, 2.1, 0, Math.PI * 2); ctx.fill();
-    }
-
-    if (n.lbl && W >= 720) {
-      ctx.font = '600 9.5px ui-monospace, Consolas, monospace';
-      ctx.fillStyle = lblCol;
-      ctx.textAlign = 'center';
-      ctx.fillText(n.lbl, x, y + (t === 'srv' ? 23 : 20));
-    }
-    ctx.restore();
-  }
-
-  function drawTopology(animate){
-    if (!ctx) return;
-    const dark = root.getAttribute('data-theme') !== 'light';
-    ctx.clearRect(0, 0, W, H);
-
-    const linkCol = dark ? 'rgba(148,163,184,0.11)' : 'rgba(15,23,42,0.095)';
-    const bendCol = dark ? 'rgba(148,163,184,0.20)' : 'rgba(15,23,42,0.16)';
-    const strokeCol = dark ? 'rgba(148,163,184,0.28)' : 'rgba(15,23,42,0.24)';
-    const fillCol = dark ? 'rgba(14,18,27,0.92)' : 'rgba(255,255,255,0.94)';
-    const accentCol = dark ? 'rgba(96,165,250,0.68)' : 'rgba(37,99,235,0.58)';
-    const emCol = dark ? 'rgba(52,211,153,0.68)' : 'rgba(5,150,105,0.58)';
-    const lblCol = dark ? 'rgba(148,163,184,0.24)' : 'rgba(15,23,42,0.26)';
-
-    // Draw routed network links + tiny chamfer junction dots
-    ctx.lineWidth = 1;
-    for (const lk of links) {
-      const pts = lk.path.pts;
-      ctx.strokeStyle = linkCol;
-      ctx.beginPath();
-      ctx.moveTo(pts[0].x, pts[0].y);
-      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
-      ctx.stroke();
-      ctx.fillStyle = bendCol;
-      for (let i = 1; i < pts.length - 1; i++) {
-        ctx.fillRect(pts[i].x - 1.25, pts[i].y - 1.25, 2.5, 2.5);
-      }
-    }
-
-    // Animate request/ACK packets gliding strictly along routed links
-    for (const pk of packets) {
-      const lk = links[pk.li];
-      if (!lk || lk.path.total <= 1) continue;
-      const headD = pk.forward ? pk.d : (lk.path.total - pk.d);
-      const tailD = pk.forward ? (pk.d - pk.trail) : (lk.path.total - (pk.d - pk.trail));
-      const head = samplePath(lk.path, headD);
-      const tail = samplePath(lk.path, tailD);
-      const g = ctx.createLinearGradient(tail.x, tail.y, head.x, head.y);
-      if (pk.kind === 'em') {
-        g.addColorStop(0, 'rgba(16,185,129,0)');
-        g.addColorStop(1, dark ? 'rgba(52,211,153,0.75)' : 'rgba(5,150,105,0.55)');
-      } else {
-        g.addColorStop(0, 'rgba(59,130,246,0)');
-        g.addColorStop(1, dark ? 'rgba(96,165,250,0.82)' : 'rgba(37,99,235,0.58)');
-      }
-      ctx.strokeStyle = g;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(tail.x, tail.y);
-      ctx.lineTo(head.x, head.y);
-      ctx.stroke();
-
-      ctx.fillStyle = pk.kind === 'em' ? emCol : accentCol;
-      ctx.beginPath();
-      ctx.arc(head.x, head.y, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      if (animate) {
-        pk.d += pk.speed;
-        if (pk.d >= lk.path.total) {
-          const arrived = pk.forward ? lk.b : lk.a;
-          nodes[arrived].ripple = 1;
-          nodes[arrived].rCol = pk.kind;
-          const nextOpts = adjLinks(arrived);
-          const filtered = nextOpts.length > 1 ? nextOpts.filter(idx => idx !== pk.li) : nextOpts;
-          const nextLi = filtered[Math.floor(Math.random() * filtered.length)];
-          const nl = links[nextLi];
-          pk.li = nextLi;
-          pk.forward = nl.a === arrived;
-          pk.d = 0;
-          pk.kind = (nodes[pk.forward ? nl.b : nl.a].t === 'db' || nodes[arrived].t === 'db') ? 'em' : (Math.random() < 0.3 ? 'em' : 'co');
-        }
-      }
-    }
-
-    // Draw nodes on top of links & packet trails
-    for (const n of nodes) {
-      drawNode(n, strokeCol, fillCol, accentCol, emCol, lblCol);
-      if (animate && n.ripple > 0) {
-        n.ripple = Math.max(0, n.ripple - 0.022);
-      }
-    }
-  }
-
-  function tick(){
-    if (!document.hidden) drawTopology(true);
-    requestAnimationFrame(tick);
-  }
-
   function applyTheme(t){
     root.setAttribute('data-theme', t);
     tIco.innerHTML = t === 'dark' ? sunSvg : moonSvg;
     tLbl.textContent = t === 'dark' ? 'Light' : 'Dark';
     localStorage.setItem('nls-www-theme', t);
-    drawTopology(false);
   }
-  initTopology();
   applyTheme(localStorage.getItem('nls-www-theme') || 'dark');
-  if (reduced) { drawTopology(false); } else if (ctx) { requestAnimationFrame(tick); }
-  window.addEventListener('resize', () => { initTopology(); drawTopology(false); });
   document.getElementById('themeBtn').onclick = () => applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
 
   const grid = document.getElementById('grid');
@@ -929,7 +700,7 @@ $brandSvg = '<svg viewBox="0 0 128 128" width="28" height="28" fill="none" xmlns
   const q = document.getElementById('q');
   const pill = document.getElementById('countPill');
   if (q && grid) {
-    const cards = Array.from(grid.querySelectorAll('.site'));
+    const cards = Array.from(grid.querySelectorAll('.site-shell'));
     q.addEventListener('input', () => {
       const term = q.value.trim().toLowerCase();
       let shown = 0;
@@ -965,7 +736,7 @@ pub fn write_default_index_php(profile: &Profile, force: bool) -> Result<PathBuf
             && existing.contains("NeoLocalServer — Localhost");
         let is_legacy_v2 = existing.contains("NeoLocalServer — Local Development Dashboard")
             && existing.contains("nls_detect_stack")
-            && !existing.contains("NeoLocalServer Dashboard v2.4");
+            && !existing.contains("NeoLocalServer Dashboard v2.5");
         if !is_legacy_v1 && !is_legacy_v2 {
             return Ok(idx);
         }
@@ -1677,14 +1448,16 @@ mod tests {
     }
 
     #[test]
-    fn index_php_v23_includes_network_topology_favicon_proxy_and_safe_upgrade() {
+    fn index_php_v25_matches_studio_theme_with_favicon_proxy_and_safe_upgrade() {
         let tpl = default_index_php_template();
-        assert!(tpl.contains("NeoLocalServer Dashboard v2.4"));
-        assert!(tpl.contains("srvBg"));
-        assert!(tpl.contains("initTopology"));
+        assert!(tpl.contains("NeoLocalServer Dashboard v2.5"));
+        assert!(tpl.contains("bg-atmosphere"));
+        assert!(tpl.contains("bezel-shell"));
         assert!(tpl.contains("nls_find_favicon"));
         assert!(tpl.contains("$_GET['favicon']"));
         assert!(tpl.contains("realpath"));
+        assert!(!tpl.contains("srvBg"));
+        assert!(!tpl.contains("initTopology"));
         assert!(!tpl.contains("orb-a"));
         assert!(!tpl.contains("bg-grid"));
 
@@ -1693,15 +1466,15 @@ mod tests {
         let mut prof = Profile::default_standalone();
         prof.document_root = dir.to_string_lossy().into_owned();
 
-        // Upgrades our own v2.2 template automatically
+        // Upgrades our own v2.4 template automatically
         fs::write(
             dir.join("index.php"),
-            "// NeoLocalServer Dashboard v2.2\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
+            "// NeoLocalServer Dashboard v2.4\n<title>NeoLocalServer — Local Development Dashboard</title><?php function nls_detect_stack($d){}",
         )
         .unwrap();
         write_default_index_php(&prof, false).unwrap();
         let upgraded = fs::read_to_string(dir.join("index.php")).unwrap();
-        assert!(upgraded.contains("NeoLocalServer Dashboard v2.4"));
+        assert!(upgraded.contains("NeoLocalServer Dashboard v2.5"));
         assert!(upgraded.contains("glob($rootUp . '/bin/phpmyadmin*'"));
         assert!(upgraded.contains("$isLanIp"));
 
