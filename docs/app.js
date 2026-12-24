@@ -1,4 +1,4 @@
-// NeoLocalServer v2.1.7 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
+// NeoLocalServer v2.1.8 — Bilingual EN/FA + Dark/Light + Interactive Mockups + Multi-Plane Parallax
 
 const I18N = {
   en: {
@@ -7,9 +7,9 @@ const I18N = {
     navCompare: "Compare",
     navReleases: "Releases",
     ctaDownload: "Download",
-    ctaDownloadHero: "Download v2.1.7",
+    ctaDownloadHero: "Download v2.1.8",
     ctaSource: "View Source",
-    heroEyebrow: "v2.1.7 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
+    heroEyebrow: "v2.1.8 • 100% PURE RUST + GPUI • ZERO WEBVIEW2",
     heroTitle: "Local servers,<br />machined for speed.",
     heroSub:
       "GPU-accelerated Pure Rust Windows workstation for Apache, MariaDB, multi-PHP, trusted HTTPS, built-in localhost dashboard, Cloudflare Quick Tunnels, and zero-copy migration — 4.26 MB setup, 0 WebView2 processes.",
@@ -145,8 +145,11 @@ const I18N = {
     relKicker: "VERSION HISTORY",
     relTitle: "Release timeline",
     tlLatest: "Latest",
-    tlMore: "View more (9 older releases)",
+    tlMore: "View more (10 older releases)",
     tlLess: "Show less",
+    rel218: [
+      "<strong>Installer Protected-Path Guard</strong>: automatically resets <code>Program Files</code> / <code>Windows</code> install paths back to <code>C:\\NeoLocalServer</code> (and warns clearly on the Directory page) to prevent non-admin setup write errors on Windows 10/11.",
+    ],
     rel217: [
       "<strong>Minimal Dashboard Controls</strong>: quiet <code>Start All</code> / <code>Reload</code>, clear red <code>Stop All</code>, and inline <code>Auto-starts on launch</code> hint.",
       "<strong>Topbar Shutdown Button</strong> with confirmation modal — stops all local services (including External) + tunnels and exits cleanly.",
@@ -220,9 +223,9 @@ const I18N = {
     navCompare: "مقایسه",
     navReleases: "انتشارها",
     ctaDownload: "دانلود",
-    ctaDownloadHero: "دانلود نسخه 2.1.7",
+    ctaDownloadHero: "دانلود نسخه 2.1.8",
     ctaSource: "سورس‌کد",
-    heroEyebrow: "نسخه 2.1.7 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
+    heroEyebrow: "نسخه 2.1.8 • ۱۰۰٪ RUST خالص + GPUI • بدون WEBVIEW2",
     heroTitle: "سرور لوکال،<br />مهندسی‌شده برای سرعت.",
     heroSub:
       "محیط توسعه کاملاً بومی با Rust خالص و موتور گرافیکی GPUI برای Apache، MariaDB، چند نسخه PHP، HTTPS معتبر، داشبورد داخلی localhost، تانل فوری کلودفلر و مهاجرت بدون کپی — نصب‌کننده ۴.۲۶ مگابایتی بدون WebView2.",
@@ -358,8 +361,11 @@ const I18N = {
     relKicker: "تاریخچه نسخه‌ها",
     relTitle: "مسیر انتشارها",
     tlLatest: "آخرین نسخه",
-    tlMore: "مشاهده بیشتر (۹ نسخه قبلی)",
+    tlMore: "مشاهده بیشتر (۱۰ نسخه قبلی)",
     tlLess: "نمایش کمتر",
+    rel218: [
+      "<strong>محافظ مسیر نصب در اینستالر</strong>: بازنشانی خودکار مسیرهای محافظت‌شده (<code>Program Files</code> و <code>Windows</code>) به <code>C:\\NeoLocalServer</code> همراه با پیام راهنمای واضح برای جلوگیری از خطای نوشتن روی ویندوز ۱۰ و ۱۱.",
+    ],
     rel217: [
       "<strong>کنترل‌های مینیمال داشبورد</strong>: ساده‌سازی دکمه‌های <code>Start All</code> و <code>Reload</code>، قرمز کردن <code>Stop All</code> و افزودن توضیح <code>Auto-starts on launch</code>.",
       "<strong>دکمه شات‌داون در تاپ‌بار</strong> همراه با پنجره تأیید برای توقف کامل تمام سرویس‌ها (از جمله External) و بستن برنامه.",

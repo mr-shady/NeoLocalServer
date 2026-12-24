@@ -1,4 +1,4 @@
-# Builds NeoLocalServer v2.1.7 (Pure Rust + GPUI) release binary + seamless NSIS setup installer.
+# Builds NeoLocalServer v2.1.8 (Pure Rust + GPUI) release binary + seamless NSIS setup installer.
 # Optionally stages runtimes under C:\NeoLocalServer or installer/bundle when -FromLocalLaragon is set.
 param(
     [switch]$FromLocalLaragon,
@@ -57,4 +57,4 @@ if (-not $makensis) {
 Write-Host "Building seamless in-place NSIS installer..." -ForegroundColor Cyan
 & $makensis "installer\setup.nsi"
 
-Write-Host "Done! Installer generated at installer\NeoLocalServer_2.1.7_x64-setup.exe" -ForegroundColor Green
+Write-Host "Done! Installer generated at installer\NeoLocalServer_2.1.8_x64-setup.exe" -ForegroundColor Green

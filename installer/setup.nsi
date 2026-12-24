@@ -1,10 +1,10 @@
-; NeoLocalServer v2.1.7 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
+; NeoLocalServer v2.1.8 — Seamless In-Place NSIS Setup (Pure Rust + GPUI)
 ; Upgrades overwrite ONLY neo-local-server.exe & uninstall.exe and NEVER touch www/, bin/, data/, etc/, backup/.
 
 !include "MUI2.nsh"
 
 !define APP_NAME "NeoLocalServer"
-!define APP_VERSION "2.1.7"
+!define APP_VERSION "2.1.8"
 !define APP_PUBLISHER "Reza Nemati (reza-nemati.ir)"
 !define APP_URL "https://reza-nemati.ir"
 !define APP_EXE "neo-local-server.exe"
@@ -25,6 +25,7 @@ SetCompressor /SOLID lzma
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME} now"
 
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE VerifyInstallDir
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -33,6 +34,81 @@ SetCompressor /SOLID lzma
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+; Sets $0 = "1" if $1 is inside (or equal to) protected base dir $2 (case-insensitive)
+Function CheckProtectedPrefix
+  StrCpy $0 "0"
+  StrCmp $2 "" done
+  StrCmp $1 $2 is_match
+  StrCpy $R1 "$2\"
+  StrLen $R2 $R1
+  StrCpy $R3 $1 $R2
+  StrCmp $R3 $R1 is_match
+  Goto done
+is_match:
+  StrCpy $0 "1"
+done:
+FunctionEnd
+
+; Sets $0 = "1" if $INSTDIR is under Program Files or Windows (where non-admin writes & dev servers fail)
+Function IsProtectedInstallDir
+  Push $1
+  Push $2
+  Push $R1
+  Push $R2
+  Push $R3
+  StrCpy $1 $INSTDIR
+
+  ; Strip trailing backslash when comparing non-root paths
+  StrLen $R1 $1
+  IntCmp $R1 3 check_bases check_bases
+  StrCpy $R2 $1 1 -1
+  StrCmp $R2 "\" 0 check_bases
+  StrCpy $1 $1 -1
+
+check_bases:
+  StrCpy $2 $PROGRAMFILES64
+  Call CheckProtectedPrefix
+  StrCmp $0 "1" finish
+
+  StrCpy $2 $PROGRAMFILES32
+  Call CheckProtectedPrefix
+  StrCmp $0 "1" finish
+
+  StrCpy $2 $PROGRAMFILES
+  Call CheckProtectedPrefix
+  StrCmp $0 "1" finish
+
+  StrCpy $2 $WINDIR
+  Call CheckProtectedPrefix
+finish:
+  Pop $R3
+  Pop $R2
+  Pop $R1
+  Pop $2
+  Pop $1
+FunctionEnd
+
+; Auto-reset legacy/stale protected InstallDir (e.g. C:\Program Files\NeoLocalServer) before pages show
+Function .onInit
+  Call IsProtectedInstallDir
+  StrCmp $0 "1" 0 init_done
+  StrCpy $INSTDIR "C:\NeoLocalServer"
+init_done:
+FunctionEnd
+
+; Block protected paths chosen manually on the Directory page, reset to C:\NeoLocalServer, and explain why
+Function VerifyInstallDir
+  Call IsProtectedInstallDir
+  StrCmp $0 "1" 0 verify_ok
+  StrCpy $INSTDIR "C:\NeoLocalServer"
+  IfSilent verify_ok
+  SendMessage $mui.DirectoryPage.Directory ${WM_SETTEXT} 0 "STR:$INSTDIR"
+  MessageBox MB_OK|MB_ICONEXCLAMATION \
+    "NeoLocalServer cannot be installed inside Program Files or Windows because Apache, MariaDB, PHP, www/, and data/ require normal read/write access without Administrator/UAC issues.$\r$\n$\r$\nThe install location has been reset to C:\NeoLocalServer. Click Next to continue."
+  Abort
+verify_ok:
+FunctionEnd
 
 Section "NeoLocalServer Core (Required)" SecCore
   SectionIn RO

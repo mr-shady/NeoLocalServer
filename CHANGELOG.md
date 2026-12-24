@@ -2,6 +2,9 @@
 
 All notable changes to **NeoLocalServer** are documented in this file.
 
+## [2.1.8] - 2026-12-25
+- **Installer Protected-Path Guard (`Program Files` / `Windows`)**: Automatically resets protected or legacy `InstallDir` paths (such as `C:\Program Files\NeoLocalServer`) back to `C:\NeoLocalServer` on startup and blocks choosing them on the Directory page with a clear explanation (immediately updating the text field), preventing non-admin `Error opening file for writing` setup failures on Windows 10/11.
+
 ## [2.1.7] - 2026-12-23
 - **Minimal Dashboard Controls & Clear Auto-Start Hint**: Toned down `Start All` and `Reload` to compact minimal controls (no loud primary button when the stack is already running), highlighted `Stop All` in red, and added an inline `• Auto-starts on launch` note beneath the workspace name.
 - **Topbar Shutdown Button with Confirmation Modal**: Added an icon-only `power` button beside the `WWW` folder button that asks for confirmation (clarifying only NeoLocalServer and local services stop, not the PC), stops all running services including External adopted ones + tunnels, removes the tray icon, and exits cleanly.
